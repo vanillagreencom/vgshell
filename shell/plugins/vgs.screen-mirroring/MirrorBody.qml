@@ -130,7 +130,7 @@ Column {
             width: parent.width
             visible: root.discoveryOff || root.tools.length > 0
             tone: "warning"
-            text: root.tools.length ? "Install the tools to find TVs." : "The service that finds devices is off."
+            text: root.tools.length ? "To share to a TV, install what is missing." : "The service that finds devices is off."
             linkText: root.tools.length ? "Install" : "Turn on"
             onActivated: {
                 if (root.tools.length) root.shell.requirements.offer(root.tools);
@@ -141,7 +141,7 @@ Column {
             width: parent.width
             visible: root.mirror.noCast !== ""
             plain: true
-            text: root.mirror.noCast + " is here, but casting is off in its settings."
+            text: root.mirror.noCast + " is here, but it does not allow casting. Allow it in the settings of the TV."
         }
         // DeviceList locks as a whole, so Extend parts the TVs it cannot use.
         Column {
@@ -244,7 +244,7 @@ Column {
                 visible: !options.expanded
                 role: "hint"
                 anchors.verticalCenter: parent.verticalCenter
-                text: (best.currentIndex === 0 ? "Film" : "Desktop")
+                text: (best.currentIndex === 0 ? "Film" : "Work")
                     + (sound.currentIndex === 0 ? ", sound on the TV" : ", sound here")
             }
             Column {
@@ -258,7 +258,7 @@ Column {
                     SegmentedControl {
                         id: best
                         objectName: "mirror-bestFor"
-                        model: ["Film", "Desktop"]
+                        model: ["Film", "Work"]
                         currentIndex: root.bestIndex
                         onActivated: index => {
                             root.save(root.extend ? "extendBestFor" : "bestFor", index ? "desktop" : "film");
@@ -315,7 +315,7 @@ Column {
         hint: root.receiver.phase === "on" ? "Shows as " + root.receiver.name + " on your iPhone, iPad or Mac"
             : root.receiver.phase === "starting" ? "Starting AirPlay"
             : root.receiver.phase === "stopping" ? "Stopping AirPlay"
-            : block === "tools" ? "AirPlay needs another program. " + action
+            : block === "tools" ? "To use AirPlay, install one more program. " + action
             : block === "discovery" ? action ? "The service that finds devices is off. " + action : root.values.discovery?.hint || "Check the discovery service on this computer"
             : block === "firewall" ? action ? "Your firewall blocks AirPlay to this computer. " + action : root.values.receiverFirewall?.hint || "Check the firewall on this computer"
             : block === "offline" ? root.receiver.phase === "ended" ? "AirPlay stopped. Reconnect to Wi-Fi or Ethernet." : "Connect to Wi-Fi or Ethernet."

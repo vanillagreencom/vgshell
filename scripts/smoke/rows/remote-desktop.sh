@@ -15,7 +15,7 @@
 # row's remote home. The fakes' systemctl answers sshd.service as stopped.
 # Read back, as states and argv, never wording or pixels: the seed writes
 # one profile per known host and one launcher row each, the long host's too;
-# with SSH off, Hosting has its text and the SSH step offers its action;
+# with SSH off, Remote access has its text and the SSH step offers its action;
 # idle, the widget is hidden and the poll timer stopped; one grim frame in
 # the nested session raises Hyprland's `screencast` event, which shows the
 # widget with the viewer and starts the poll; the viewer leaving, with no
@@ -36,7 +36,7 @@
 # its no-agent guard, the control, also loads the key with, and loads it
 # into the agent when one does; with hosting off, the service ends a
 # new session by SIGTERM, and while the core reads `pending-restart` the
-# Hosting field has its text. The control, a tree whose poll never runs,
+# Remote access field has its text. The control, a tree whose poll never runs,
 # restarts the shell: the widget stays shown after the viewer left.
 # The script's ssh goes through a wrapper that names the sandbox's SSH
 # files, since ssh reads ~/.ssh from the account's home, not HOME.
@@ -241,7 +241,7 @@ leak_plugin_setup vgs.launcher true vgs.system true "$rd_id" true || { fail "rem
 expect_poll "the service is built" True record_exists "$rd_id"
 expect_poll "the seed writes one profile per computer known_hosts holds" "[\"smoke-beta\", \"$rd_long\", \"smoke-alpha\", \"smoke-sshd\"]" rd_settings
 expect_poll "the launcher lists one row per profile, the long host's too" 4 rd_values 'len(v.get("connectRows", []))'
-expect_poll "with SSH off, Hosting has its text and the SSH step its action" '["info", true, true]' rd_values '[v["ssh"]["tone"], v["ssh"]["action"], v.get("hostingProblem") is not None] if "ssh" in v else "unpublished"'
+expect_poll "with SSH off, Remote access has its text and the SSH step its action" '["info", true, true]' rd_values '[v["ssh"]["tone"], v["ssh"]["action"], v.get("hostingProblem") is not None] if "ssh" in v else "unpublished"'
 
 # Idle: hidden, and no poll runs.
 expect_poll "idle, the service reads no session" false rd_service active
@@ -318,7 +318,7 @@ fi
 
 rd_hosting_warning() {
   local warning
-  warning="$(ipc smoke readMatchingDescendant window vgs.remote-desktop Field label Hosting error)" || return 1
+  warning="$(ipc smoke readMatchingDescendant window vgs.remote-desktop Field label "Remote access" error)" || return 1
   ipc smoke statusValues "$rd_id" | py_reply 'import json,sys
 v=json.load(sys.stdin)
 print(json.dumps(v.get("hostingProblem") is not None and v["hostingProblem"] == json.loads(sys.argv[1])))' "$warning"
@@ -329,7 +329,7 @@ forget_record
 expect "System Settings opens Remote desktop" ok ipc shell summon window vgs.system '{"pane":"vgs.remote-desktop"}'
 expect_poll "the first computer appears" true ipc smoke readMatchingDescendant window vgs.remote-desktop NavigationRow text smoke-beta visible
 ipc smoke revealText window vgs.system NavigationRow smoke-beta >/dev/null || fail "the first computer did not scroll into view"
-expect_poll "Hosting shows its SSH warning" true rd_hosting_warning
+expect_poll "Remote access shows its SSH warning" true rd_hosting_warning
 expect "the closed computer has no editor" absent ipc smoke readMatchingDescendant window vgs.remote-desktop SettingField key host visible
 expect "the computer offers Connect before opening" true ipc smoke readMatchingDescendant window vgs.remote-desktop RowAction text Connect visible
 expect_poll "the computer shows its sign-in action" true ipc smoke readMatchingDescendant window vgs.remote-desktop RowAction text "Set up sign-in" visible
@@ -426,7 +426,7 @@ elif [[ -n $rd_sshd_bin ]]; then
   fail "the journal-prefix control could not prepare its copy"
 fi
 
-# Hosting off: a session is ended, and pending-restart has its text.
+# Remote access off: a session is ended, and pending-restart has its text.
 # The sandbox has no notification server, so the core logs the notice
 # unsent: that line is the service's one notice.
 read_count rd_notices_before "hosting off reads the prior notices" log_lines 'notify: unsent plugin=vgs\.remote-desktop '
@@ -438,7 +438,7 @@ expect "the session ended by SIGTERM" 143 echo "$rd_exit"
 rd_pid=""
 expect_log "the service sends one notice for the ended session" "$((rd_notices_before + 1))" 'notify: unsent plugin=vgs\.remote-desktop '
 expect_poll "the core reads the permission block as pending-restart" '"pending-restart"' rd_service permission
-expect_poll "while pending-restart, the Hosting field has its text" true rd_values 'v.get("hostingProblem") is not None'
+expect_poll "while pending-restart, the Remote access field has its text" true rd_values 'v.get("hostingProblem") is not None'
 
 # Control: with a poll that never runs, the widget stays shown after the
 # viewer left, and the hiding assertion fails.

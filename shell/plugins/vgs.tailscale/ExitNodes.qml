@@ -222,14 +222,12 @@ FocusScope {
             rows: root.searchRows
             onActed: key => root.actOn(searchList, key)
         }
-        InfoButton {
+        Label {
             objectName: "tailscale-exit-search-more"
             visible: searchList.visible && root.searchMatches.length > root.searchRows.length
             width: parent.width
             role: "hint"
             text: "Showing " + root.searchRows.length + " of " + root.searchMatches.length + " matches."
-            title: "Search"
-            info: "The list shows the first " + Logic.SEARCH_MAX + " matches so it opens quickly.\nType more of the name to find other matches."
             wrapMode: Text.Wrap
         }
 

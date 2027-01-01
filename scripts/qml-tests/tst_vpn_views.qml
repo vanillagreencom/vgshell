@@ -9,9 +9,9 @@ import "../../shell/plugins/vgs.vpn/VpnLogic.js" as Logic
 
 // The VPN flyout and System Settings section over a stub shell whose
 // `profiles` value is the stand-in data of scripts/fixtures/vpn/: what
-// each kind of row offers, the Updates section and the empty states, and
+// each kind of row offers, the Bar icon section and the empty states, and
 // the remove confirmation by keyboard: Cancel takes the focus, Cancel
-// hands it back to Remove profile, and once the profile leaves the list
+// hands it back to Remove VPN, and once the profile leaves the list
 // the focus moves to the profile now in its place, else the one before
 // it, else Import a VPN file; an open password prompt keeps its
 // profile when another connect ends at Needs password; the kill
@@ -183,13 +183,13 @@ Item {
             }
             compare(row(root.home).iconName, "shield-check");
             compare(row(root.office).iconName, "shield");
-            verify(named("vpn-updates") !== null, "the Updates section shows");
+            verify(named("vpn-updates") !== null, "the Bar icon section shows");
             verify(named("vpn-import-hint") === null, "the import explanation is not a separate hint");
             verify(named("vpn-empty") === null, "no empty state with profiles");
             const profilesSection = named("vpn-profiles");
             const info = semanticLabelItems(profilesSection).find(item => item.info !== "") || null;
-            verify(info !== null, "the Profiles section has its info button");
-            verify(info.info.indexOf("WireGuard .conf") !== -1 && info.info.indexOf("OpenVPN .ovpn") !== -1);
+            verify(info !== null, "the Your VPNs section has its info button");
+            verify(info.info.indexOf(".conf") !== -1 && info.info.indexOf(".ovpn") !== -1);
             compare(info.title, profilesSection.infoTitle);
             verify(info.title !== profilesSection.title, "the dialog is titled apart from the section");
         }
@@ -256,7 +256,7 @@ Item {
         }
 
         // The confirmation asks first, with Cancel focused; Cancel removes
-        // nothing and hands the focus back to Remove profile.
+        // nothing and hands the focus back to Remove VPN.
         function test_cancel_returns_to_remove_profile() {
             open(paneComponent, root.payload(root.standIn));
             row(root.office).expanded = true;
@@ -269,7 +269,7 @@ Item {
             tryVerify(() => find(confirm, item => item.activeFocus && item.text === "Cancel") !== null, 1000, "Cancel holds the focus");
             keyClick(Qt.Key_Return);
             tryVerify(() => named("vpn-remove-confirm") === null);
-            tryVerify(() => remove.activeFocus, 1000, "Remove profile holds the focus again");
+            tryVerify(() => remove.activeFocus, 1000, "Remove VPN holds the focus again");
             compare(root.calls.filter(call => call[0] === "ipc" && JSON.parse(call[2]).kind === "profile-remove"), []);
         }
 
@@ -345,7 +345,7 @@ Item {
         function test_empty_states() {
             open(paneComponent, root.payload([]));
             verify(named("vpn-empty") !== null);
-            verify(named("vpn-updates") !== null, "Updates shows while NetworkManager answers");
+            verify(named("vpn-updates") !== null, "Bar icon shows while NetworkManager answers");
             verify(named("vpn-profiles") === null);
             for (const state of ["missing", "not-running"]) {
                 publish(root.payload([], { state: state }));
@@ -613,7 +613,7 @@ Item {
             tryCompare(scroll, "contentY", 0);
         }
 
-        // The flyout: no Remove, no Updates, no empty state.
+        // The flyout: no Remove, no Bar icon section, no empty state.
         function test_flyout() {
             open(panelComponent, root.payload(root.standIn));
             const panel = view.panel;

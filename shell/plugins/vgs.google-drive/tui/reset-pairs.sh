@@ -14,8 +14,8 @@ mkdir -p -- "${log%/*}"
 : >"$log"
 [[ $# == 0 ]] || vgs_tui_refuse "$log" 2 "google-drive: refused: arguments=none" "Open Start the folder pair list again from the Google Drive page in Settings." || exit
 
-vgs_tui_header "Start the folder pair list again" "VGS keeps the damaged folder pair list beside a new empty list." \
-  "No folder or synced file is deleted. Add the folder pairs again after."
+vgs_tui_header "Start the folder pair list again" "VGS makes an empty list and keeps the damaged one beside it." \
+  "None of your files are deleted. Add your folder pairs again afterwards."
 status=0
 vgs_tui_confirm "Start the folder pair list again?" || status=$?
 case "$status" in
@@ -35,6 +35,6 @@ if answer="$(vgs_tui_logged "$log" "$runner" pairs-reset)"; then
 fi
 refusal="$(tail -c "+$((logged + 1))" -- "$log" | grep '^google-drive: refused: ' | tail -n 1)" || refusal=""
 case "$refusal" in
-  *"pairs=valid"*) vgs_tui_success "The folder pair list reads correctly. Nothing changed." ;;
+  *"pairs=valid"*) vgs_tui_success "The list is fine. Nothing was changed." ;;
   *) vgs_tui_failed "$log" "VGS could not start the folder pair list again."; exit 1 ;;
 esac

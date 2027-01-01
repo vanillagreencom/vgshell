@@ -1,44 +1,44 @@
 # VPN
 
-VPN connects your saved NetworkManager VPN and WireGuard profiles. It has its own bar icon, flyout and VPN section in System Settings.
+VPN connects to your saved VPNs, by hand or by itself. It has its own bar icon, flyout and VPN section in System Settings.
 
-![The VPN section of System Settings with saved VPN and WireGuard profiles](../../../docs/images/plugins/vgs.vpn-pane.webp)
+![The VPN section of System Settings with your VPNs](../../../docs/images/plugins/vgs.vpn-pane.webp)
 
-![The VPN section continued, with the kill switch, Connect automatically, Trusted networks and Updates](../../../docs/images/plugins/vgs.vpn-pane-end.webp)
+![The VPN section continued, with the kill switch, Connect automatically, Trusted networks and Bar icon](../../../docs/images/plugins/vgs.vpn-pane-end.webp)
 
 ## Features
 
-- A shield in the bar that shows whether a profile is connected or needs you.
-- A connection switch for each profile, in the flyout and in System Settings. When a profile cannot connect here, its switch says why.
-- A password prompt for a profile that asks for its password.
-- A profile's type, server and, while connected, its tunnel address.
-- For a connected WireGuard profile, the public address, country and city that sites see, and a leak check for IPv4, IPv6 and name lookups.
+- A shield in the bar that shows whether a VPN is connected or needs you.
+- A connection switch for each VPN, in the flyout and in System Settings. When a VPN cannot connect here, its switch says why.
+- A password prompt for a VPN that asks for its password.
+- A VPN's type, server and, while connected, this computer's address in the VPN.
+- For a connected WireGuard VPN, the address, country and city that websites see, and a leak check for IPv4, IPv6 and DNS.
 - Import a VPN file imports WireGuard (.conf) and OpenVPN (.ovpn) files.
-- NetworkManager's connection editor to add or edit a profile.
-- Remove profile deletes a profile after you confirm.
+- NetworkManager's connection editor to add or edit a VPN.
+- Remove VPN deletes a VPN after you confirm.
 - A kill switch that blocks traffic outside the VPN when the VPN drops and lets you sign in to hotel and airport Wi-Fi.
 - Reconnect: a WireGuard VPN you turned on comes back by itself after a drop and after this computer wakes.
-- Connect automatically: on a network not on your trusted list, the chosen profile connects by itself.
+- Connect automatically: on a network not on your trusted list, the chosen VPN connects by itself.
 
-## What VGS can connect
+## Which VPNs work
 
 - **Import:** WireGuard (.conf) files, and OpenVPN (.ovpn) files, which need NetworkManager's OpenVPN plugin.
-- **Connect:** WireGuard profiles; NetworkManager VPN profiles other than OpenConnect whose plugin is installed and whose passwords NetworkManager holds; and OpenVPN, L2TP, PPTP, SSTP or Fortinet SSL profiles that ask for their password.
-- **Not supported:** OpenConnect profiles (Cisco AnyConnect, GlobalProtect, Pulse or Ivanti), a VPN that signs in through a web page, and a profile that asks for anything other than its password when it connects, such as a one-time code or a smart card. These profiles still show, with Edit in connection editor and Remove profile.
+- **Connect:** WireGuard; the other VPN types of NetworkManager except OpenConnect, when their plugin is installed and NetworkManager holds their passwords; and OpenVPN, L2TP, PPTP, SSTP or Fortinet SSL when they ask for their password.
+- **Not supported:** OpenConnect (Cisco AnyConnect, GlobalProtect, Pulse or Ivanti), a VPN that signs in through a web page, and a VPN that asks for anything other than its password when it connects, such as a one-time code or a smart card. These VPNs still show, with Edit and Remove VPN.
 
 ## Setup
 
-System Settings › VPN lists your saved profiles. Import a VPN file adds a WireGuard or OpenVPN file. Add with connection editor makes a profile, including a VPN with no file to import. Edit in connection editor, in an open profile, changes it or saves the sign-in details it needs. VGS offers to install the editor when it is missing.
+System Settings › VPN lists your saved VPNs. Import a VPN file adds a WireGuard or OpenVPN file. Add one yourself opens NetworkManager's connection editor, also for a VPN with no file to import. Edit, in an open VPN, changes it or saves the sign-in details it needs. VGS offers to install the editor when it is missing.
 
-OpenVPN profiles need NetworkManager's OpenVPN plugin. Use Install plugin on an OpenVPN profile, or Install beside OpenVPN plugin, under Extras on the plugin's Settings tab.
+OpenVPN needs NetworkManager's OpenVPN plugin. Use Install plugin on an OpenVPN entry, or Install beside OpenVPN plugin, under Extras on the plugin's Settings tab.
 
-VGS gives the password you type to NetworkManager for that one connect and keeps no copy. NetworkManager keeps it only where the profile's own password setting says to. Remove profile deletes the passwords and keys saved in the profile; the key and certificate files it uses stay on this computer.
+VGS gives the password you type to NetworkManager for that one connect and keeps no copy. NetworkManager keeps it only where the VPN's own password setting says to. Remove VPN deletes the passwords and keys saved in the VPN; the key and certificate files it uses stay on this computer.
 
-Check every, in the Updates section, sets how often VGS reads your profiles while the flyout and the section are closed.
+Delay, in the Bar icon section, sets how long the icon in the bar can take to show a change while the flyout and the section are closed.
 
-## Public address and leak check
+## Address that websites see and leak check
 
-An open connected WireGuard profile shows the public IPv4 address that sites see, with its country and city, and a leak check. VGS checks once after you connect the profile here, and again each time you press Check. It never checks on a timer. Other VPN profiles have no check: NetworkManager does not tell VGS which network their tunnel uses.
+An open connected WireGuard VPN shows the IPv4 address that websites see, with its country and city, and a leak check. VGS checks once after you connect the VPN here, and again each time you press Check. It never checks on a timer. Other VPN types have no check: NetworkManager does not tell VGS which network their tunnel uses.
 
 The leak check starts with this computer's own settings.
 
@@ -46,15 +46,15 @@ The leak check starts with this computer's own settings.
 - **DNS:** where systemd-resolved sends name lookups and which networks reach any DNS servers that programs ask directly through `/etc/resolv.conf`. Lookups that stay in the VPN pass. A lookup that can go outside the VPN is a leak unless the kill switch blocks it. Tailscale's own names, its MagicDNS names and the reverse names of its addresses can go to Tailscale. Other domains sent to Tailscale's DNS server count as leaks. DNS reads Could not check if VGS cannot read the DNS settings or a listed server's route.
 - **Kill switch:** while it is on, how many times it refused traffic. When the VPN drops while the kill switch is on, Check on the dropped profile reads Holding with the count, and the count at the last check when it rose since then.
 
-VGS uses `api.nordvpn.com` as the public IPv4 address source for any connected WireGuard profile. It asks through the VPN when the service's name lookup stays in the tunnel or the kill switch blocks lookups on other connections. The service sees the same public address as the sites you open. When VGS skips the request, the row reads Not checked and says why. When a request fails or the answer is unreadable, the row reads Could not check and says why.
+VGS uses `api.nordvpn.com` as the source of this address for any connected WireGuard VPN. It asks through the VPN when the service's name lookup stays in the tunnel or the kill switch blocks lookups on other connections. The service sees the same public address as the sites you open. When VGS skips the request, the row reads Not checked and says why. When a request fails or the answer is unreadable, the row reads Could not check and says why.
 
 A reading VGS cannot take reads Could not check, never a pass. A connection that ends during a check stops its question to the service. A connection that ends after a check clears its result.
 
 ## Connect automatically
 
-In System Settings, the VPN page shows Connect automatically when it lists a profile or you have a saved choice or trusted entry. Choose a profile, then turn on the networks you trust under Trusted networks. VGS hides this list only when it finds no saved Wi-Fi networks, active wired connection or trusted entries. The list marks the networks you use now as Connected.
+In System Settings, the VPN page shows Connect automatically when it lists a VPN or you have a saved choice or trusted entry. Choose a VPN, then turn on the networks you trust under Trusted networks. VGS hides this list only when it finds no saved Wi-Fi networks, active wired connection or trusted entries. The list marks the networks you use now as Connected.
 
-When this computer joins a network that is not on the list, or VGS starts on one, VGS connects the profile. On a trusted network VGS does nothing. When a VPN profile is already connected, VGS leaves it.
+When this computer joins a network that is not on the list, or VGS starts on one, VGS connects the VPN. On a trusted network VGS does nothing. When a VPN is already connected, VGS leaves it.
 
 Trusting a saved Wi-Fi network trusts every network with the same name and password, or the same name when it has no password.
 
@@ -62,11 +62,11 @@ A wired network is trusted by its router and its address range. Turning on the w
 
 A Bluetooth or mobile network is never trusted, because its saved profile matches any phone or carrier, so the VPN connects on it.
 
-VGS connects the profile as its switch does. With the kill switch on, the block is in place before the profile connects.
+VGS connects the VPN as its switch does. With the kill switch on, the block is in place before the profile connects.
 
 When you turn the VPN off in VGS, it stays off until this computer changes networks.
 
-When VGS cannot read which networks this computer is on, or cannot connect the profile, it connects nothing and says why under the profile.
+When VGS cannot read which networks this computer is on, or cannot connect the VPN, it connects nothing and says why under the VPN.
 
 ## Kill switch
 

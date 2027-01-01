@@ -188,7 +188,7 @@ notice_banner_vpn() {
 
   deletes="$(vpn_shot_deletes)" || { fail "the VPN fixture's delete calls are unreadable"; return 1; }
   vpn_shot_expand window 'window:System Settings' 'Office VPN' "$vpn_shot_office" true || return 1
-  click_item 'window:System Settings' window vgs.vpn RowAction 'Remove profile' || { fail "the profile removal action could not be pressed"; return 1; }
+  click_item 'window:System Settings' window vgs.vpn RowAction "$vpn_shot_remove" || { fail "the profile removal action could not be pressed"; return 1; }
   expect_poll "VPN's removal confirmation is visible" true vpn_shot_read window Dialog vpn-remove-confirm visible
   expect_poll "the removal confirmation focuses Cancel" '["Button", "Cancel"]' vpn_shot_focus
   [[ $failures == "$before" ]] || return 1

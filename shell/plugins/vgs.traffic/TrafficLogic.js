@@ -219,12 +219,12 @@ function commandLine(text) {
 // core's first probe ends.
 var CAPTURE_READINGS = {
     ready: { text: "Ready", action: false },
-    needed: { text: "Access needed", action: true },
-    nixos: { text: "Access needed", action: true },
-    absent: { text: "bandwhich is not installed", action: "tools", hint: "See all needs bandwhich to show the traffic of every app" },
-    outside: { text: "Found outside the system folders", hint: "Capture trusts only a bandwhich in the system's own folders. Installing bandwhich from your system's packages puts it there." },
-    denied: { text: "Installed tool is not trusted", hint: "VGS allows capture only for a bandwhich it trusts" },
-    unknown: { text: "Capture access could not be checked", hint: "VGS checks again each time you open Settings" }
+    needed: { text: "Needs your permission", action: true },
+    nixos: { text: "Needs your permission", action: true },
+    absent: { text: "Not installed", action: "tools", hint: "Install bandwhich to see the traffic of every app" },
+    outside: { text: "Installed in the wrong place", hint: "VGS trusts bandwhich only from your system's packages. Install it from there." },
+    denied: { text: "This bandwhich is not safe to use", hint: "Remove this copy, then install bandwhich from your system's packages" },
+    unknown: { text: "The permission could not be checked", hint: "VGS checks again each time you open Settings" }
 };
 function capture(step, present) {
     if (!step) return null;

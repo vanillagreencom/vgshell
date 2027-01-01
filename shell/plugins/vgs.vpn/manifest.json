@@ -4,7 +4,7 @@
   "name": "VPN",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Connect your saved VPN and WireGuard profiles.",
+  "description": "Connect to your VPNs, by hand or by itself.",
   "license": "MIT",
   "icon": "shield-check",
   "kinds": [
@@ -49,7 +49,7 @@
       "page": "vgs.vpn",
       "type": "string",
       "label": "VPN",
-      "info": "VGS connects this profile when you join an untrusted network or start VGS on one.\nA wired network is trusted by its router and address range.\nWith the kill switch on, traffic is blocked before connecting.\nIf you turn the VPN off, it stays off until the computer changes networks.",
+      "info": "Connects on every network that you do not trust. If you turn the VPN off, it stays off until you change networks.\nWith the kill switch on, traffic is blocked before connecting.",
       "optionsFrom": "vpnChoices",
       "problem": "autoConnectProblem",
       "group": "Connect automatically"
@@ -59,8 +59,7 @@
       "type": "list",
       "label": "Trusted networks",
       "noun": "trusted network",
-      "description": "On these networks the VPN does not connect by itself",
-      "info": "Trusting saved Wi-Fi trusts every network with the same name and password. Without a password, the name alone matches.\nTrusting the current wired network saves its router and address range.\nAnother router is not trusted, but a network that copies both values is trusted.\nWired networks with an unreadable router, Bluetooth networks and mobile networks are never trusted.",
+      "info": "VGS knows Wi-Fi by its name and password, and a wired network by its router. A copy of both looks the same, so trust only networks with a password.",
       "group": "Connect automatically",
       "items": {
         "network": {
@@ -77,8 +76,8 @@
     "pollSeconds": {
       "page": "vgs.vpn",
       "type": "number",
-      "label": "Check every",
-      "description": "While the VPN flyout and System Settings section are closed",
+      "label": "Delay",
+      "description": "The icon in the bar shows a change after this time at the latest",
       "unit": "seconds",
       "presets": [
         {
@@ -91,7 +90,7 @@
           "value": 60
         }
       ],
-      "group": "Updates"
+      "group": "Bar icon"
     }
   },
   "requirements": [
@@ -107,7 +106,7 @@
         "nix": "networkmanager-openvpn"
       },
       "optional": true,
-      "purpose": "Connects OpenVPN profiles and imports OpenVPN files"
+      "purpose": "Connects OpenVPN and imports its files"
     },
     {
       "command": "nm-connection-editor",
@@ -118,7 +117,7 @@
         "nix": "networkmanagerapplet"
       },
       "optional": true,
-      "purpose": "Adds and changes VPN profiles in NetworkManager's own editor"
+      "purpose": "Adds and changes VPNs"
     },
     {
       "command": "nmcli",
@@ -129,13 +128,13 @@
         "nix": "networkmanager"
       },
       "optional": true,
-      "purpose": "Reads, connects and changes your saved VPN profiles"
+      "purpose": "Connects and changes your VPNs"
     },
     {
       "command": "nordvpn",
       "optional": true,
       "requestOnly": true,
-      "purpose": "Pauses the NordVPN app when you join a Wi-Fi network that needs sign-in"
+      "purpose": "Pauses NordVPN while you sign in to a network"
     },
     {
       "command": "gum",
@@ -146,7 +145,7 @@
         "nix": "gum"
       },
       "optional": true,
-      "purpose": "Chooses a VPN file to import"
+      "purpose": "Lets you choose a VPN file"
     },
     {
       "command": "ip",
@@ -157,7 +156,7 @@
         "nix": "iproute2"
       },
       "optional": true,
-      "purpose": "Finds the network your traffic uses, for the leak check, and the router of a wired network, to trust it"
+      "purpose": "Checks for leaks and recognizes wired networks"
     },
     {
       "command": "varlinkctl",
@@ -168,7 +167,7 @@
         "nix": "systemd"
       },
       "optional": true,
-      "purpose": "Finds the network your DNS lookups use, for the leak check"
+      "purpose": "Checks if your DNS leaks"
     },
     {
       "command": "curl",
@@ -179,7 +178,7 @@
         "nix": "curl"
       },
       "optional": true,
-      "purpose": "Checks the VPN's public address"
+      "purpose": "Checks which address websites see"
     }
   ],
   "status": {
@@ -189,7 +188,7 @@
     },
     "profiles": {
       "type": "data",
-      "label": "VPN profiles"
+      "label": "VPNs"
     },
     "killSwitch": {
       "type": "state",
@@ -212,7 +211,7 @@
     },
     "vpnChoices": {
       "type": "choices",
-      "label": "VPN profiles to connect",
+      "label": "VPNs to connect",
       "hidden": true
     },
     "networkChoices": {

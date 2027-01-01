@@ -36,12 +36,12 @@ Item {
         if (traffic.state === "ready" && traffic.other !== undefined) apps.push({ key: "other", name: "Other traffic", down: traffic.other.down, up: traffic.other.up, connections: null, other: true });
         return apps;
     }
-    readonly property string emptyText: traffic.state === "unknown" ? "Traffic could not be read" : traffic.state === "measuring" || traffic.state === undefined ? "Measuring network traffic…" : search.text !== "" ? "No matching apps" : "No network activity"
+    readonly property string emptyText: traffic.state === "unknown" ? "Traffic could not be read" : traffic.state === "measuring" || traffic.state === undefined ? "Measuring…" : search.text !== "" ? "No matching apps" : "No network activity"
     readonly property bool emptyShown: traffic.state !== "ready" || (search.text !== "" && rows.every(row => row.other))
     // The row whose actions are open: null, or `{ serial, key, name, mode,
     // byKey, app, next }`: `serial` new for each overlay, `mode` `menu`,
     // `inspect` or `kill`, `byKey` whether a key opened it, `app` the
-    // service's inspect answer for an Inspect or a Kill, and `next` the mode
+    // service's inspect answer for Details or Close app, and `next` the mode
     // an action chose to open once this overlay closes. That row builds the
     // overlay and drops it when this moves on.
     property var acting: null
@@ -49,10 +49,10 @@ Item {
     // The app whose last kill request the service refused, for the note.
     property string refusedName: ""
     readonly property var ending: traffic.ending === undefined ? null : traffic.ending
-    readonly property string endNote: refusedName !== "" ? "Could not kill " + refusedName + ". Try again."
+    readonly property string endNote: refusedName !== "" ? "Could not close " + refusedName + ". Try again."
         : ending === null || ending.state === "running" ? ""
-        : ending.state === "sent" ? ending.name + " got a request to quit."
-        : "Could not kill " + ending.name + "."
+        : ending.state === "sent" ? "VGS asked " + ending.name + " to close."
+        : "Could not close " + ending.name + "."
     implicitWidth: Theme.size.window.width
     implicitHeight: layout.implicitHeight
 
@@ -79,7 +79,7 @@ Item {
         return reply;
     }
 
-    // Open `mode` for `row`, answering whether it opened. Inspect and Kill
+    // Open `mode` for `row`, answering whether it opened. Details and Close app
     // read the app's processes and connections from the service's newest
     // sample first.
     function act(row, mode, byKey) {
@@ -160,7 +160,7 @@ Item {
                 x: Theme.listItem.paddingX
                 width: parent.width - 2 * Theme.listItem.paddingX
                 spacing: 0
-                Button { Layout.fillWidth: true; text: "Application"; iconName: root.sortKey === "name" ? root.ascending ? "chevron-up" : "chevron-down" : ""; size: "sm"; variant: "ghost"; onClicked: root.sort("name") }
+                Button { Layout.fillWidth: true; text: "App"; iconName: root.sortKey === "name" ? root.ascending ? "chevron-up" : "chevron-down" : ""; size: "sm"; variant: "ghost"; onClicked: root.sort("name") }
                 Button { id: downloadHeader; Layout.preferredWidth: table.rateWidth; text: "Download"; iconName: root.sortKey === "down" ? root.ascending ? "chevron-up" : "chevron-down" : ""; size: "sm"; variant: "ghost"; onClicked: root.sort("down") }
                 Button { id: uploadHeader; Layout.preferredWidth: table.rateWidth; text: "Upload"; iconName: root.sortKey === "up" ? root.ascending ? "chevron-up" : "chevron-down" : ""; size: "sm"; variant: "ghost"; onClicked: root.sort("up") }
                 Button { id: connectionsHeader; Layout.preferredWidth: connectionsHeader.implicitWidth; text: "Connections"; iconName: root.sortKey === "connections" ? root.ascending ? "chevron-up" : "chevron-down" : ""; size: "sm"; variant: "ghost"; onClicked: root.sort("connections") }
@@ -266,7 +266,7 @@ Item {
             width: layout.contentWidth
             role: "hint"
             wrapMode: Text.Wrap
-            text: "Apps show their TCP traffic. Other traffic holds UDP, system services and other accounts."
+            text: "Without UDP, the system and other users: these stand under Other traffic."
         }
         footer: [
             Column {
@@ -274,7 +274,7 @@ Item {
                 visible: root.footShown
                 height: visible ? implicitHeight : 0
                 spacing: Theme.stack.inline
-                Label { width: parent.width; visible: !!root.capture.action; text: "See all needs traffic capture access"; role: "hint" }
+                Label { width: parent.width; visible: !!root.capture.action; text: "See all needs your permission"; role: "hint" }
                 Button { width: parent.width; text: root.capture.action ? "Allow" : "See all"; enabled: root.capture.action || root.capture.tone === "ok"; variant: "tertiary"; iconName: root.capture.action ? "shield-check" : "external-link"; onClicked: root.seeAll() }
             }
         ]
@@ -288,12 +288,12 @@ Item {
             required property var request
             Component.onCompleted: Qt.callLater(open, request.byKey ? "key" : "pointer")
             onOpenedChanged: if (!opened) Qt.callLater(root.settle, request)
-            MenuItem { text: "Inspect"; iconName: "scan-search"; onTriggered: request.next = "inspect" }
-            MenuItem { text: "Kill"; iconName: "octagon-x"; onTriggered: request.next = "kill" }
+            MenuItem { text: "Details"; iconName: "scan-search"; onTriggered: request.next = "inspect" }
+            MenuItem { text: "Close app"; iconName: "octagon-x"; onTriggered: request.next = "kill" }
         }
     }
 
-    // The one card of an Inspect or a Kill: the popover draws the frame,
+    // The one card of Details and Close app: the popover draws the frame,
     // and this its title, message, content and actions, flush right. The
     // popover focuses the first action as it opens, Tab moves between the
     // actions, and Escape or a press outside closes it.
@@ -323,7 +323,7 @@ Item {
                 anchors.right: parent.right
                 spacing: Theme.dialog.actionGap
                 Button { text: card.cancelText; variant: "tertiary"; onClicked: card.cancelled() }
-                Button { text: "Kill"; variant: "danger"; onClicked: card.killed() }
+                Button { text: "Close app"; variant: "danger"; onClicked: card.killed() }
             }
         }
     }
@@ -358,7 +358,7 @@ Item {
                         spacing: Theme.stack.inline
                         Label { role: "itemCode"; text: String(process.modelData) }
                         Label { role: "hint"; text: process.line === "" ? "--" : process.line; textFormat: Text.PlainText; elide: Text.ElideRight; Layout.fillWidth: true }
-                        // One read as Inspect opens; nothing watches the file.
+                        // One read as Details opens; nothing watches the file.
                         FileView {
                             path: "/proc/" + process.modelData + "/cmdline"
                             blockLoading: false
@@ -401,8 +401,8 @@ Item {
             Component.onCompleted: Qt.callLater(() => open(request.byKey ? Qt.TabFocusReason : Qt.MouseFocusReason))
             onOpenedChanged: if (!opened) Qt.callLater(root.settle, request)
             ActionCard {
-                title: "Kill " + pop.app.name + "?"
-                message: pop.app.name + " gets a request to quit. Work it did not save can be lost."
+                title: "Close " + pop.app.name + "?"
+                message: "Work that is not saved can be lost."
                 cancelText: "Cancel"
                 onCancelled: pop.close()
                 onKilled: {

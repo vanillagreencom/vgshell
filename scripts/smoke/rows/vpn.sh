@@ -1,9 +1,9 @@
 # Saved VPN and WireGuard profiles by uuid over the nmcli stand-in, with
 # the readings of scripts/fixtures/vpn/: each row state, a missing plugin
 # read from the core's .name file probe with an Install action, the
-# details of an expanded profile, Remove profile behind its confirmation,
+# details of an expanded profile, Remove VPN behind its confirmation,
 # the bar icon,
-# the Updates section, Import, detached editor actions and the privacy of nmcli's output. Switches,
+# the Bar icon section, Import, detached editor actions and the privacy of nmcli's output. Switches,
 # Remove and Import are pressed with the pointer and reach recorded nmcli
 # and the fixture terminal only; a held stand-in reply shows a change in
 # flight. The switch of a profile that reads Needs password opens the
@@ -396,10 +396,10 @@ vpn_editor_step() { # LABEL create|edit
   local before
   read_count before "$1: editor calls are unreadable" vpn_editor_count
   if [[ $2 == create ]]; then
-    vpn_pane_action_press "Add with connection editor" || fail "$1: Add could not be pressed"
+    vpn_pane_action_press "Add one yourself" || fail "$1: Add could not be pressed"
   else
     vpn_expand "$1" "$vpn_home" "Home tunnel"
-    vpn_press "Home tunnel" RowAction "Edit in connection editor" || fail "$1: Edit could not be pressed"
+    vpn_press "Home tunnel" RowAction "Edit" || fail "$1: Edit could not be pressed"
   fi
   expect_poll "$1: exactly one editor starts detached" "$((before + 1))" vpn_editor_count
   if [[ $2 == create ]]; then
@@ -412,10 +412,10 @@ vpn_editor_missing_step() { # create|edit
   local before
   read_count before "missing $1: editor calls are unreadable" vpn_editor_count
   if [[ $1 == create ]]; then
-    vpn_pane_action_press "Add with connection editor" || fail "missing Add could not be pressed"
+    vpn_pane_action_press "Add one yourself" || fail "missing Add could not be pressed"
   else
     vpn_expand "missing Edit" "$vpn_home" "Home tunnel"
-    vpn_press "Home tunnel" RowAction "Edit in connection editor" || fail "missing Edit could not be pressed"
+    vpn_press "Home tunnel" RowAction "Edit" || fail "missing Edit could not be pressed"
   fi
   expect_poll "missing $1: the editor requirement notice opens" '["vgs.vpn", ["nm-connection-editor"], ["nm-connection-editor"], false]' notice_shown
   expect "missing $1: the click starts no editor" "$before" vpn_editor_count
@@ -456,7 +456,7 @@ PYEDITOR
 vpn_editor_return_step() {
   vpn_expand "editor return" "$vpn_branch" "Branch IPsec"
   device_reply nm-connection-editor 0 "" "--edit=$vpn_branch"
-  vpn_press "Branch IPsec" RowAction "Edit in connection editor" || fail "editor return: Edit could not be pressed"
+  vpn_press "Branch IPsec" RowAction "Edit" || fail "editor return: Edit could not be pressed"
   expect_poll "editor return: Edit reaches the recorder" "[\"--edit=$vpn_branch\"]" vpn_editor_tail
   vpn_focus_roundtrip "editor return" vpn_editor_change_server
   expect_poll "editor return: Branch IPsec's sign-in failure clears" 'off|false|free|false|' vpn_row "$vpn_branch" "Branch IPsec"
@@ -491,25 +491,25 @@ vpn_connect_step() { # LABEL
   expect_poll "$1: Lab tunnel reads Connected" 'connected|true|free|false|' vpn_row "$vpn_lab" "Lab tunnel"
   vpn_unhold vpn-up-hold
 }
-# Remove profile opens the confirmation, which takes the focus on Cancel
+# Remove VPN opens the confirmation, which takes the focus on Cancel
 # and has handed nmcli nothing.
 vpn_remove_ask_step() { # LABEL UUID NAME
   local before
   device_reply nmcli 0 "" connection delete uuid "$2"
   read_count before "$1: nmcli calls are unreadable" vpn_call_count
   vpn_expand "$1" "$2" "$3"
-  vpn_press "$3" RowAction "Remove profile" || fail "$1: Remove profile of $3 could not be pressed"
+  vpn_press "$3" RowAction "Remove VPN" || fail "$1: Remove VPN of $3 could not be pressed"
   expect_poll "$1: the confirmation shows" true vpn_confirm
   expect_poll "$1: Cancel holds the focus" '["Button","Cancel"]' vpn_focus
   expect "$1: asking removes nothing" '[]' vpn_changes "$before"
   vpn_ask_mark="$before"
 }
 # Cancel closes it, hands nmcli no delete and gives the focus back to
-# Remove profile.
+# Remove VPN.
 vpn_remove_cancel_step() { # LABEL UUID
   vpn_dialog_press Cancel || fail "$1: Cancel could not be pressed"
   expect_poll "$1: Cancel closes the confirmation" false vpn_confirm
-  expect_poll "$1: the focus returns to Remove profile" true vpn_named window RowAction "vpn-remove:$2" activeFocus
+  expect_poll "$1: the focus returns to Remove VPN" true vpn_named window RowAction "vpn-remove:$2" activeFocus
   expect "$1: Cancel records no connection delete" '[]' vpn_changes "$vpn_ask_mark"
 }
 vpn_cancel_steps() { vpn_remove_ask_step "$@"; vpn_remove_cancel_step "$1" "$2"; } # LABEL UUID NAME
@@ -652,7 +652,7 @@ device_reply nmcli 0 "$(cat -- "$vpn_fixtures/address.txt")" -t -f GENERAL.STATE
 device_reply nmcli 0 $'GENERAL.STATE:activated\nIP4.ADDRESS[1]:10.30.0.2/24' -t -f GENERAL.STATE,IP4.ADDRESS connection show uuid "$vpn_lab"
 
 # No saved profile: the bar hides and the pane draws the no-profile line
-# with Import a VPN file, and its Updates section.
+# with Import a VPN file, and its Bar icon section.
 device_reply nmcli 0 "" "${vpn_list_argv[@]}"
 expect "a refresh reads NetworkManager without saved profiles" ok vpn_refresh
 expect_poll "NetworkManager answers with no saved profile" '"available"|0' vpn_answer
@@ -661,8 +661,8 @@ expect "the VPN pane opens without saved profiles" ok ipc shell summon window vg
 expect_poll "the no-profile line shows" true vpn_named window EmptyState vpn-empty visible
 expect "the no-profile line offers Import a VPN file" offered vpn_empty_action
 expect "no profile list draws without profiles" false vpn_named window Section vpn-profiles visible
-expect "the pane's Updates section shows while NetworkManager answers" true vpn_named window Section vpn-updates visible
-expect "Check every shows in the pane" true vpn_named window Select vpn-poll visible
+expect "the pane's Bar icon section shows while NetworkManager answers" true vpn_named window Section vpn-updates visible
+expect "Delay shows in the pane" true vpn_named window Select vpn-poll visible
 vpn_editor_step "empty pane Add" create
 expect "the empty pane closes" ok ipc shell hide window vgs.system
 
@@ -702,13 +702,13 @@ expect "Travel L2TP: Off" 'off|false|free|false|' vpn_row "$vpn_travel" "Travel 
 expect "Campus AnyConnect: Not supported here, its switch locked with its reason" 'unsupported|false|locked|false|' vpn_row "$vpn_campus" "Campus AnyConnect"
 expect "Branch IPsec: Off" 'off|false|free|false|' vpn_row "$vpn_branch" "Branch IPsec"
 expect "Lab tunnel: Off" 'off|false|free|false|' vpn_row "$vpn_lab" "Lab tunnel"
-expect "Updates shows beside the profiles" true vpn_named window Section vpn-updates visible
+expect "Bar icon shows beside the profiles" true vpn_named window Section vpn-updates visible
 vpn_expand "Home tunnel details" "$vpn_home" "Home tunnel"
 expect_poll "Home tunnel shows its type, server and address" '"WireGuard"|"203.0.113.10:51820"|"10.20.0.2"|true' vpn_details "$vpn_home"
 vpn_expand "Office VPN details" "$vpn_office" "Office VPN"
 expect_poll "Office VPN shows its type and server, no address" '"OpenVPN"|"vpn.example.com"|hidden|true' vpn_details "$vpn_office"
 vpn_expand "Campus AnyConnect details" "$vpn_campus" "Campus AnyConnect"
-expect_poll "Campus AnyConnect keeps its details and Remove profile" '"OpenConnect"|"vpn.example.edu"|hidden|true' vpn_details "$vpn_campus"
+expect_poll "Campus AnyConnect keeps its details and Remove VPN" '"OpenConnect"|"vpn.example.edu"|hidden|true' vpn_details "$vpn_campus"
 vpn_editor_step "profile list Add" create
 vpn_editor_step "expanded profile Edit" edit
 # qml-smoke's existing filtered host PATH is sandbox-owned. Hide its
@@ -787,7 +787,7 @@ expect_poll "the focus returns to the switch after Escape" true vpn_named window
 expect "the prompt hands nmcli nothing" '[]' vpn_changes "$vpn_before"
 device_reply nm-connection-editor 0 "" "--edit=$vpn_travel"
 vpn_expand "saved password" "$vpn_travel" "Travel L2TP"
-vpn_press "Travel L2TP" RowAction "Edit in connection editor" || fail "saved password: Edit could not be pressed"
+vpn_press "Travel L2TP" RowAction "Edit" || fail "saved password: Edit could not be pressed"
 expect_poll "saved password: Edit passes Travel's published UUID" "[\"--edit=$vpn_travel\"]" vpn_editor_tail
 device_reply nmcli 0 "" connection up uuid "$vpn_travel"
 vpn_focus_roundtrip "saved password editor return"
@@ -811,13 +811,13 @@ device_reply nmcli 4 "$(cat -- "$vpn_fixtures/up-service-missing.txt")" connecti
 expect "Branch IPsec connects again" ok vpn_act profile-up "$vpn_branch"
 expect_poll "Branch IPsec: Plugin needed from the missing service, locked" 'plugin-needed|false|locked|false|' vpn_row "$vpn_branch" "Branch IPsec"
 vpn_expand "Branch IPsec details" "$vpn_branch" "Branch IPsec"
-expect_poll "Branch IPsec keeps its details and Remove profile" '"Cisco IPsec (vpnc)"|"ipsec.example.net"|hidden|true' vpn_details "$vpn_branch"
+expect_poll "Branch IPsec keeps its details and Remove VPN" '"Cisco IPsec (vpnc)"|"ipsec.example.net"|hidden|true' vpn_details "$vpn_branch"
 rescan "a requirements rescan after the plugin checks starts"
 expect_poll "the rescan keeps the installed OpenVPN plugin connectable" 'off|false|free|false|' vpn_row "$vpn_office" "Office VPN"
 expect "the rescan clears Branch IPsec's missing plugin" 'off|false|free|false|' vpn_row "$vpn_branch" "Branch IPsec"
 expect "each failed connect logs its operation and code alone" 5 log_lines 'vpn: operation=profile-up completion=failed code=4$'
 
-# Remove profile: Cancel keeps the profile; Remove deletes it by uuid and
+# Remove VPN: Cancel keeps the profile; Remove deletes it by uuid and
 # the focus moves to the profile now at its place.
 vpn_remove_ask_step "remove" "$vpn_campus" "Campus AnyConnect"
 vpn_remove_cancel_step "remove" "$vpn_campus"
@@ -840,7 +840,7 @@ expect "nmcli's output and private values are not drawn" false vpn_drawn_private
 
 expect "System closes after the profile checks" ok ipc shell hide window vgs.system
 
-# The flyout lists the profiles and has no Updates section. The pane's
+# The flyout lists the profiles and has no Bar icon section. The pane's
 # own sections stand in FirstView blocks the flyout never shows, so it
 # builds none of them: a section it has not built is one it does not show.
 vpn_flyout_shows() { # TYPE NAME
@@ -850,8 +850,8 @@ vpn_flyout_shows() { # TYPE NAME
 }
 expect "the flyout opens" ok ipc shell summon panel vgs.vpn '{}'
 expect_poll "the flyout lists the profiles" true vpn_named panel ProfileRow "vpn-profile:$vpn_lab" visible
-expect "the flyout has no Updates section" false vpn_flyout_shows Section vpn-updates
-expect "the flyout has no Check every" false vpn_flyout_shows Select vpn-poll
+expect "the flyout has no Bar icon section" false vpn_flyout_shows Section vpn-updates
+expect "the flyout has no Delay" false vpn_flyout_shows Select vpn-poll
 expect "the flyout has no Add or Edit action" '[]' vpn_editor_drawn
 
 expect "the flyout closes" ok ipc shell hide panel vgs.vpn
@@ -1528,7 +1528,7 @@ expect "the unconfirmed-remove control enables" ok ipc shell setPluginEnabled vg
 expect_poll "control: profiles publish again" '"available"' vpn_profiles state
 expect "control: the pane opens again" ok ipc shell summon window vgs.system '{"pane":"vgs.vpn"}'
 expect_poll "control: the pane draws Campus AnyConnect" 'unsupported|false|locked|false|' vpn_row "$vpn_campus" "Campus AnyConnect"
-expect "control: a Remove profile without the confirmation fails the ask step" failed vpn_control_failed \
+expect "control: a Remove VPN without the confirmation fails the ask step" failed vpn_control_failed \
   "$(vpn_control "$sandbox/vpn-ask-control.log" vpn_remove_ask_step control "$vpn_campus" "Campus AnyConnect")"
 control_output "$sandbox/vpn-ask-control.log"
 expect_poll "control: the unconfirmed remove ends" null vpn_profiles action

@@ -313,7 +313,7 @@ Item {
 
         function test_opens_on_the_switch_with_no_poll_setting() {
             compare(panel.initialFocus.Accessible.name, "Tailscale", "the header switch takes the keys");
-            compare(find(panel, item => item.objectName === "tailscale-poll"), null, "the flyout draws no Check every");
+            compare(find(panel, item => item.objectName === "tailscale-poll"), null, "the flyout draws no Delay");
         }
         function reading(verb) {
             const found = ProcessRegistry.processes.filter(row => row.running &&
@@ -650,7 +650,7 @@ Item {
         // writes the starred node IDs through `configure`, and the service,
         // given that setting, lists the device first, its star drawn checked
         // in the shared checked colour; the row's menu, which the keyboard
-        // opens, reads Unstar and puts both back.
+        // opens, reads Remove from favourites and puts both back.
         function test_a_star_keeps_a_network_device_at_the_top() {
             const made = freshPollingFlyout();
             made.statusText = JSON.stringify({ BackendState: "Running", TUN: true, Self: { ID: "self", HostName: "desk", TailscaleIPs: ["100.64.0.1"] },
@@ -667,12 +667,12 @@ Item {
             const star = key => find(made.panel, item => item.objectName === key + "/star" && item.label !== undefined);
             const drawn = key => [star(key).iconName, star(key).label, star(key).checked];
             compare(order(), ["nGATE", "nPIXEL", "nATTIC"]);
-            compare(drawn("nATTIC"), ["star", "Star", false]);
+            compare(drawn("nATTIC"), ["star", "Add to favourites", false]);
             clickDeviceAction(made.panel, star("nATTIC"));
             compare(made.configured, [["starred", ["nATTIC"]]]);
             compare(order(), ["nATTIC", "nGATE", "nPIXEL"], "the starred device leads");
-            compare(drawn("nATTIC"), ["vgs-star-filled", "Unstar", true]);
-            compare(drawn("nGATE"), ["star", "Star", false]);
+            compare(drawn("nATTIC"), ["vgs-star-filled", "Remove from favourites", true]);
+            compare(drawn("nGATE"), ["star", "Add to favourites", false]);
             tryVerify(() => Qt.colorEqual(star("nATTIC").contentItem.color, Theme.button.checked.foreground), 5000, "the star fills in the checked colour");
             list.current = 0;
             list.focusCurrent(Qt.TabFocusReason);
@@ -680,11 +680,11 @@ Item {
             keyClick(Qt.Key_F10, Qt.ShiftModifier);
             const menu = deepFind(list.rowAt(0), item => item.triggerCurrent !== undefined);
             tryCompare(menu, "opened", true);
-            compare(menu.items()[0].text, "Unstar");
+            compare(menu.items()[0].text, "Remove from favourites");
             keyClick(Qt.Key_Return);
             compare(made.configured, [["starred", ["nATTIC"]], ["starred", []]]);
             compare(order(), ["nGATE", "nPIXEL", "nATTIC"], "an unstarred device returns to its place");
-            compare(drawn("nATTIC"), ["star", "Star", false]);
+            compare(drawn("nATTIC"), ["star", "Add to favourites", false]);
             made.panel.close();
         }
         // The first item under ITEM that WANTED takes, drawn or not.
@@ -788,7 +788,7 @@ Item {
                 { tag: "unread", value: () => Logic.inboundHeld("unread", inboundRead()), secondary: "Could not check connections.", rows: 0, count: "2", info: false, offer: false },
                 { tag: "unread zero", value: () => Logic.inboundHeld("unread", Logic.inboundIdle()), secondary: "Could not check connections.", rows: 0, count: "", info: false, offer: false },
                 { tag: "userspace", value: () => Logic.inboundHeld("userspace", inboundRead()), secondary: Logic.USERSPACE_TEXT, rows: 0, count: "", info: true, offer: false },
-                { tag: "no-ss", value: () => Logic.inboundHeld("no-ss", inboundRead()), secondary: "Needs a tool to check connections.", rows: 0, count: "", info: false, offer: true }
+                { tag: "no-ss", value: () => Logic.inboundHeld("no-ss", inboundRead()), secondary: "To see connections, install one more program.", rows: 0, count: "", info: false, offer: true }
             ];
         }
         function test_who_is_connected_reads_each_state(data) {
@@ -1103,7 +1103,7 @@ Item {
             panel.visible = false;
             const made = createTemporaryObject(chooserAlone, root);
             made.chooser.exitNodes = root.snapshot.exitNodes;
-            made.chooser.disabledReason = "The administrator holds Tailscale.";
+            made.chooser.disabledReason = "Only an administrator can change Tailscale.";
             const spy = createTemporaryObject(chooseSpy, root, { target: made.chooser });
             const countries = find(made, item => item.objectName === "tailscale-exit-countries");
             countries.current = countries.rows.findIndex(row => row.code === "CH");

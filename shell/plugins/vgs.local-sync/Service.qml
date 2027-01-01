@@ -143,7 +143,7 @@ Item {
     // take the other's answers.
     function read() {
         if (!canRead) {
-            problem = "Local Sync needs systemd's tools to read the jobs.";
+            problem = "To see your sync jobs, this computer needs systemd.";
             publish();
             return;
         }

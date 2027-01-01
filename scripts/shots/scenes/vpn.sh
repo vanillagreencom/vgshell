@@ -63,7 +63,7 @@ scene_vpn() { # MODE
   vpn_shot_expand panel "" "Home tunnel" "$vpn_shot_home" true
   expect_poll "the flyout shows Home tunnel's address" '"10.20.0.2"' vpn_shot_read panel Label "vpn-address:$vpn_shot_home" text
   vpn_shot_check
-  expect_poll "the flyout draws no Remove profile" false vpn_shot_read panel RowAction "vpn-remove:$vpn_shot_home" visible
+  expect_poll "the flyout draws no Remove VPN" false vpn_shot_read panel RowAction "vpn-remove:$vpn_shot_home" visible
   park_pointer
   take "vpn-$1-dropdown"
   vpn_shot_leak "$1"
@@ -77,12 +77,12 @@ scene_vpn() { # MODE
   expect "VPN's pane summons" ok ipc shell summon window vgs.system '{"pane":"vgs.vpn"}'
   expect_poll "VPN's pane is mounted" shown vpn_shot_shown
   vpn_shot_expand window "window:System Settings" "Office VPN" "$vpn_shot_office" true
-  expect_poll "Office VPN ends its details with Remove profile" true vpn_shot_read window RowAction "vpn-remove:$vpn_shot_office" visible
+  expect_poll "Office VPN ends its details with Remove VPN" true vpn_shot_read window RowAction "vpn-remove:$vpn_shot_office" visible
   expect_poll "Office VPN offers its connection editor" true vpn_shot_read window RowAction "vpn-edit:$vpn_shot_office" visible
   park_pointer
   vpn_shot_record "vpn-$1-pane" "$1"
   take "vpn-$1-pane"
-  click_item "window:System Settings" window vgs.vpn RowAction "Remove profile" || fail "the click on Remove profile failed"
+  click_item "window:System Settings" window vgs.vpn RowAction "$vpn_shot_remove" || fail "the click on $vpn_shot_remove failed"
   expect_poll "the remove confirmation shows" true vpn_shot_read window Dialog vpn-remove-confirm visible
   expect_poll "Cancel holds the focus" '["Button", "Cancel"]' vpn_shot_focus
   park_pointer
@@ -116,7 +116,7 @@ scene_vpn() { # MODE
   tree_rescan "a scan finds the OpenVPN plugin gone"
   expect_poll "the OpenVPN plugin reads missing" missing vpn_shot_openvpn
   expect_poll "Office VPN's switch says why it cannot connect" true vpn_shot_blocked window "$vpn_shot_office"
-  expect "the VPN pane scrolls back to its Profiles heading" shown vpn_shot_top
+  expect "the VPN pane scrolls back to its list heading" shown vpn_shot_top
   park_pointer
   vpn_shot_record "vpn-$1-pane-plugin" "$1"
   take "vpn-$1-pane-plugin"
@@ -245,7 +245,7 @@ vpn_kill_file() { if [[ -f $vpn_kill_state ]]; then python3 -c 'import json,sys;
 vpn_kill_text() { python3 -c 'import json,sys; print(json.dumps("version=1\nmeant-on=%s\nkill-switch=%s\nportal-until=%s\n" % tuple(sys.argv[1:])))' "$@"; } # MEANT MODE PORTAL
 
 # vpn_kill_take NAME MODE [ROW]: the end of the VPN section, revealed at
-# its Updates field, and the end of the flyout, where the kill switch row
+# its Delay field, and the end of the flyout, where the kill switch row
 # sits. A tree without the row takes the same frames at the same step,
 # so `setup` is a before and after pair; ROW `row` also holds the row
 # drawn.
@@ -382,7 +382,7 @@ vpn_kill_heldrow() { # MODE
   expect_poll "VPN's pane is mounted for the held row shot" shown vpn_shot_shown
   vpn_shot_expand window "window:System Settings" "Home tunnel" "$vpn_shot_home" true || return
   [[ $reconnect == false ]] || expect_poll "the section's held row offers Reconnect" true vpn_shot_read window RowAction "vpn-reconnect:$vpn_shot_home" visible
-  expect "the VPN pane shows its Profiles heading for the held row" shown vpn_shot_top
+  expect "the VPN pane shows its list heading for the held row" shown vpn_shot_top
   park_pointer
   take "vpn-$1-pane-kill-heldrow"
   vpn_shot_expand window "window:System Settings" "Home tunnel" "$vpn_shot_home" false
@@ -531,13 +531,13 @@ vpn_kill_lines() { # HOST
 }
 
 # vpn_kill_top NAME MODE: the top of the VPN section, revealed at its
-# Profiles heading, and of the flyout, where the problem line sits.
+# list heading, and of the flyout, where the problem line sits.
 # vpn_kill_top NAME MODE [NOTICE]: the top of the section and the flyout;
 # NOTICE names a Callout each must draw.
 vpn_kill_top() { # NAME MODE [NOTICE]
   expect "VPN's pane summons for the problem shot" ok ipc shell summon window vgs.system '{"pane":"vgs.vpn"}'
   expect_poll "VPN's pane is mounted for the problem shot" shown vpn_shot_shown
-  expect "the VPN pane shows its Profiles heading" shown vpn_shot_top
+  expect "the VPN pane shows its list heading" shown vpn_shot_top
   [[ -z ${3:-} ]] || expect_poll "the section draws $3" true vpn_shot_read window Callout "$3" visible
   park_pointer
   vpn_shot_record "vpn-$2-pane-kill-$1" "$2"
@@ -637,9 +637,9 @@ vpn_shot_portal() { # MODE
     expect_poll "Home tunnel is drawn as paused in the VPN section" paused vpn_shot_row_key "$vpn_shot_home"
     [[ $(vpn_shot_row_key "$vpn_shot_home") == paused ]] || { fail "Home tunnel is no longer paused"; return 1; }
   fi
-  expect_poll "the paused shot has the Profiles heading" shown vpn_shot_top
-  expect "the VPN section scrolls to its first row" 0 ipc smoke setViewY window vgs.system Profiles 0
-  box="$(ipc smoke viewHolding window vgs.system Profiles)" || return 1
+  expect_poll "the paused shot has the list heading" shown vpn_shot_top
+  expect "the VPN section scrolls to its first row" 0 ipc smoke setViewY window vgs.system "$vpn_shot_heading" 0
+  box="$(ipc smoke viewHolding window vgs.system "$vpn_shot_heading")" || return 1
   origin="$(surface_box "window:System Settings")" || return 1
   crop="$(py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin)["box"]; ox,oy,*_=json.loads(sys.argv[1]); print(json.dumps([ox+x,oy+y,w,h]))' "$origin" <<<"$box")" || return 1
   record_item "$name" "$crop"
@@ -874,9 +874,9 @@ vpn_shot_focus() { ipc smoke activeFocusItem window vgs.vpn | py_reply 'import j
 
 vpn_shot_deletes() { device_calls nmcli | py_reply 'import json,sys; print(json.dumps([c for c in json.load(sys.stdin) if c[:2] == ["connection", "delete"]]))'; }
 
-vpn_shot_top() { ipc smoke revealText window vgs.system SectionHeader "Profiles" | py_reply 'import json,sys; value=json.load(sys.stdin); print("shown" if type(value) in (int,float) else value)'; }
+vpn_shot_top() { ipc smoke revealText window vgs.system SectionHeader "$vpn_shot_heading" | py_reply 'import json,sys; value=json.load(sys.stdin); print("shown" if type(value) in (int,float) else value)'; }
 
-vpn_shot_end() { ipc smoke revealText window vgs.system Field "Check every" | py_reply 'import json,sys; value=json.load(sys.stdin); print(("moved" if value > 0 else "fits") if type(value) in (int,float) else value)'; }
+vpn_shot_end() { ipc smoke revealText window vgs.system Field "$vpn_shot_poll" | py_reply 'import json,sys; value=json.load(sys.stdin); print(("moved" if value > 0 else "fits") if type(value) in (int,float) else value)'; }
 
 vpn_shot_panel() {
   ipc_visibility shown hidden smoke instanceGeometry panel vgs.vpn

@@ -79,8 +79,8 @@ $add && commands+=("ssh-add $(shown "$key")")
 commands+=("ssh-copy-id -i $(shown "$key").pub -- $host")
 
 lines=("This computer signs in to $host with a key, so Connect needs no password.")
-$exposed && lines+=("Other accounts on this computer have access to your key, so ssh will not use it. It becomes readable only by you.")
-$add && lines+=("Your key has a passphrase. Type it when ssh-add asks: your SSH agent keeps the key open until you sign out.")
+$exposed && lines+=("Other users of this computer can read your key, so SSH refuses it. VGS makes it readable only by you.")
+$add && lines+=("Your key has a passphrase. Type it when asked. It stays open until you sign out.")
 lines+=("Type the password of your account on $host when it asks. VGS does not see or keep it.")
 vgs_tui_header "Set up sign-in to $host" "${lines[@]}"
 vgs_tui_commands "${commands[@]}"
@@ -106,7 +106,7 @@ if $derive; then
   ssh-keygen -y -f "$key" >"$key.pub.new" && mv -- "$key.pub.new" "$key.pub" || { rm -f -- "$key.pub.new"; vgs_tui_error "ssh-keygen could not read the key $(shown "$key")."; exit 1; }
 fi
 if $add; then
-  vgs_tui_step "Loading the key into your SSH agent"
+  vgs_tui_step "Opening your key"
   ssh-add "$key" || { vgs_tui_error "The SSH agent did not take the key, so Remote desktop cannot use it."; exit 1; }
 fi
 vgs_tui_step "Copying the key to $host"

@@ -78,7 +78,8 @@ PY
 local_sync_shot_draft() { ipc vgs.agent-debug invoke draft "" | py_reply 'import json,sys; d=json.load(sys.stdin); print(json.dumps([d["facts"] is not None and d["facts"]["unit"], d["agent"]]))'; }
 
 scene_local-sync() { # MODE
-  local mode="$1" world="$sandbox/local-sync-shots-$1" saved="$sandbox/local-sync-shots-$1.json" draft
+  local mode="$1" world="$sandbox/local-sync-shots-$1" saved="$sandbox/local-sync-shots-$1.json" draft agent="Ask an agent"
+  ! tree_has shell/plugins/vgs.local-sync/Panel.qml '"Send to agent"' || agent="Send to agent"
   cp -- "$home/.config/vgshell/shell.json" "$saved"
   expect "Agent Debug is on for its window" ok ipc shell setPluginEnabled vgs.agent-debug true
   expect_poll "Agent Debug is built for its window" True record_exists vgs.agent-debug
@@ -109,8 +110,8 @@ scene_local-sync() { # MODE
     take "local-sync-$mode-details"
     local_sync_shot_press "Back to sync jobs" || fail "the click on Back failed"
     expect_poll "Back returns to the cards" '""' ipc smoke readInstance panel vgs.local-sync detailsUnit
-    click_item panel vgs.local-sync RowAction "Send to agent" || fail "the click on Send to agent failed"
-    expect_poll "Send to agent opens Agent Debug's draft" 1 window_count "Agent Debug"
+    click_item panel vgs.local-sync RowAction "$agent" || fail "the click on $agent failed"
+    expect_poll "Ask an agent opens Agent Debug's draft" 1 window_count "Agent Debug"
     expect_poll "the draft holds the failed job for Claude Code" '["documents-backup.service", "Claude Code"]' local_sync_shot_draft
     take "local-sync-$mode-agent-debug-draft"
     expect "the draft is cancelled" ok ipc vgs.agent-debug invoke draft-cancel ""
@@ -120,8 +121,8 @@ scene_local-sync() { # MODE
     expect "the plugin settings are read again" ok ipc shell reloadConfig
     click_centre "$(bar_key)" vgs.local-sync || fail "the second click on the Local Sync bar item failed"
     expect_poll "the Local Sync flyout opens again" shown local_sync_shot_shown panel vgs.local-sync
-    click_item panel vgs.local-sync RowAction "Send to agent" || fail "the second click on Send to agent failed"
-    expect_poll "Send to agent with no agent opens the draft" 1 window_count "Agent Debug"
+    click_item panel vgs.local-sync RowAction "$agent" || fail "the second click on $agent failed"
+    expect_poll "Ask an agent with no agent opens the draft" 1 window_count "Agent Debug"
     expect_poll "the draft holds the failed job with no agent" '["documents-backup.service", ""]' local_sync_shot_draft
     take "local-sync-$mode-agent-debug-draft-no-agent"
     expect "the agentless draft is cancelled" ok ipc vgs.agent-debug invoke draft-cancel ""

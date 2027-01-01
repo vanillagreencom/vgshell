@@ -82,8 +82,8 @@ Column {
                     model: root.choices
                     textRole: "label"
                     currentIndex: root.chosenIndex
-                    // A saved profile no longer listed; the error line says so.
-                    placeholderText: "Profile unavailable"
+                    // A saved VPN no longer listed; the error line says so.
+                    placeholderText: "VPN unavailable"
                     onActivated: index => root.save("autoConnect", index === 0 ? "" : root.choices[index].value)
                 }
             }
@@ -137,7 +137,7 @@ Column {
                     objectName: "vpn-trusted-wired"
                     anchors.verticalCenter: parent.verticalCenter
                     size: "sm"
-                    Accessible.name: "Trust " + root.networks.wiredName
+                    Accessible.name: "Trust " + root.networks.wiredName + ": the VPN does not connect by itself there"
                     checked: root.wired.value !== "" && root.trusted.wired.indexOf(root.wired.value) !== -1
                     onToggled: {
                         const wanted = checked;
@@ -167,7 +167,7 @@ Column {
                         objectName: "vpn-trusted:" + networkRow.modelData.uuid
                         anchors.verticalCenter: parent.verticalCenter
                         size: "sm"
-                        Accessible.name: "Trust " + networkRow.modelData.name
+                        Accessible.name: "Trust " + networkRow.modelData.name + ": the VPN does not connect by itself there"
                         checked: root.trusted.wifi.indexOf(networkRow.modelData.uuid) !== -1
                         onToggled: {
                             const wanted = checked;

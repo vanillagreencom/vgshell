@@ -11,7 +11,7 @@ import "../../shell/plugins/vgs.local-sync/SyncLogic.js" as Logic
 // folder is unreachable. Each card is the one SyncLogic.card makes; each
 // action asks the stub shell what the panel promises: a chip opens its
 // folder through the core folder route, View log opens the job's log TUI
-// and closes the flyout, Send to agent hands the job's facts to Agent
+// and closes the flyout, Ask an agent hands the job's facts to Agent
 // Debug's receiver and Add and an Automations job's Remove to Automations',
 // each stub receiver recording its own key, Details replaces the cards,
 // and Remove asks first and only then asks the service to stop the job.
@@ -147,7 +147,7 @@ Item {
         function test_send_to_agent_hands_the_facts() {
             mouseClick(link(card("photos.service"), "agent"));
             compare(root.handed.length, 1);
-            compare(root.handed[0][0], Logic.AGENT_TARGET, "Send to agent hands the facts to Agent Debug");
+            compare(root.handed[0][0], Logic.AGENT_TARGET, "Ask an agent hands the facts to Agent Debug");
             const facts = JSON.parse(root.handed[0][1]);
             compare([facts.kind, facts.unit, facts.error], ["sync", "photos.service", "rsync error: error in file IO (code 11)"]);
             compare(JSON.stringify(root.calls), JSON.stringify([["hide", "panel"]]));

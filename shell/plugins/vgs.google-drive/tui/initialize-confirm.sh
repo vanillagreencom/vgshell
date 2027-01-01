@@ -9,4 +9,4 @@ unset VGS_TUI_UNATTENDED
 # The outer TUI logs runner diagnostics. Its visible stdout remains the
 # terminal; give gum that terminal for its prompt on stderr as well.
 if [[ -t 1 ]]; then exec 2>&1; fi
-vgs_tui_confirm "Have you reviewed the preview and paused other writers? Create the listed folders and access files, move the listed download copies, and start two-way sync?" --default=false
+vgs_tui_confirm "Is the list above right, and does nobody change these folders now? VGS then makes the folders and files in the list, moves the copies of Google documents, and starts two-way sync." --default=false

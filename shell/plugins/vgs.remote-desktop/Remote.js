@@ -29,19 +29,26 @@ function sessionValue(sessions, hosts) {
     return { active: sessions.length > 0, peers: peers };
 }
 
-// The indicator's tooltip, { title, details }: Omarchy's "Remote session
-// from <addresses>", naming the computer where SSH names it, so the owner
-// sees who is connected, with a line per viewer.
+// The indicator's tooltip, { title, details }, naming the computer where
+// SSH names it, so the owner sees who is connected, with a line per viewer.
 function tooltip(session) {
     const peers = session.peers;
     const line = peer => peer.name === "" ? peer.address : peer.name + " · " + peer.address;
-    if (peers.length === 0) return { title: "Remote session", details: [] };
+    if (peers.length === 0) return { title: "Someone is connected", details: [] };
     if (peers.length === 1) {
         const only = peers[0];
-        return only.name === "" ? { title: "Remote session from " + only.address, details: [] }
-            : { title: "Remote session from " + only.name, details: [line(only)] };
+        return only.name === "" ? { title: "Connected from " + only.address, details: [] }
+            : { title: "Connected from " + only.name, details: [line(only)] };
     }
-    return { title: "Remote session from " + peers.length + " computers", details: peers.map(line) };
+    return { title: peers.length + " computers are connected", details: peers.map(line) };
+}
+
+// What a notice says of SESSION's ended viewers: who was disconnected, by
+// the computer's name or address, or how many computers were.
+function disconnected(session) {
+    const peers = session.peers;
+    const who = peers.length === 0 ? "Someone was" : peers.length === 1 ? (peers[0].name || peers[0].address) + " was" : peers.length + " computers were";
+    return who + " disconnected. This computer no longer accepts connections.";
 }
 
 // TEXT cut to MAX characters with an ellipsis: the core refuses a whole
@@ -67,7 +74,7 @@ function seedProfiles(hosts, defaults) {
 }
 
 // PROFILE's screen and window as the Settings page labels them, from the
-// manifest's list ITEMS: "Private screen · Full screen".
+// manifest's list ITEMS: "A separate display · Full screen".
 function summary(profile, items) {
     const label = field => (items[field].options.find(option => option.value === profile[field]) || { label: profile[field] }).label;
     return label("screen") + " · " + label("window");
@@ -84,7 +91,7 @@ const FLAGS = {
 };
 
 // { argv } for PROFILE, or { field } naming the field that keeps it from
-// connecting: `host`, or `output` for One screen with no screen name.
+// connecting: `host`, or `output` for One display with no display name.
 // gliff passes the host to ssh and the remote shell parses the
 // --server-bin value, so both hold only judged words, and the server flags
 // only enum values and a number. gliff 0.4.1's options: omacom/gliff
@@ -126,7 +133,7 @@ function launcherRows(profiles, items) {
 }
 
 // Each reading of the core's `service-sshd` probe: the optional step
-// `ssh` and what Hosting says under its switch while hosting is on.
+// `ssh` and what Remote access says under its switch while hosting is on.
 const OFF = "Other computers cannot connect: SSH is off. [Turn on SSH](page:vgs.remote-desktop/Settings/ssh).";
 const SSH = {
     ready: { step: { tone: "ok", text: "On" }, line: "" },
@@ -147,7 +154,7 @@ function sshStep(hosting, ssh) {
     return ssh === "" ? null : (SSH[ssh] || SSH.unknown).step;
 }
 
-// What the Hosting setting says under its switch, "" for nothing. While
+// What the Remote access setting says under its switch, "" for nothing. While
 // hosting is on: why other computers cannot connect. While it is off and
 // the core reports `pending-restart`, that the change takes full effect at
 // the next sign-in, since Hyprland reads permission rules only when it
@@ -159,8 +166,8 @@ function hostingText(hosting, ssh, server, permission) {
     if (hosting)
         return ssh === "" ? "" : (SSH[ssh] || SSH.unknown).line;
     if (permission === "pending-restart")
-        return "Hosting off takes full effect after you sign in again. Until then, VGS ends each session it finds.";
+        return "The change is complete after you sign in again. Until then, VGS ends each connection that it finds.";
     if (permission === "withheld" || permission === "withheld-loaded" || permission === "unwired")
-        return "Your Hyprland settings keep VGS from refusing screen capture, so VGS ends each session it finds.";
+        return "Your Hyprland config lets other programs see the screen, so VGS can only end a connection after it starts.";
     return "";
 }

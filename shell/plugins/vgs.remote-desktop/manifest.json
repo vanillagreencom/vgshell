@@ -58,9 +58,9 @@
     "hosting": {
       "page": "vgs.remote-desktop",
       "type": "boolean",
-      "label": "Hosting",
-      "description": "When off, no other computer can open a remote desktop to this one",
-      "info": "Turning off hosting leaves SSH settings unchanged. Other computers connect to this desktop over SSH.\nOn the other computer, use Set up sign-in in Remote desktop to enable key sign-in to this computer.\nWindows marked no_screen_share in your Hyprland configuration stay hidden in all screen captures, including remote sessions.",
+      "label": "Remote access",
+      "description": "Other computers can then see and use this desktop. SSH stays as it is when you turn this off.",
+      "info": "On each computer that will connect, open Remote desktop, add this computer and choose Set up sign-in.",
       "problem": "hostingProblem"
     },
     "profiles": {
@@ -73,24 +73,24 @@
         "host": {
           "type": "string",
           "label": "Computer",
-          "info": "Enter a name from your SSH settings, or user@address.",
+          "info": "A name from your SSH settings, or user@address.",
           "optionsFrom": "hosts",
           "placeholder": "No computer",
           "allowCustom": true
         },
         "screen": {
           "type": "enum",
-          "label": "Screen",
+          "label": "Show",
           "options": [
-            { "value": "active", "label": "Its active screen" },
-            { "value": "one", "label": "One screen" },
-            { "value": "private", "label": "Private screen" }
+            { "value": "active", "label": "The display in use" },
+            { "value": "one", "label": "One display" },
+            { "value": "private", "label": "A separate display" }
           ]
         },
         "output": {
           "type": "string",
-          "label": "Screen name",
-          "description": "Used with One screen",
+          "label": "Name of the display",
+          "description": "Only for One display",
           "presets": [
             { "value": "", "label": "None" },
             { "value": "eDP-1" },
@@ -111,7 +111,7 @@
         "video": {
           "type": "enum",
           "label": "Video",
-          "info": "This controls how your computer reads incoming video. The other computer sets how it sends video.\nGraphics card uses less power and works with AMD and Intel graphics. Processor works on every computer.",
+          "info": "The graphics card needs less power, but works only with AMD and Intel.",
           "options": [
             { "value": "auto", "label": "Automatic" },
             { "value": "gpu", "label": "Graphics card" },
@@ -120,16 +120,16 @@
         },
         "picture": {
           "type": "enum",
-          "label": "Picture",
+          "label": "Picture quality",
           "options": [
-            { "value": "auto", "label": "Adapt to the link" },
-            { "value": "low-bandwidth", "label": "Low bandwidth" },
-            { "value": "full-chroma", "label": "Full colour on the processor" }
+            { "value": "auto", "label": "Automatic" },
+            { "value": "low-bandwidth", "label": "For slow networks" },
+            { "value": "full-chroma", "label": "Best colours" }
           ]
         },
         "bitrate": {
           "type": "number",
-          "label": "Bitrate limit",
+          "label": "Speed limit",
           "presets": [
             { "value": 0, "label": "Automatic" },
             { "value": 10, "label": "10 Mbit/s" },
@@ -141,11 +141,11 @@
         "capture": {
           "type": "enum",
           "label": "Capture",
-          "info": "Use Read back frames if Automatic gives a black picture, such as in a virtual machine.",
+          "info": "If the picture is black, choose the other one.",
           "options": [
             { "value": "auto", "label": "Automatic" },
-            { "value": "dmabuf", "label": "Graphics memory" },
-            { "value": "shm", "label": "Read back frames" }
+            { "value": "dmabuf", "label": "Fast way" },
+            { "value": "shm", "label": "Slow way" }
           ]
         },
         "clipboard": {
@@ -154,8 +154,8 @@
         },
         "releaseKey": {
           "type": "enum",
-          "label": "Release keys",
-          "info": "Press these keys to give this computer control of the keyboard again.",
+          "label": "Exit keys",
+          "info": "The other computer takes your keyboard. These keys give it back.",
           "options": [
             { "value": "shift+escape", "label": "Shift+Esc" },
             { "value": "ctrl+alt+q", "label": "Ctrl+Alt+Q" },
@@ -187,7 +187,7 @@
       },
       "optional": true,
       "setting": "profiles",
-      "purpose": "Opens the desktop of your other computers",
+      "purpose": "Shows the desktop of your other computers",
       "floor": "0.4.1"
     },
     {
@@ -200,7 +200,7 @@
       },
       "optional": true,
       "setting": "profiles",
-      "purpose": "Sends remote desktop connection output to the system journal"
+      "purpose": "Keeps a log of connections"
     },
     {
       "command": "gliff-server",
@@ -209,7 +209,7 @@
       },
       "optional": true,
       "setting": "hosting",
-      "purpose": "Lets your other computers open this desktop"
+      "purpose": "Lets your other computers use this desktop"
     },
     {
       "command": "ssh",
@@ -233,7 +233,7 @@
       },
       "optional": true,
       "setting": "profiles",
-      "purpose": "Makes the key Set up sign-in uses"
+      "purpose": "Makes your key for sign-in"
     },
     {
       "command": "ssh-copy-id",
@@ -245,7 +245,7 @@
       },
       "optional": true,
       "setting": "profiles",
-      "purpose": "Copies your key to another computer for Set up sign-in"
+      "purpose": "Copies your key to another computer"
     },
     {
       "command": "sshd",
@@ -274,7 +274,7 @@
   "status": {
     "session": {
       "type": "data",
-      "label": "Remote session"
+      "label": "Connected now"
     },
     "hosts": {
       "type": "choices",
@@ -282,11 +282,11 @@
     },
     "connectRows": {
       "type": "launcherRows",
-      "label": "Launcher rows"
+      "label": "In the launcher"
     },
     "hostingProblem": {
       "type": "text",
-      "label": "Hosting",
+      "label": "Remote access",
       "hidden": true
     },
     "ssh": {
@@ -317,8 +317,7 @@
     "binds": [
       {
         "shortcut": "connect-first",
-        "key": null,
-        "info": "Connects to the first computer in your list."
+        "key": null
       }
     ],
     "permissions": {

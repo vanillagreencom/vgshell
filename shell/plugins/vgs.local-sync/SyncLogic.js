@@ -733,7 +733,7 @@ function unavailableText(engine) {
 }
 
 // The sentence that says a continuous job cannot confirm a copy's end.
-var NO_END = "This job does not report when a copy ends.";
+var NO_END = "VGS cannot tell when this job has finished a copy.";
 
 // The flyout card of JOB: { unit, name, state, stateText, tone, from, to,
 // recent, explanation, next, actions, good, tried }. TONE is neutral, info
@@ -764,7 +764,7 @@ function card(job, facts, copying, seen, now, when) {
     // an exit within the second of the last line covers it.
     if (good > 0 && good + 1000 > tried) out.recent = "Last sync: " + when(good, now);
     else if (tried > 0) out.recent = "Last tried: " + when(tried, now);
-    else out.recent = "No copies recorded.";
+    else out.recent = "Nothing copied yet.";
     if (state === "attention") {
         out.explanation = problemOf(facts.problem).text;
         out.next = problemOf(facts.problem).next;
@@ -787,18 +787,18 @@ function card(job, facts, copying, seen, now, when) {
 function details(job, facts, copying, seen, now, when) {
     var c = card(job, facts, copying, seen, now, when);
     var failing = c.state === "failed" || c.state === "attention";
-    var how = job.via === "automation" ? "Automations job" : job.continuous ? "runs all the time"
+    var how = job.via === "automation" ? "From Automations" : job.continuous ? "runs all the time"
         : job.triggers.length > 0 ? "Started by " + job.triggers.join(", ") : "Runs once when started";
     var rows = [
-        { label: "System job", value: job.unit, tone: "neutral" },
+        { label: "Job name in systemd", value: job.unit, tone: "neutral" },
         { label: "Description", value: job.description, tone: "neutral" },
-        { label: "Engine", value: job.engine + " · " + how, tone: "neutral" },
+        { label: "Copies with", value: job.engine + " · " + how, tone: "neutral" },
         { label: "From", value: job.from === "" ? "Not readable from the job" : job.from, tone: "neutral" },
         { label: "To", value: job.to === "" ? "Not readable from the job" : job.to, tone: "neutral" },
         { label: "State", value: c.stateText, tone: c.tone },
-        { label: "Last attempt", value: c.tried > 0 ? when(c.tried, now) : "Not recorded", tone: "neutral" },
-        { label: "Last sync", value: c.good > 0 ? when(c.good, now) : "Not recorded", tone: "neutral" },
-        { label: "Last result", value: failing ? (job.mainStatus > 0 && !job.continuous ? "Failed · Exit code " + job.mainStatus : "Failed") : c.good > 0 ? "Success" : "Not recorded", tone: failing ? "danger" : "neutral" },
+        { label: "Last attempt", value: c.tried > 0 ? when(c.tried, now) : "Not known", tone: "neutral" },
+        { label: "Last sync", value: c.good > 0 ? when(c.good, now) : "Not known", tone: "neutral" },
+        { label: "Last result", value: failing ? (job.mainStatus > 0 && !job.continuous ? "Failed · Exit code " + job.mainStatus : "Failed") : c.good > 0 ? "Success" : "Not known", tone: failing ? "danger" : "neutral" },
         { label: "Errors", value: failing && facts.error !== "" ? facts.error : "No errors recorded", tone: failing && facts.error !== "" ? "danger" : "neutral" }
     ].filter(function (row) { return row.value !== ""; });
     return { rows: rows, help: job.continuous && c.good === 0 ? NO_END : "" };
@@ -841,7 +841,7 @@ function bar(cards) {
 }
 
 // The fixed handoff receivers Local Sync hands its actions to (D127):
-// Agent Debug's Diagnose for Send to agent, and Automations' sync job for
+// Agent Debug's Diagnose for Ask an agent, and Automations' sync job for
 // Add and for Remove of a job Automations runs. Each opens a draft its
 // owner shows and starts nothing until the user presses Run, Save or
 // Remove there.
@@ -860,7 +860,7 @@ function removeRequest(job) {
     return JSON.stringify({ action: "remove", id: job.automation });
 }
 
-// The text Send to agent hands over for JOB with FACTS: the failure's facts
+// The text Ask an agent hands over for JOB with FACTS: the failure's facts
 // as one JSON object, the shape Agent Debug's Debug.syncFacts reads. It
 // holds the job's own words and its newest error line, never a file's
 // content.
@@ -882,7 +882,7 @@ function agentFacts(job, facts) {
 function removal(job) {
     return {
         title: "Remove " + job.name + "?",
-        text: "This stops the job and turns it off. Your folders and the job's setup file stay.",
+        text: "It stops and does not start again. Your folders and its settings file stay.",
         action: "Stop and turn off"
     };
 }

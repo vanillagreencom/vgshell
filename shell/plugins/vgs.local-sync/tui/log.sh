@@ -21,5 +21,5 @@ if ! one_unit "$@"; then
 fi
 unit="$1"
 
-vgs_tui_text "Recent sync log entries"
+vgs_tui_text "The newest lines"
 journalctl --user -u "$unit" -n 200 --no-pager

@@ -309,7 +309,7 @@ Item {
                     width: parent.width
                     role: "bodyStrong"
                     text: root.header !== null ? root.header.headline
-                        : root.syncStatus !== undefined && root.syncStatus !== null ? root.syncStatus.text : "Reading the sync status"
+                        : root.syncStatus !== undefined && root.syncStatus !== null ? root.syncStatus.text : "Loading"
                     color: root.header !== null ? root.toneColor(root.header.tone) : Theme.color.textMuted
                     wrapMode: Text.Wrap
                 }
@@ -503,13 +503,13 @@ Item {
         Disclosure {
             width: layout.contentWidth
             visible: root.known && root.cloud.twoWaySync && root.cloud.pairs.length > 0
-            text: "Recovery and native-document copies"
+            text: "Kept copies and Google documents"
             iconName: "folder"
             cursor: foldersCursor
             Label {
                 width: parent.width
                 role: "hint"
-                text: "Files from Google’s own apps, such as Docs and Sheets, stay in Google Drive. Their downloaded copies do not sync back. Moving a file between folder pairs adds it to one pair and removes it from the other."
+                text: "Google documents, such as Docs and Sheets, stay on Google Drive. You can open a copy here, but changes to it do not go back."
                 wrapMode: Text.Wrap
             }
             GroupList {
@@ -531,11 +531,11 @@ Item {
                         RowActions {
                             width: parent.width
                             RowAction {
-                                text: "Open local recovery"
+                                text: "Open kept copies"
                                 onClicked: root.showFolder(parent.parent.modelData.recoveryPath)
                             }
                             RowAction {
-                                text: "Open native-document copies"
+                                text: "Open copies of Google documents"
                                 onClicked: root.showFolder(parent.parent.modelData.exportsPath)
                             }
                         }

@@ -123,7 +123,7 @@ Item {
     }
 
     function linkText(action) {
-        return action === "log" ? "View log" : action === "agent" ? "Send to agent" : "See what is missing";
+        return action === "log" ? "View log" : action === "agent" ? "Ask an agent" : "See what is missing";
     }
 
     function act(action, card) {
@@ -336,7 +336,7 @@ Item {
             width: layout.contentWidth
             visible: root.known && root.value.ready && root.jobs.length === 0 && root.detailsView === null
             iconName: "folder-sync"
-            text: "No sync jobs on this computer."
+            text: "No sync jobs on this computer yet."
         }
 
         Repeater {

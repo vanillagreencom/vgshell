@@ -11,7 +11,7 @@ import "VpnLogic.js" as Logic
 // hides in both. System Settings adds the Profiles heading with what VGS
 // can connect, Remove profile in each expanded profile, the import hint,
 // the empty and NetworkManager-absent states, Connect automatically
-// (AutoConnect) while a profile is listed, and the Updates section while
+// (AutoConnect) while a profile is listed, and the Bar icon section while
 // NetworkManager answers.
 //
 // The remove confirmation is a Dialog over a Scrim in the body's own
@@ -96,7 +96,7 @@ FocusScope {
     function open() {
         if (leaseId === "") leaseId = String(root);
         if (shell !== null && !leased) {
-            leased = answered(shell.ipc.call("lease", JSON.stringify({ id: leaseId, open: true })), "VGS could not refresh VPN profiles.") === "ok";
+            leased = answered(shell.ipc.call("lease", JSON.stringify({ id: leaseId, open: true })), "VGS could not refresh VPNs.") === "ok";
             refreshOnReturn = leased && expanded && !Window.active;
         }
     }
@@ -119,12 +119,12 @@ FocusScope {
         if (!Window.active) refreshOnReturn = true;
         else if (refreshOnReturn) {
             refreshOnReturn = false;
-            answered(shell.ipc.call("refresh", ""), "VGS could not refresh VPN profiles.");
+            answered(shell.ipc.call("refresh", ""), "VGS could not refresh VPNs.");
         }
     }
 
     function answered(reply, refusal) {
-        localProblem = reply === "ok" || reply === "satisfied" ? "" : reply === "busy" ? "A VPN change is still in progress." : refusal;
+        localProblem = reply === "ok" || reply === "satisfied" ? "" : reply === "busy" ? "Wait until the current change is finished." : refusal;
         if (reply !== "ok" && reply !== "satisfied" && reply !== "busy") console.warn("vpn: " + reply);
         return reply;
     }
@@ -142,7 +142,7 @@ FocusScope {
         // and PluginStatus.set records it at once, so the body reads it
         // connecting before the reply returns.
         if (wanted) follow(row.uuid);
-        if (act(wanted ? "profile-up" : "profile-down", row.uuid, "This VPN profile cannot change now.") !== "ok") watchUuid = "";
+        if (act(wanted ? "profile-up" : "profile-down", row.uuid, "This VPN cannot change now.") !== "ok") watchUuid = "";
     }
     // Reconnect is a connect under the block. The connect it starts hides
     // it in the same turn, so a keyboard press hands the focus to the
@@ -179,7 +179,7 @@ FocusScope {
         Qt.callLater(() => root.focusSwitch(uuid));
     }
     function passwordAnswered(uuid, reply) {
-        if (answered(reply, "VGS could not connect this profile.") !== "ok") watchUuid = "";
+        if (answered(reply, "VGS could not connect this VPN.") !== "ok") watchUuid = "";
         closePrompt(uuid);
     }
     function focusSwitch(uuid) {
@@ -197,7 +197,7 @@ FocusScope {
     function editor(kind, uuid) {
         const plan = Logic.editorArgv(kind, uuid, profiles);
         if (plan.refusal) {
-            answered(plan.refusal, "This VPN profile is no longer available.");
+            answered(plan.refusal, "This VPN is no longer available.");
             return;
         }
         // The run capability takes argv and hands the editor over detached.
@@ -208,7 +208,7 @@ FocusScope {
         // Forget the edited profile's learned failures at handoff, so a
         // destroyed pane cannot leave them cached after the editor saves.
         if (!missing && reply === "ok" && kind === "edit")
-            answered(shell.ipc.call("refresh", uuid), "VGS could not refresh VPN profiles.");
+            answered(shell.ipc.call("refresh", uuid), "VGS could not refresh VPNs.");
     }
 
     function askRemove(row) {
@@ -224,7 +224,7 @@ FocusScope {
     function acceptRemove() {
         const target = confirmTarget;
         dialogTarget = null;
-        if (act("profile-remove", target.uuid, "VGS could not remove this profile.") === "ok") {
+        if (act("profile-remove", target.uuid, "VGS could not remove this VPN.") === "ok") {
             removingUuid = target.uuid;
             removingIndex = profileRows.findIndex(row => row.uuid === target.uuid);
         }
@@ -328,7 +328,7 @@ FocusScope {
                     onDetailsOpened: root.readAddress(modelData.uuid)
                     onToggleRequested: wanted => root.toggle(modelData, wanted)
                     onReconnectRequested: keyed => root.reconnect(modelData, keyed)
-                    onCheckRequested: root.act("profile-check", modelData.uuid, "VGS could not check this VPN profile.")
+                    onCheckRequested: root.act("profile-check", modelData.uuid, "VGS could not check this VPN.")
                     onRemoveRequested: root.askRemove(modelData)
                     onEditRequested: root.editor("edit", modelData.uuid)
                     onInstallRequested: requirement => root.answered(root.shell.requirements.offer([requirement]), "VGS could not open the plugin install notice.")
@@ -373,7 +373,7 @@ FocusScope {
             title: retry && root.calloutProblem !== "" ? "NetworkManager did not answer." : ""
             text: retry && root.calloutProblem === "" ? "NetworkManager did not answer." : root.calloutProblem
             linkText: retry ? "Try again" : ""
-            onActivated: root.answered(root.shell.ipc.call("refresh", ""), "VGS could not refresh VPN profiles.")
+            onActivated: root.answered(root.shell.ipc.call("refresh", ""), "VGS could not refresh VPNs.")
         }
         EmptyState {
             id: empty
@@ -381,9 +381,9 @@ FocusScope {
             width: parent.width
             visible: root.expanded && !["reading", "no-answer"].includes(root.profiles.state) && !root.listed
             iconName: root.answering ? "shield" : "shield-off"
-            text: root.profiles.state === "missing" ? "NetworkManager is not installed, so VGS cannot show VPN profiles."
-                : root.profiles.state === "not-running" ? "NetworkManager is not running, so VGS cannot show VPN profiles."
-                : "No VPN profiles yet."
+            text: root.profiles.state === "missing" ? "To use a VPN, install NetworkManager."
+                : root.profiles.state === "not-running" ? "To use a VPN, start NetworkManager."
+                : "No VPN yet."
             actionText: root.answering ? "Import a VPN file" : ""
             onActivated: root.importFile()
         }
@@ -392,18 +392,18 @@ FocusScope {
             visible: empty.visible && root.answering
             anchors.horizontalCenter: parent.horizontalCenter
             variant: "secondary"
-            text: "Add with connection editor"
+            text: "Add one yourself"
             onClicked: root.editor("create", "")
         }
         Section {
             objectName: "vpn-profiles"
             width: parent.width
             visible: root.expanded && root.listed
-            title: "Profiles"
-            infoTitle: "What VGS can connect"
-            info: "Use Add with connection editor or Edit in connection editor to create or change a profile.\nImport WireGuard .conf files or OpenVPN .ovpn files. OpenVPN needs its NetworkManager plugin.\nWireGuard needs saved keys. Other VPN types need their plugin and saved sign-in details.\nOpenVPN, L2TP, PPTP, SSTP and Fortinet SSL can ask for one password.\nUse the provider's app for OpenConnect, web sign-in, codes, smart cards or certificate passwords.\nDetails shows the type, server and tunnel address. Connected WireGuard profiles also show a public address and leak check.\nRemove deletes saved secrets. It keeps key and certificate files."
+            title: "Your VPNs"
+            infoTitle: "Which VPNs work"
+            info: "WireGuard (.conf) and OpenVPN (.ovpn) files can be imported. A VPN that needs a website, a code or a smart card to sign in works only in the app of its provider."
             description: root.profiles.count > root.profileRows.length
-                ? "Showing " + root.profileRows.length + " of " + root.profiles.count + " profiles." : ""
+                ? "Showing " + root.profileRows.length + " of " + root.profiles.count + " VPNs." : ""
             Loader {
                 id: paneList
                 width: parent.width
@@ -433,7 +433,7 @@ FocusScope {
                 objectName: "vpn-editor-add"
                 visible: root.expanded
                 variant: "secondary"
-                text: "Add with connection editor"
+                text: "Add one yourself"
                 onClicked: root.editor("create", "")
             }
         }
@@ -456,14 +456,14 @@ FocusScope {
         Section {
             objectName: "vpn-updates"
             width: parent.width
-            title: "Updates"
+            title: "Bar icon"
             GroupList {
                 rowStyle: "settings"
                 Field {
                     width: parent.width
-                    label: "Check every"
+                    label: "Delay"
                     error: root.saveProblem
-                    info: "This interval applies while VPN Settings and the VPN flyout are closed."
+                    info: "The icon in the bar shows a change after this time at the latest"
                     inline: true
                     Select {
                         objectName: "vpn-poll"
@@ -500,7 +500,7 @@ FocusScope {
         }
         y: Math.max(0, Math.min(root.height - height, anchorY - height / 2))
         title: root.confirmTarget === null ? "" : "Remove " + root.confirmTarget.name + "?"
-        message: "NetworkManager deletes this profile with the passwords and keys saved in it. Key and certificate files that the profile uses stay on this computer. You cannot undo this."
+        message: "Its saved passwords and keys are deleted too. Files with keys or certificates stay. You cannot undo this."
         actions: [{ label: "Cancel", role: "cancel", focused: true }, { label: "Remove", role: "accept", variant: "danger" }]
         onAccepted: root.acceptRemove()
         onRejected: root.cancelRemove()

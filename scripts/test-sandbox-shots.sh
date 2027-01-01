@@ -2017,7 +2017,7 @@ PY
     set -euo pipefail
     case_dir="$1" fault="$2" repo="$3"
     theme_file="$case_dir/theme.json" SHOT_DIR="$case_dir/shots" auth_log="$case_dir/auth.log" sandbox="$case_dir/sandbox" shim="$case_dir/shim" devices_system_root="$case_dir/root"
-    failures=0 unmeasured=0 baseline_side="" not_measured_rows=() mode_list=(dark) scenes=(tailscale-section capture) enable_ids=() disable_ids=()
+    failures=0 unmeasured=0 baseline_side="" not_measured_rows=() mode_list=(dark) scenes=(tailscale-section capture) enable_ids=() disable_ids=() tailscale_poll_label=Delay
     ok() { :; }
     fail() { failures=$((failures + 1)); printf "FAIL %s\n" "$*"; }
     take() { printf "frame\n" >"$SHOT_DIR/$1.png"; printf "%s\n" "$1" >>"$SHOT_DIR/shots.tsv"; }

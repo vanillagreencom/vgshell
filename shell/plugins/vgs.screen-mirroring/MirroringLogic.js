@@ -169,19 +169,19 @@ function extendBlock(protocol, castMissing, pickerOffered, freshPicker) {
     if (protocol !== "chromecast") return "Extend works with Google Cast TVs only";
     if (castMissing) return "Install Google Cast support to extend to this TV";
     if (!pickerOffered) return "Turn on Capture to extend to this TV";
-    return freshPicker ? "" : "VGS cannot extend with this version of cast-helper";
+    return freshPicker ? "" : "Update cast-helper to extend to a TV";
 }
 
 const modeWords = {
     mirror: { heading: "Mirror this screen to", active: "Mirroring", stop: "Stop mirroring",
-        confirm: "Choose what to share", retry: "Choose a screen to start again.", bar: "Show the bar to mirror this screen." },
+        confirm: "Choose what to share", retry: "Choose a screen to start again.", bar: "Show the bar first." },
     extend: { heading: "Extend to", active: "Extending", stop: "Stop extending",
-        confirm: "Press Share in the window that opens", retry: "Start again, then press Share.", bar: "Show the bar to extend to a TV." }
+        confirm: "Press Share in the window that opens", retry: "Start again, then press Share.", bar: "Show the bar first." }
 };
 function words(extending) { return extending === true ? modeWords.extend : modeWords.mirror; }
 
 function sharingNotice(extending, continues) {
-    if (extending === true) return "The TV is a second screen. Your windows come back when you stop.";
+    if (extending === true) return "The TV is a second display. Your windows come back when you stop.";
     const privacy = "Anyone near the TV can see what you share.";
     return continues === true ? privacy : privacy + " Mirroring stops when the screen locks.";
 }
@@ -207,10 +207,10 @@ function message(mirror) {
     case "timeout": return text.retry;
     case "pairing": return "Pairing failed. Check the code on the TV and try again.";
     case "firewall": return "Your firewall blocks AirPlay to the TV.";
-    case "doubletake": return "AirPlay needs one more program.";
+    case "doubletake": return "To use AirPlay, install one more program.";
     case "discovery": return "VGS could not find TVs on this network.";
     case "update": return "Update cast-helper to find TVs.";
-    case "missing": return "Sharing to a TV needs one more program.";
+    case "missing": return "To share to a TV, install what is missing.";
     case "busy": return "The TV is busy.";
     case "unavailable": return "VGS could not start AirPlay.";
     case "failed": return text.active + " stopped. Try again.";

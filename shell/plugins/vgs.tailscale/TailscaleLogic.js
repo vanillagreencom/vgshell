@@ -40,7 +40,7 @@ var TEXT_MAX = 64;
 var TARGET_MAX = 253;
 // The tag Tailscale gives each Mullvad exit node.
 var MULLVAD_TAG = "tag:mullvad-exit-node";
-// The page Open admin console opens. Users, access, approval, keys and
+// The page Open the Tailscale website opens. Users, access, approval, keys and
 // device removal stay there; VGS rebuilds none of it.
 var ADMIN_URL = "https://login.tailscale.com/admin";
 var IN_USE = "In use";
@@ -50,8 +50,8 @@ var IN_USE = "In use";
 // the selected profile as v1.104.1 cli/up.go does. Every other request
 // works on an older Tailscale.
 var FLOOR_KINDS = ["add-account", "sign-in"];
-var BUSY_TEXT = "A Tailscale change is still in progress.";
-var CHECKING_TEXT = "VGS is checking Tailscale access.";
+var BUSY_TEXT = "Wait until the current change is finished.";
+var CHECKING_TEXT = "VGS is still checking Tailscale.";
 
 // The CLI's failure texts this plugin tells apart, first match wins.
 var FAILURES = [
@@ -403,7 +403,7 @@ var SS_ARGV = ["ss", "-Htan", "state", "established", "state", "listening"];
 var SSH_PORT = 22;
 // The addresses a listener bound to every address shows.
 var WILDCARDS = ["0.0.0.0", "::", "*"];
-var USERSPACE_TEXT = "Not available while Tailscale runs without its network interface.";
+var USERSPACE_TEXT = "Not possible in this mode of Tailscale.";
 var UNREAD_TEXT = "Could not check connections.";
 
 function userName(user) {
@@ -600,7 +600,7 @@ function inboundView(value, clock) {
         view.info = true;
         return view;
     case "no-ss":
-        view.secondary = "Needs a tool to check connections.";
+        view.secondary = "To see connections, install one more program.";
         view.offer = true;
         return view;
     case "off":
@@ -742,7 +742,7 @@ function replyText(reply) {
     case "busy": return BUSY_TEXT;
     case "refused: exit-node=offline": return "This exit node is offline.";
     case "refused: admin-console=missing-tool":
-    case "refused: login=missing-tool": return "This needs a tool to open your browser. Use the installation notice to add it.";
+    case "refused: login=missing-tool": return "To open your browser, install the program that VGS asks for.";
     }
     return "Tailscale cannot do this now.";
 }
@@ -764,21 +764,21 @@ function stepOffered(step) { return step === "needed" || step === "nixos"; }
 // change here reads info.
 var SERVICE_UNOFFERED = {
     absent: { text: "Unavailable", hint: "This computer has no Tailscale service." },
-    denied: { text: "Off", hint: "The system turned the Tailscale service off, and VGS leaves it off." }
+    denied: { text: "Off", hint: "An administrator turned Tailscale off. VGS does not change that." }
 };
 function setupState(tone, text, hint, action) { return { tone: tone, text: text, hint: hint, action: action }; }
 function setup(context) {
     if (context.missing) return setupState("info", "Not installed", "[Install Tailscale](page:vgs.tailscale/Settings/tool:tailscale) to use it", "");
     if (context.state === "service-off") {
         if (context.service === "") return null;
-        if (stepOffered(context.service)) return setupState("warning", "Off", "The Tailscale service is off. Enable turns it on.", "enable");
+        if (stepOffered(context.service)) return setupState("warning", "Off", "Tailscale is off. Choose Enable to turn it on.", "enable");
         var unoffered = has(SERVICE_UNOFFERED, context.service) ? SERVICE_UNOFFERED[context.service]
             : { text: "Not checked", hint: "VGS could not check the Tailscale service." };
         return setupState("info", unoffered.text, unoffered.hint, "");
     }
     if (context.operator === "") return null;
-    if (stepOffered(context.operator)) return setupState("warning", "Access needed", "The administrator holds Tailscale. After this step, VGS connects and disconnects for you without a password.", "allow");
-    if (context.operator === "denied") return setupState("info", "Another account", "Another account controls Tailscale. Only that account can change it.", "");
+    if (stepOffered(context.operator)) return setupState("warning", "Needs your permission", "Only an administrator can change Tailscale now. After this step you can too, without a password.", "allow");
+    if (context.operator === "denied") return setupState("info", "Another user controls it", "Another user of this computer controls Tailscale. Only they can change it.", "");
     // The core's probe could not read the operator, so Ready would be a guess.
     if (context.operator !== "ready")
         return setupState("info", "Not checked", "VGS could not read who controls Tailscale.", "");
@@ -840,7 +840,7 @@ function lockReason(tailscale, step) {
     if (tailscale.checkingSetup) return CHECKING_TEXT;
     if (tailscale.writable) return "";
     if (tailscale.state === "missing") return "Tailscale is not installed, so [install it](page:vgs.tailscale/Settings/tool:tailscale) to use it.";
-    var cause = tailscale.state === "service-off" ? "The Tailscale service is off" : "The administrator holds Tailscale";
+    var cause = tailscale.state === "service-off" ? "The Tailscale service is off" : "Only an administrator can change Tailscale";
     return step === "" ? cause + "; review [Tailscale service](page:vgs.tailscale/Settings/setup)." : cause + " until you choose " + step + " beside [Tailscale service](page:vgs.tailscale/Settings/setup).";
 }
 
@@ -852,7 +852,7 @@ function lockReason(tailscale, step) {
 function accountReason(tailscale, step, kind) {
     if (FLOOR_KINDS.indexOf(kind) === -1) throw new Error("tailscale: account control " + JSON.stringify(kind) + " is not one of " + FLOOR_KINDS.join(", "));
     if (tailscale.action !== "") return BUSY_TEXT;
-    if (tailscale.outdated) return "This Tailscale is too old to add accounts or sign in, so [update it](page:vgs.tailscale/Settings/tool:tailscale).";
+    if (tailscale.outdated) return "Your Tailscale is too old to add accounts or to sign in. [Update it](page:vgs.tailscale/Settings/tool:tailscale).";
     if (kind === "sign-in") return lockReason(tailscale, step);
     return tailscale.checkingSetup ? CHECKING_TEXT : "";
 }
@@ -883,21 +883,21 @@ function hintState(text, control) { return { text: text, control: control }; }
 function stateHint(tailscale, step) {
     switch (tailscale.state) {
     case "signed-out":
-        if (tailscale.accountsRead) return hintState("Sign in to connect this computer to your tailnet.", "sign-in");
+        if (tailscale.accountsRead) return hintState("Sign in to connect this computer to your Tailscale network.", "sign-in");
         if (tailscale.action !== "") return hintState(BUSY_TEXT, "");
         if (tailscale.checkingSetup) return hintState(CHECKING_TEXT, "");
         if (step !== "") return hintState("VGS could not read your saved accounts, so choose " + step + " below and VGS reads them again.", "setup");
         return hintState("VGS could not read your saved accounts, so choose Add account to sign in.", "add-account");
-    case "needs-approval": return hintState("An admin of " + (tailscale.tailnet !== "" ? tailscale.tailnet : "your tailnet") + " must approve this device.", "");
+    case "needs-approval": return hintState("An admin of " + (tailscale.tailnet !== "" ? tailscale.tailnet : "your network") + " must approve this device.", "");
     }
     return hintState("", "");
 }
 
 // The sign-out confirmation for TAILNET: { title, message }.
 function signOutPrompt(tailnet) {
-    var name = tailnet !== "" ? tailnet : "your tailnet";
+    var name = tailnet !== "" ? tailnet : "your network";
     return { title: "Sign out of " + name + "?",
-        message: "This computer leaves " + name + " until you sign in again. An admin of " + name + " may need to approve this computer again." };
+        message: "This computer leaves " + name + " until you sign in again. An admin may have to approve it again." };
 }
 
 function badge(active) { return active ? IN_USE : ""; }

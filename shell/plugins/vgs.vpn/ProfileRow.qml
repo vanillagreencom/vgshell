@@ -130,7 +130,7 @@ Disclosure {
                 width: parent.width
                 visible: root.modelData.address !== ""
                 inline: true
-                label: "Tunnel address"
+                label: "Address in the VPN"
                 Label {
                     objectName: "vpn-address:" + root.modelData.uuid
                     width: parent.width
@@ -151,7 +151,7 @@ Disclosure {
                 width: parent.width
                 visible: root.checkView.publicShown
                 inline: true
-                label: "Public address"
+                label: "Address that websites see"
                 info: Logic.PUBLIC_INFO
                 error: root.checkView.public.error
                 hint: root.checkView.public.hint
@@ -243,7 +243,7 @@ Disclosure {
             RowAction {
                 objectName: "vpn-edit:" + root.modelData.uuid
                 visible: root.removable
-                text: "Edit in connection editor"
+                text: "Edit"
                 onClicked: root.editRequested()
             }
             RowAction {
@@ -251,7 +251,7 @@ Disclosure {
                 objectName: "vpn-remove:" + root.modelData.uuid
                 visible: root.removable
                 tone: "danger"
-                text: "Remove profile"
+                text: "Remove VPN"
                 onClicked: root.removeRequested()
             }
         }

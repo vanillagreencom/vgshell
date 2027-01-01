@@ -25,7 +25,7 @@ import "TailscaleLogic.js" as Logic
 // `shell.tui.ssh`; the core builds the command, and this view hands it the
 // device's name and DNS name alone. While ssh is missing, Connect raises
 // its requirement notice instead. The pane expands exit countries in place
-// and ends with Updates. Each list is one Tab stop; arrows move inside it
+// and ends with Bar icon. Each list is one Tab stop; arrows move inside it
 // and Shift+F10 opens a device's menu, which holds its icon actions. Sign
 // out asks first and opens with Cancel focused, in the flyout's Pane or
 // beside the pane's account actions inside its scrolling body.
@@ -167,7 +167,7 @@ FocusScope {
     // takes them: the star first, then Connect in terminal, then copy, so
     // the star keeps the first place and copy the last on every row.
     function deviceIcons(row) {
-        const icons = [{ key: "star", iconName: row.starred ? "vgs-star-filled" : "star", label: row.starred ? "Unstar" : "Star", checked: row.starred }]
+        const icons = [{ key: "star", iconName: row.starred ? "vgs-star-filled" : "star", label: row.starred ? "Remove from favourites" : "Add to favourites", checked: row.starred }]
             .concat(row.connects ? [{ key: "connect", iconName: "terminal", label: "Connect in terminal" }] : []);
         return row.address === "" ? icons : icons.concat([{ key: "copy", iconName: copied(row.key) ? "check" : "copy", label: copied(row.key) ? "Copied" : "Copy" }]);
     }
@@ -253,7 +253,7 @@ FocusScope {
         }
     }
 
-    readonly property string inboundInfo: "In this Tailscale mode, connections stay inside Tailscale.\nThey do not reach the system connection list that VGS reads."
+    readonly property string inboundInfo: "In this mode of Tailscale, VGS cannot see who is connected."
 
     CopyText { id: copier }
 
@@ -304,14 +304,14 @@ FocusScope {
                     case "waiting": return "Sign in through your browser to continue."
                     case "running":
                         if (root.second.vpn === "holding") return "The VPN is down. Traffic is blocked."
-                        if (root.second.vpn === "unknown") return "Check the VPN kill switch before opening a terminal."
-                        return root.second.network + (root.second.vpn === "passing" ? " · VPN kill switch on" : " · Connected");
-                    case "blocked": return "Check the VPN kill switch before connecting."
+                        if (root.second.vpn === "unknown") return "Check the kill switch of the VPN first."
+                        return root.second.network + (root.second.vpn === "passing" ? " · Kill switch on" : " · Connected");
+                    case "blocked": return "Check the kill switch of the VPN first."
                     case "browser": return "Could not open the sign-in page."
                     case "removed": return "Signed out."
                     case "failed": return "Could not check the second network."
                     case "unconfirmed": return ""
-                    default: return "Open a terminal on another network while this one stays connected.";
+                    default: return "Use a terminal on another Tailscale network, while this one stays connected.";
                     }
                 }
             }
@@ -319,8 +319,8 @@ FocusScope {
                 width: parent.width
                 visible: root.second.state === "unconfirmed"
                 tone: "warning"
-                text: "This device may still be listed on the second network."
-                linkText: "Open admin console"
+                text: "The second network may still list this computer."
+                linkText: "Open the Tailscale website"
                 onActivated: root.request("admin-console", "")
             }
             Callout {
@@ -392,7 +392,7 @@ FocusScope {
                 role: "hint"
                 text: "Showing " + root.devices.rows.length + " of " + root.devices.count + " devices."
                 title: "Network devices"
-                info: "The list shows the first " + root.devices.rows.length + " devices so it opens quickly.\nOpen the Tailscale website's admin console to see every device."
+                info: "You find all devices on the Tailscale website."
                 wrapMode: Text.Wrap
             }
         }
@@ -467,7 +467,7 @@ FocusScope {
             }
             Spinner {
                 visible: !root.expanded && root.tailscale.accountsPending && !root.tailscale.accountsRead
-                Accessible.name: "Reading Tailscale accounts"
+                Accessible.name: "Loading your accounts"
             }
             Button {
                 objectName: "tailscale-sign-in"
@@ -569,7 +569,7 @@ FocusScope {
         RowAction {
             objectName: "tailscale-approval-console"
             visible: root.tailscale.state === "needs-approval"
-            text: "Open admin console"
+            text: "Open the Tailscale website"
             onClicked: root.request("admin-console", "")
         }
         EmptyState {
@@ -611,7 +611,7 @@ FocusScope {
                 }
                 Spinner {
                     visible: root.connected && !root.inbound.shown
-                    Accessible.name: "Reading incoming connections"
+                    Accessible.name: "Checking connections"
                 }
                 Disclosure {
                     id: inboundRow
@@ -821,11 +821,11 @@ FocusScope {
             Field {
                 width: parent.width
                 inline: true
-                label: "Admin console"
+                label: "Tailscale website"
                 RowAction {
                     objectName: "tailscale-admin-console"
                     text: "Open"
-                    Accessible.name: "Open admin console"
+                    Accessible.name: "Open the Tailscale website"
                     onClicked: root.request("admin-console", "")
                 }
             }
@@ -833,14 +833,14 @@ FocusScope {
         Section {
             objectName: "tailscale-updates-section"
             visible: root.expanded
-            title: "Updates"
+            title: "Bar icon"
             GroupList {
                 rowStyle: "settings"
                 Field {
                     width: parent.width
-                    label: "Check every"
+                    label: "Delay"
                     error: root.saveProblem
-                    info: "This interval applies while Tailscale Settings and the Tailscale flyout are closed."
+                    info: "The icon in the bar shows a change after this time at the latest"
                     inline: true
 
                     Select {

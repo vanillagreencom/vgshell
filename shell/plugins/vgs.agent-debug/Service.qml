@@ -92,7 +92,7 @@ Item {
             shell.ipc.handle("recover", name => root.recover(name));
             shell.ipc.handle("recovery", () => JSON.stringify({ waiting: root.recoveryArgs !== null, reason: root.recoveryReason }));
             // Another plugin's failure reaches Diagnose as text through the
-            // core's handoff, never a named call: Local Sync's Send to agent.
+            // core's handoff, never a named call: Local Sync's Ask an agent.
             shell.handoff.offer("diagnose", text => root.handed(text), "");
             shell.ipc.handle("draft", () => JSON.stringify({ facts: root.draft, agent: root.agent === "" ? "" : Debug.label(root.agent, root.targets), choices: root.choices(), usable: root.usable() }));
             shell.ipc.handle("draft-agent", name => root.chooseAgent(name));

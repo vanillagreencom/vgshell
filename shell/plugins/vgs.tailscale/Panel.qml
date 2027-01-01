@@ -186,7 +186,7 @@ Item {
 
                 Button {
                     objectName: "tailscale-admin-console"
-                    text: "Open admin console"
+                    text: "Open the Tailscale website"
                     variant: "tertiary"
                     iconName: "external-link"
                     onClicked: body.request("admin-console", "")

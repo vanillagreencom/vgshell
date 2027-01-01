@@ -88,7 +88,7 @@ var ERROR_TEXT = {
     "secret-tool-timeout": "VGS cannot read your keyring.",
     interrupted: "The last sync stopped before it finished.",
     "initialization-required": "Sync stopped because two-way sync is not set up. Set up two-way sync to review and confirm the changes.",
-    "baseline-evidence-unreadable": "VGS cannot read the earlier sync records. Keep the folders paused and review them before initialization.",
+    "baseline-evidence-unreadable": "VGS cannot read the earlier sync records. Keep the folders paused and review them before setup.",
     "deletion-limit": "The sync would remove more than half of a folder, so it stopped. Review the removals or large rename with Jarvis before a one-run allowance.",
     "bisync-recovery-required": "The two-way sync history cannot be recovered. Review the folders with Jarvis, then use Set up two-way sync on the [Google Drive page](page:vgs.google-drive/Settings/initialization).",
     "identity-shortcut": "The Google Drive folder of this pair belongs to another person, and your Google Drive holds only a shortcut to it. VGS cannot sync a shortcut. Remove this pair and add one with a folder in your own My Drive.",
@@ -105,20 +105,20 @@ var ERROR_DEFAULT = "The sync stopped with an error. VGS tries again at the next
 var INITIALIZATION_REASONS = {
     "baseline-missing": "Two-way sync is not set up",
     "roots-changed": "The paired folders changed",
-    "policy-changed": "The sync policy changed",
-    "shortcut-copy": "Set up two-way sync to keep Google Drive shortcut copies here",
-    "filters-changed": "The file filters changed",
+    "policy-changed": "VGS now syncs by other rules",
+    "shortcut-copy": "Set up two-way sync to keep copies of Google Drive shortcuts here",
+    "filters-changed": "Other files are left out of the sync now",
     "history-missing": "The saved two-way sync records are missing",
     "history-unreadable": "The saved two-way sync records cannot be read",
     "identity-changed": "The account or a folder changed",
-    "native-export-in-sync-root": "A Google document download copy is inside a sync folder"
+    "native-export-in-sync-root": "A downloaded Google document is inside a synced folder"
 };
 // A missing sign-in, the token's credential-absent.
 var SIGNED_OUT_TEXT = "Google Drive is not signed in. [Sign in on the Google Drive page](page:vgs.google-drive/Settings/connection).";
 // Each review row's one line: what the sync did, then what the user does,
 // or that nothing is lost and how to remove the row from the list. A row
-// of an earlier copy-only sync says where the file is now, that nothing
-// left the other side and what the user may do: copy-only sync puts back
+// of an earlier copy-only sync says where the file is now and what the
+// user may do: copy-only sync puts back
 // a file removed on one side, so a file unwanted on both goes from both
 // (README.md § Features); another account's file can only be removed from
 // the folder there. A variant key is the record's kind, or a
@@ -127,50 +127,50 @@ var SIGNED_OUT_TEXT = "Google Drive is not signed in. [Sign in on the Google Dri
 // (bin/google-drive KEEP_MS); Drive keeps an earlier revision of an upload
 // under its own retention (developer.md).
 var CONFLICT_TEXT = {
-    "shortcut-copy": "This Google Drive shortcut copy stays here outside sync. Move it out of the synced folder to keep it separately.",
-    "two-way-shortcut-copy": "This Google Drive shortcut copy stays here outside sync. If the shortcut is gone, set up two-way sync again to include this path.",
+    "shortcut-copy": "This is a copy of a Google Drive shortcut. VGS does not sync it. To keep it, move it out of the synced folder.",
+    "two-way-shortcut-copy": "This is a copy of a Google Drive shortcut. VGS does not sync it. If the shortcut is gone, set up two-way sync again to include this file.",
     "both-changed-kept": "Changed here and on Google Drive. The Google Drive version is here now. Compare it with the copy that was here, which VGS keeps for 30 days.",
     "both-changed": "Changed here and on Google Drive. The copy here was newer, so VGS copied it to Google Drive. If you need the other version, open the file's version history in Google Drive.",
-    "removed-locally": "Earlier copy-only sync: removed here, then put back from Google Drive. The file is here and on Google Drive. Nothing was removed from Google Drive. If you do not need the file, delete it here and remove it from the folder on Google Drive.",
-    "removed-on-drive": "Earlier copy-only sync: removed from Google Drive, then put back from this computer. The file is here and on Google Drive. Nothing was removed from this computer. If you do not need the file, delete it here and remove it from the folder on Google Drive.",
-    renamed: "Earlier copy-only sync: renamed to {to} on Google Drive, then kept both names. The file is here and on Google Drive with both names. Nothing was removed from Google Drive. If you do not need this name, delete it here and remove it from the folder on Google Drive.",
-    "two-way-removed-locally": "Removed here and sent to Drive Trash. This sync did not put the file back.",
-    "two-way-removed-on-drive": "Removed from Google Drive and from this folder. The local copy is in recovery for 30 days.",
-    "two-way-removed-on-drive-expired": "Removed from Google Drive and from this folder. The local recovery copy is no longer available.",
-    "two-way-renamed": "Renamed within this folder pair to {to}. The old path is no longer active.",
-    "two-way-both-changed-local-recovery": "Changed on both sides. The newer Drive version is here. Compare it with the local version in recovery for 30 days.",
-    "two-way-both-changed-drive-trash": "Changed on both sides. The newer local version is on Drive. The other Drive version went to Trash.",
-    "two-way-both-changed-drive-revisions": "Changed on both sides. The newer local version is on Drive. Check Drive's version history for the other version.",
-    "local-recovery-completed": "VGS kept local bytes in recovery for 30 days. This note does not decide whether the change was a removal or a conflict.",
-    "local-recovery-partial": "The operation did not finish. VGS kept these local bytes in recovery for 30 days. Some files can already have changed.",
-    "local-recovery-expired": "This recovery copy is no longer available. The note does not decide whether the change was a removal or a conflict.",
-    "exports-recovery-completed": "VGS refreshed a download-only native-document copy and kept the earlier local bytes in recovery for 30 days. The native document stays on Drive.",
-    "exports-recovery-partial": "The native-document download did not finish. VGS kept these local bytes in recovery for 30 days. Check the separate copies folder.",
-    "initialize-recovery-completed": "Initialization kept these local bytes in recovery for 30 days. This note does not decide whether the change was a removal or a conflict.",
-    "initialize-recovery-partial": "Initialization did not finish. VGS kept these local bytes in recovery for 30 days. Some files can already have changed. Compare the folders again before new consent.",
-    "conflict-unresolved": "Neither changed version was newer, so both conflict files stay in the active folders. Choose the version to keep. VGS does not expire these files.",
-    "duplicate-identical": "Google Drive has identical copies of this file, so nothing is lost. To remove it from this list, keep one copy in Google Drive and delete the others.",
-    "duplicate-identical-shared": "Google Drive has identical copies of this file, so nothing is lost. Only {owner}, who shared them with you, can remove a copy.",
-    "duplicate-identical-unowned": "Google Drive has identical copies of this file, so nothing is lost. Only their owner can remove a copy.",
-    "duplicate-different": "Google Drive has different files with this name, and VGS copied only one of them. In Google Drive, rename one so VGS copies both, or delete the one you do not need.",
-    "duplicate-different-shared": "Google Drive has different files with this name, and VGS copied only one of them. Only {owner}, who shared them with you, can remove one.",
-    "duplicate-different-unowned": "Google Drive has different files with this name, and VGS copied only one of them. Only their owner can remove one."
+    "removed-locally": "You deleted this here earlier, and copying brought it back. It is now here and on Google Drive. If you do not need it, delete it in both places.",
+    "removed-on-drive": "This was deleted on Google Drive earlier, and copying brought it back. It is now here and on Google Drive. If you do not need it, delete it in both places.",
+    renamed: "This was renamed to {to} on Google Drive, and now exists with both names. If you do not need this one, delete it here and on Google Drive.",
+    "two-way-removed-locally": "You deleted this here, so it is now in the trash of Google Drive.",
+    "two-way-removed-on-drive": "Deleted on Google Drive, so it is gone here too. VGS keeps a copy for 30 days.",
+    "two-way-removed-on-drive-expired": "Deleted on Google Drive, so it is gone here too. The copy that VGS kept is gone.",
+    "two-way-renamed": "Renamed to {to}.",
+    "two-way-both-changed-local-recovery": "Changed here and on Google Drive. The newer version, from Google Drive, is here now. VGS keeps yours for 30 days, so that you can compare.",
+    "two-way-both-changed-drive-trash": "Changed here and on Google Drive. Your newer version is on Google Drive now. The other one is in its trash.",
+    "two-way-both-changed-drive-revisions": "Changed here and on Google Drive. Your newer version is on Google Drive now. You find the other one in the version history there.",
+    "local-recovery-completed": "VGS keeps a copy of this file for 30 days. It does not know if the file was deleted or changed in both places.",
+    "local-recovery-partial": "The operation did not finish. VGS kept these local bytes in Kept copies for 30 days. Some files can already have changed.",
+    "local-recovery-expired": "The copy that VGS kept of this file is gone. VGS does not know if the file was deleted or changed in both places.",
+    "exports-recovery-completed": "VGS downloaded this Google document again and keeps your earlier copy for 30 days. The document itself stays on Google Drive.",
+    "exports-recovery-partial": "The Google document download did not finish. VGS kept these local bytes in Kept copies for 30 days. Check the separate copies folder.",
+    "initialize-recovery-completed": "VGS kept this copy during the setup, for 30 days. It does not know if the file was deleted or changed in both places.",
+    "initialize-recovery-partial": "Setup did not finish. VGS kept these local bytes in Kept copies for 30 days. Some files can already have changed. Compare the folders again before new consent.",
+    "conflict-unresolved": "Changed here and on Google Drive at the same time, so VGS kept both. Choose which one you need. VGS deletes neither.",
+    "duplicate-identical": "This file is on Google Drive more than once, with the same content. Nothing is lost. Keep one and delete the others there.",
+    "duplicate-identical-shared": "This file is on Google Drive more than once, with the same content. Nothing is lost. Only {owner}, who shared them, can delete one.",
+    "duplicate-identical-unowned": "This file is on Google Drive more than once, with the same content. Nothing is lost. Only their owner can delete one.",
+    "duplicate-different": "Google Drive has different files with this same name, and VGS copied only one. Rename one there to get both, or delete the one you do not need.",
+    "duplicate-different-shared": "Google Drive has different files with this same name, and VGS copied only one. Only {owner}, who shared them, can change that.",
+    "duplicate-different-unowned": "Google Drive has different files with this same name, and VGS copied only one. Only their owner can change that."
 };
 // Why a limit a row's line states holds, by the line's variant: a line
 // that states a limit has an info that says why
 // (docs/architecture/design-system.md § Copy).
 var CONFLICT_INFO = {
-    "both-changed-kept": "VGS deletes kept copies after 30 days to limit disk use.\nMove a copy out of its folder to keep it longer.",
-    "two-way-removed-locally": "Google controls how long Drive Trash keeps files.\nEmptying Trash can remove this copy before that time.",
-    "two-way-removed-on-drive": "Move a recovery copy out of this folder to keep it longer than 30 days.",
-    "two-way-both-changed-local-recovery": "Move a recovery copy out of this folder to keep it longer than 30 days.",
-    "two-way-both-changed-drive-trash": "Google controls how long Drive Trash keeps files.\nEmptying Trash can remove this copy.",
-    "two-way-both-changed-drive-revisions": "Google controls how long file versions remain available.\nVGS does not keep a local copy of the Drive version.",
-    "local-recovery-completed": "Move a recovery copy out of this folder to keep it longer than 30 days.",
-    "local-recovery-partial": "A failed operation does not undo changes it already made.\nKeep these copies until you review the active folders.\nMove them out of recovery to keep them longer than 30 days.",
-    "exports-recovery-completed": "Edit, rename and move Google documents on Drive.\nTheir separate downloads never sync back to Drive.\nMove a recovery copy out of this folder to keep it longer than 30 days.",
-    "view-only": "Move your version out of this folder to keep it longer than 30 days.",
-    "exports-recovery-partial": "A failed download can already have replaced copies.\nThe separate copies folder never uploads to Drive.\nMove recovery copies out to keep them longer than 30 days."
+    "both-changed-kept": "VGS deletes these copies after 30 days. Move one out of the folder to keep it longer.",
+    "two-way-removed-locally": "Google empties the trash by its own rules.",
+    "two-way-removed-on-drive": "VGS deletes this copy after 30 days. Move it out of the folder to keep it longer.",
+    "two-way-both-changed-local-recovery": "VGS deletes this copy after 30 days. Move it out of the folder to keep it longer.",
+    "two-way-both-changed-drive-trash": "Google empties the trash by its own rules.",
+    "two-way-both-changed-drive-revisions": "Google decides how long it keeps old versions. VGS has no copy.",
+    "local-recovery-completed": "VGS deletes this copy after 30 days. Move it out of the folder to keep it longer.",
+    "local-recovery-partial": "A failed operation does not undo changes it already made.\nKeep these copies until you review the active folders.\nMove them out of Kept copies to keep them longer than 30 days.",
+    "exports-recovery-completed": "Change Google documents on Google Drive, not here: changes here never go back. VGS deletes this copy after 30 days, unless you move it out.",
+    "view-only": "VGS deletes your version after 30 days. Move it out of the folder to keep it longer.",
+    "exports-recovery-partial": "A failed download can already have replaced copies.\nThe separate copies folder never uploads to Drive.\nMove kept copies out to keep them longer than 30 days."
 };
 CONFLICT_INFO["initialize-recovery-completed"] = CONFLICT_INFO["local-recovery-completed"];
 CONFLICT_INFO["initialize-recovery-partial"] = CONFLICT_INFO["local-recovery-partial"];
@@ -234,7 +234,7 @@ var HELD_REASONS = [
 // It stands with or without a status record, since a held runner writes
 // none.
 var HELD_VIEW = {
-    "old-sync": { tone: "info", text: "Waiting", hint: "Google Drive is finishing a sync under its earlier name, Cloud Sync. VGS shows the sync status when it ends." },
+    "old-sync": { tone: "info", text: "Waiting", hint: "A sync from before the update is still running. VGS shows more when it ends." },
     "old-sync-unknown": { tone: "warning", text: "Waiting", hint: "VGS could not tell whether a sync under the earlier name, Cloud Sync, still runs. VGS tries again soon." },
     "systemd-missing": { tone: "warning", text: "Waiting", hint: "VGS could not find systemd, which runs the hourly sync under the earlier name, Cloud Sync. VGS tries again soon." },
     "old-timer": { tone: "warning", text: "Waiting", hint: "VGS could not stop the hourly sync under the earlier name, Cloud Sync. VGS tries again soon." },
@@ -261,7 +261,7 @@ var PROBLEM_TEXT = {
 };
 
 // Where a file that needs the user is shown: the bar icon's popover.
-var NEEDS_HINT = "Open Google Drive from the bar for the next step.";
+var NEEDS_HINT = "Open Google Drive in the bar to see what to do.";
 
 // The Google Drive folder and the folder on this computer a pair joins,
 // as a pair's second line shows them.
@@ -464,9 +464,9 @@ function errorText(error, references, toast) {
         if (toast) return text;
         text += failure.advice;
     }
-    if (error.operation === "exports") return "The native-document download did not finish. Check the separate copies and recovery folders; the ordinary-file sync may have finished.";
-    if (error.operation === "initialize") text = "Initialization did not finish. Compare the folders again and review the preview before new consent. " + (hasOwn(ERROR_TEXT, error.kind) ? ERROR_TEXT[error.kind] : "");
-    if (error.mayHaveChanged === true) text += " Some files can already have changed. Review the active folders and recovery before retrying.";
+    if (error.operation === "exports") return "The Google document download did not finish. Check the separate copies and Kept copies; the ordinary-file sync may have finished.";
+    if (error.operation === "initialize") text = "Setup did not finish. Compare the folders again and review the preview before new consent. " + (hasOwn(ERROR_TEXT, error.kind) ? ERROR_TEXT[error.kind] : "");
+    if (error.mayHaveChanged === true) text += " Some files can already have changed. Review the active folders and Kept copies before retrying.";
     else if (error.mayHaveChanged === false) text += " This attempt changed no active sync file.";
     return text;
 }
@@ -655,7 +655,7 @@ function headlineHint(cloud, head) {
 // sync lines: its state, and an idle pair by its own files that need the
 // user before the data's age, in the headline's tone for them.
 function pairView(pair, now) {
-    if (pair.state === "running" && pair.operation === "initialize") return { text: "Initializing two-way sync", tone: "info", icon: "cloud-sync" };
+    if (pair.state === "running" && pair.operation === "initialize") return { text: "Setting up two-way sync", tone: "info", icon: "cloud-sync" };
     if (pair.state === "running" && pair.route === "copy") return { text: "Copying newer files", tone: "info", icon: "cloud-sync" };
     if (pair.state === "idle" && pair.needsYou > 0) return { text: needsLine(pair.needsYou), tone: "warning", icon: "cloud-alert" };
     return stateView(pair.state, pair.staleAfter, now);
@@ -683,9 +683,9 @@ function syncValue(cloud, now) {
 
 // The `schedule` value's hint by what it reads.
 var SCHEDULE_HINTS = {
-    on: "Google Drive syncs every hour while you are logged in, also while VGS is closed. It turned on with your first folder pair.",
-    off: "Google Drive syncs every hour while you are logged in. The hourly sync turns on with your first folder pair.",
-    stale: "The hourly sync needs an update. Press Set up again.",
+    on: "Google Drive syncs every hour while you are logged in, also while VGS is closed.",
+    off: "Google Drive syncs every hour while you are logged in. This starts with your first folder pair.",
+    stale: "The hourly sync is out of date. Choose Set up again.",
     failed: "The hourly sync could not start. Press Set up again beside Hourly sync."
 };
 
@@ -777,9 +777,9 @@ function firstPairValue(cloud, presence) {
 // Each key's hint and explanation on Settings, by account.
 var KEY_ITEMS = [
     { label: "Client ID", account: "client-id", hint: "Ends in .apps.googleusercontent.com",
-        info: "In Google Cloud, open Clients and select your client.\nCopy its Client ID and paste it here." },
+        info: "In Google Cloud, open Clients, choose your client and copy its Client ID." },
     { label: "Client secret", account: "client-secret", hint: "Starts with GOCSPX-. Google shows it only once.",
-        info: "Google shows the Client secret only when you create it. Copy it then and paste it here.\nIf you lost it, open your client in Google Cloud. Use Add secret and paste the new secret here." }
+        info: "Google shows it only when you make it. If you lost it, open your client in Google Cloud and choose Add secret." }
 ];
 
 // The `keys` presence list: the client ID and secret, each with the
@@ -852,11 +852,11 @@ function accountValue(presence, record) {
 }
 
 function initializationValue(cloud, presence) {
-    if (!cloud.twoWaySync) return { tone: "ok", text: "Copy-only selected" };
-    if (!pairListValid(cloud)) return { tone: "warning", text: "Folder list needed", available: false, hint: "Start the folder pair list again first" };
-    if (cloud.pairs.length === 0) return { tone: "info", text: "Folder pair needed", available: false, hint: "Add a folder pair first" };
+    if (!cloud.twoWaySync) return { tone: "ok", text: "Two-way sync is off" };
+    if (!pairListValid(cloud)) return { tone: "warning", text: "Folder pairs missing", available: false, hint: "Start the folder pair list again first" };
+    if (cloud.pairs.length === 0) return { tone: "info", text: "Folder pair missing", available: false, hint: "Add a folder pair first" };
     if (cloud.pairs.some(function (p) { return p.state === "running"; }))
-        return { tone: "info", text: "Operation running", available: false, hint: "Wait for the current operation to finish" };
+        return { tone: "info", text: "Something else is running", available: false, hint: "Wait until it is finished" };
     if (presence === null || presences(presence).some(function (p) { return p !== "present"; }))
         return { tone: "info", text: "Sign-in needed", available: false, hint: "Add the keys and sign in first" };
     var required = setupPairs(cloud);
@@ -866,7 +866,7 @@ function initializationValue(cloud, presence) {
                 var reason = p.initialization.reason;
                 return cut(p.label + ": sync stopped. " + (hasOwn(INITIALIZATION_REASONS, reason) ? INITIALIZATION_REASONS[reason] : "The folders need setup again"), ROW_TEXT_MAX);
             }) };
-    return { tone: "ok", text: "Ready", hint: "Each run checks the account and folders again before two-way sync" };
+    return { tone: "ok", text: "Ready" };
 }
 
 // Both raw runner records and published cloud values carry these fields.
@@ -984,13 +984,13 @@ function widgetTooltip(cloud, now, timeText) {
 function panelHeader(cloud, now, timeText) {
     var head = headline(cloud, now);
     var stopped = head.tone === "danger";
-    var meta = cloud.lastSuccess === null ? "No complete sync yet" : (stopped ? "Last synced " : "Synced ") + timeText(cloud.lastSuccess, now);
+    var meta = cloud.lastSuccess === null ? "Not synced yet" : (stopped ? "Last synced " : "Synced ") + timeText(cloud.lastSuccess, now);
     if (!stopped && cloud.pairs.length > 0) meta += " · " + (cloud.pairs.length === 1 ? "1 folder pair" : cloud.pairs.length + " folder pairs");
     var running = cloud.pairs.filter(function (p) { return p.state === "running"; });
-    var mode = running.length === 0 ? (cloud.modePending ? "Saving the selected sync mode" : cloud.twoWaySync ? "Next sync: two-way" : "Next sync: copy newer files only")
-        : running.some(function (p) { return p.operation === "initialize"; }) ? "Two-way initialization is running"
-        : running.every(function (p) { return p.route === "copy"; }) ? "Copy-only sync is running"
-        : running.every(function (p) { return p.route === "two-way"; }) ? "Two-way sync is running" : "Copy-only and two-way operations are running";
+    var mode = running.length === 0 ? (cloud.modePending ? "Saving your choice" : cloud.twoWaySync ? "Next sync: two-way" : "Next sync: newer files only")
+        : running.some(function (p) { return p.operation === "initialize"; }) ? "Setting up two-way sync"
+        : running.every(function (p) { return p.route === "copy"; }) ? "Copying newer files"
+        : running.every(function (p) { return p.route === "two-way"; }) ? "Syncing both ways" : "Syncing";
     return { icon: head.icon, tone: badgeTone(head.tone), headline: head.text, meta: meta, mode: mode };
 }
 
@@ -1070,10 +1070,10 @@ function problemCallout(cloud, now) {
 
 // The popover's content under its header: text for a pause or an
 // incomplete sync, otherwise every folder pair while in sync.
-var PAUSED_BODY = "The hourly sync copies nothing until you resume it.";
+var PAUSED_BODY = "Nothing is synced until you choose Resume.";
 var STATE_BODY = {
     "out-of-date": "The hourly sync did not run. Press Sync now.",
-    "not-synced": "No sync has finished yet. Press Sync now."
+    "not-synced": "No sync has finished yet. Choose Sync now."
 };
 function panelContent(cloud, now) {
     var head = headline(cloud, now);
@@ -1203,8 +1203,8 @@ function conflictRow(conflict) {
         .replace("{owner}", function () { return conflict.owner; });
     var needs = conflict.needs === "you";
     var folder = conflict.kind === "conflict-unresolved" && conflict.localPath !== undefined ? dirname(conflict.localPath) : conflict.copyFolder;
-    var folderAction = folder === undefined ? null : { kind: "folder", label: conflict.kind === "conflict-unresolved" ? "Open conflict folder"
-        : conflict.operation === undefined || conflict.operation === "copy" ? "Show older copy" : "Open local recovery", folder: folder };
+    var folderAction = folder === undefined ? null : { kind: "folder", label: conflict.kind === "conflict-unresolved" ? "Open both versions"
+        : conflict.operation === undefined || conflict.operation === "copy" ? "Show older copy" : "Open kept copy", folder: folder };
     var action = !needs ? { kind: "dismiss", label: "Dismiss", key: conflict.key }
         : conflict.localAction ? folderAction : null;
     // Completed removals have no active file, and a rename opens its
@@ -1263,9 +1263,9 @@ function pairCanSync(pair) {
 
 // Why Sync now cannot start while the footer shows.
 var SYNC_REASONS = {
-    paused: "Sync is paused. Press Resume.",
+    paused: "Sync is paused. Choose Resume.",
     running: "Wait until the sync that runs now ends",
-    mode: "Wait until VGS saves the selected sync mode for the hourly runner"
+    mode: "Wait until VGS has saved your choice"
 };
 
 // The popover's footer for CLOUD, undefined before the first value:

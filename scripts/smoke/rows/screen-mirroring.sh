@@ -131,9 +131,9 @@ sm_menu() {
   best="$(sm_control mirror-bestFor)" || return
   case "$mode $best" in
     "0 0") echo "Mirror Film" ;;
-    "0 1") echo "Mirror Desktop" ;;
+    "0 1") echo "Mirror Work" ;;
     "1 0") echo "Extend Film" ;;
-    "1 1") echo "Extend Desktop" ;;
+    "1 1") echo "Extend Work" ;;
     *) echo "mode=$mode best=$best" ;;
   esac
 }
@@ -160,7 +160,7 @@ expect_poll "Mirror starts with Film" "Mirror Film" sm_menu
 expect_poll "Mirror offers Fill on this output" true sm_read panel fillVisible
 expect_poll "Mirror can use both TVs" '[["Living Room TV", true], ["Hotel Roku", true]]' sm_tvs
 sm_segment_click Extend
-expect_poll "Extend starts with its own Desktop" "Extend Desktop" sm_menu
+expect_poll "Extend starts with its own Work" "Extend Work" sm_menu
 expect "Extend offers no Fill" false sm_read panel fillVisible
 expect_poll "Extend locks both TVs while Capture is off" '[["Living Room TV", false], ["Hotel Roku", false]]' sm_tvs
 sm_capture_on
@@ -174,7 +174,7 @@ sm_segment_click Film
 expect_poll "Extend takes Film" "Extend Film" sm_menu
 sm_segment_click Mirror
 expect_poll "Mirror still has its own Film" "Mirror Film" sm_menu
-sm_segment_click Desktop
+sm_segment_click Work
 sm_segment_click Here
 expect_poll "The menu saves each choice, and Extend keeps Film" "mirror desktop film local" sm_choices
 sm_close
@@ -288,7 +288,7 @@ for sm_phase in connecting mirroring; do
   expect_poll "The restarted menu has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
   expect_poll "The restarted menu shows Extend and its own Best for" "Extend Film" sm_menu
   sm_segment_click Mirror
-  expect_poll "The restarted menu keeps the Best for of Mirror" "Mirror Desktop" sm_menu
+  expect_poll "The restarted menu keeps the Best for of Mirror" "Mirror Work" sm_menu
   expect_poll "The menu saves Mirror for the next start" "mirror desktop film local" sm_choices
   sm_close
   sm_idle cast-helper

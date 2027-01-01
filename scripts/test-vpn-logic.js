@@ -3175,7 +3175,7 @@ for (const [before, after] of [
     ['text: retry && root.calloutProblem === "" ? "NetworkManager did not answer." : root.calloutProblem', 'text: retry ? "NetworkManager did not answer." : root.calloutProblem'],
     ['title: retry && root.calloutProblem !== "" ? "NetworkManager did not answer." : ""', 'title: ""'],
     ['linkText: retry ? "Try again" : ""', 'linkText: ""'],
-    ['onActivated: root.answered(root.shell.ipc.call("refresh", ""), "VGS could not refresh VPN profiles.")', 'onActivated: root.answered("ok")'],
+    ['onActivated: root.answered(root.shell.ipc.call("refresh", ""), "VGS could not refresh VPNs.")', 'onActivated: root.answered("ok")'],
     ['readonly property bool retry: root.expanded && root.profiles.state === "no-answer"', 'readonly property bool retry: false']
 ]) {
     assert.ok(bodySource.includes(before), before);

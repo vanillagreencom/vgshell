@@ -293,8 +293,8 @@ function compose(listing, detailMap, addresses, failures, action, problem) {
     return { state: listing.state, rows: rows, count: listing.count, activeCount: listing.activeCount, action: action, problem: problem };
 }
 
-var SIGN_IN_REASON = "This VPN asks for sign-in details when it connects, and VGS cannot ask for them. Save them with Edit in connection editor, or connect it from your VPN provider's app.";
-var BUSY_REASON = "Wait until NetworkManager finishes this change.";
+var SIGN_IN_REASON = "This VPN asks for sign-in details when it connects, and VGS cannot ask for them. Save them with Edit, or connect it from your VPN provider's app.";
+var BUSY_REASON = "Wait until the current change is finished.";
 var UNSUPPORTED_REASON = "VGS cannot show this VPN's sign-in. Connect it from your VPN provider's app.";
 
 // The change in flight on ROW: `connecting`, `disconnecting`, `removing`
@@ -348,16 +348,16 @@ function rowView(row, profiles, missing, killOn, held, paused) {
     // The list arrives before its separate detail read. An empty service
     // from a completed read is distinct from a service not yet identified.
     if (row.type === "vpn" && row.details === "reading")
-        return view("reading", "Reading…", { reason: "Wait until NetworkManager reads this VPN profile." });
+        return view("reading", "Reading…", { reason: "VGS is still loading this VPN." });
     if (row.type === "vpn" && row.details === "no-answer")
-        return view("no-answer", "NetworkManager did not answer", { reason: "NetworkManager did not answer, so wait until it reads this VPN profile." });
+        return view("no-answer", "NetworkManager did not answer", { reason: "NetworkManager did not answer, so wait until it reads this VPN." });
     if (row.type === "vpn" && row.service === "openconnect")
         return view("unsupported", "Connects in its own app", { reason: UNSUPPORTED_REASON });
     if (killOn === true && row.type !== "wireguard") return view("kill-switch", "Needs the kill switch off", { reason: KILL_WIREGUARD_ONLY });
     const declaredPlugin = row.type === "vpn" && row.service === "openvpn";
     if ((declaredPlugin && (missing || []).indexOf(OPENVPN_SERVICE) !== -1) || (!declaredPlugin && row.failure === "plugin-needed"))
         return view("plugin-needed", "Needs the " + type + " plugin", {
-            reason: "NetworkManager needs its " + type + " plugin to connect this profile.", install: declaredPlugin ? OPENVPN_SERVICE : "" });
+            reason: "To connect this VPN, install the " + type + " plugin.", install: declaredPlugin ? OPENVPN_SERVICE : "" });
     if (row.failure === "sign-in") return view("sign-in", "Asks for sign-in details VGS cannot ask", { reason: SIGN_IN_REASON });
     if (row.failure === "needs-password" || row.failure === "password-tried") return view("needs-password", "Needs password");
     if (row.failure === "failed") return view("failed", "Could not connect", { danger: true });
@@ -440,7 +440,7 @@ function summary(profiles, notice) {
     if (profiles.state === "missing") return "NetworkManager is not installed";
     if (profiles.state === "not-running") return "NetworkManager is not running";
     if (profiles.state === "no-answer") return "NetworkManager did not answer";
-    if (profiles.state === "reading") return "Reading your VPN profiles";
+    if (profiles.state === "reading") return "Loading your VPNs";
     for (const row of profiles.rows) {
         const moving = motion(row, profiles.action);
         if (moving === "connecting") return "Connecting to " + row.name;
@@ -450,10 +450,10 @@ function summary(profiles, notice) {
         const dropped = notice.uuid === "" ? undefined : profiles.rows.find(row => row.uuid === notice.uuid);
         return dropped === undefined ? "Dropped" : dropped.name + " dropped";
     }
-    if (profiles.activeCount > 1) return profiles.activeCount + " profiles connected";
+    if (profiles.activeCount > 1) return profiles.activeCount + " VPNs connected";
     if (profiles.activeCount === 1) {
         const active = profiles.rows.find(row => row.state === "activated");
-        return active === undefined ? "1 profile connected" : "Connected to " + active.name;
+        return active === undefined ? "1 VPN connected" : "Connected to " + active.name;
     }
     return "Off";
 }
@@ -722,7 +722,7 @@ function nordPortalProblem(state) {
 function managedResumeProblem(failure) {
     if (failure === null) return "";
     if (failure.kind === "enable") return "VGS could not restore automatic reconnection for " + failure.name + ".";
-    if (failure.kind === "up") return "VGS could not reconnect " + failure.name + ". Reconnect the profile.";
+    if (failure.kind === "up") return "VGS could not reconnect " + failure.name + ". Reconnect the VPN.";
     throw new Error("vpn: unknown managed resume operation");
 }
 
@@ -1411,7 +1411,7 @@ function checkStale(check, rows, action) {
 // install }: its value, the error line for a leak or a reading that
 // failed, and for a command not installed a hint whose LINK words offer
 // INSTALL (Field `hintLink`).
-var PUBLIC_INFO = "VGS asks " + INSIGHTS_HOST + " for the public address sites see.\nIt asks through the VPN after you connect a WireGuard profile here and when you select Check.\nIt asks only when name lookups stay inside the VPN or the kill switch blocks them elsewhere.";
+var PUBLIC_INFO = "VGS asks " + INSIGHTS_HOST + " which address websites see. It asks only when you connect here or choose Check.";
 var CHECK_REASONS = {
     link: "VGS could not read the VPN's network interface",
     inactive: "The VPN is not connected",
@@ -1446,10 +1446,10 @@ function familyLine(key, family) {
     case "tunnel": return checkLine("In the VPN");
     case "none": return checkLine("Not used");
     case "blocked": return checkLine("Blocked by the kill switch");
-    case "portal": return checkLine(dns ? "Name lookups allowed during network sign-in" : "Web traffic allowed during network sign-in");
+    case "portal": return checkLine(dns ? "DNS goes around the VPN while you sign in to the network" : "Websites go around the VPN while you sign in to the network");
     case "leak":
-        if (family.link === GLOBAL_DNS) return checkLine("Leaks", "Name lookups can go to DNS servers outside the VPN");
-        return checkLine("Leaks", (dns ? "Name lookups can go through " : "Traffic goes out through ") + family.link + ", outside the VPN");
+        if (family.link === GLOBAL_DNS) return checkLine("Leaks", "Your DNS can go around the VPN: others can see which websites you open");
+        return checkLine("Leaks", (dns ? "DNS can go through " : "Traffic goes through ") + family.link + ", around the VPN");
     }
     switch (family.reason) {
     case "missing": return installLine(family.install, "this");
@@ -1666,7 +1666,7 @@ var WIRED_UNREAD = "VGS could not read the router.";
 // wiredIdentity per active wired profile: { value } or { problem },
 // the line its row shows when it cannot be trusted.
 function wiredCapture(identities) {
-    if (!Array.isArray(identities) || identities.length !== 1) return { problem: "VGS can trust a wired network only while one cable is connected." };
+    if (!Array.isArray(identities) || identities.length !== 1) return { problem: "To trust a wired network, connect only one cable." };
     if (identities[0] === null) return { problem: WIRED_UNREAD };
     return { value: wiredEntry(identities[0]) };
 }
@@ -1798,7 +1798,7 @@ function autoConnectFailed(memory, row, text) {
 function autoConnectText(problem) {
     if (!isPlain(problem)) return "";
     if (problem.kind === "unread") return "VGS could not read which networks this computer is on, so it did not connect a VPN.";
-    if (problem.kind === "gone") return "This VPN profile is no longer saved. Set another profile.";
+    if (problem.kind === "gone") return "This VPN is no longer saved. Set another VPN.";
     const text = problem.kind === "failed" ? "VGS tried to connect " + problem.name + " automatically." : "VGS did not connect " + problem.name + " automatically.";
     const full = problem.reason === "" ? text : text + " " + problem.reason;
     return full.length > PROBLEM_MAX ? text : full;

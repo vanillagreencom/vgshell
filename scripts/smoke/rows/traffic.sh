@@ -22,8 +22,8 @@ cp -- "$traffic_source/tui/bandwhich.sh" "$traffic_dir/bandwhich.sh"
 cp -- "$repo/scripts/fixtures/traffic/net-dev-before.txt" "$traffic_dir/net-dev"
 printf '#!/usr/bin/env bash\nexec python3 %q %q "$@"\n' "$repo/scripts/smoke/fixtures/traffic/ss.py" "$traffic_dir" >"$traffic_dir/ss"
 printf '#!/usr/bin/env bash\nfor arg; do case "$arg" in /sys/class/net/enp5s0) echo /sys/devices/pci/net/enp5s0 ;; /sys/class/net/wlan0) echo /sys/devices/pci/net/wlan0 ;; /sys/class/net/*) echo /sys/devices/virtual/net/"${arg##*/}" ;; esac; done\n' >"$traffic_dir/readlink"
-# Player's socket belongs to the row's own sleep child, so Inspect reads a
-# real command line. The Kill stand-in records its argv and signals
+# Player's socket belongs to the row's own sleep child, so Details reads a
+# real command line. The kill stand-in records its argv and signals
 # nothing; it exits 1, as kill(1) does when a signal fails, while
 # WORLD/kill-fail exists.
 spawn "$traffic_dir/child.log" sleep 600
@@ -145,7 +145,7 @@ traffic_rows_kept() { # LABEL
   expect "$1" "$traffic_mark_built" traffic_rows_built
 }
 traffic_popup_reads() { [[ $(ipc smoke popupItemGeometry panel vgs.traffic "" "" "$1" "$2") != absent ]] && echo true || echo false; }
-traffic_menu_open() { traffic_popup_reads MenuItem Kill; }
+traffic_menu_open() { traffic_popup_reads MenuItem "Close app"; }
 traffic_kills() { if [[ -f $traffic_dir/kills ]]; then wc -l <"$traffic_dir/kills" | tr -d ' '; else echo 0; fi; }
 traffic_last_kill() { tail -n 1 "$traffic_dir/kills" 2>/dev/null; }
 traffic_ending() { traffic_values | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["traffic"]["ending"]))'; }
@@ -228,43 +228,43 @@ traffic_hover_kept Player
 traffic_click_mark Browser
 expect "a row click selects its app" '"app:Browser"' ipc smoke readInstance panel vgs.traffic currentKey
 traffic_click_kept Browser
-click_item panel vgs.traffic ContentRow Player || fail "Traffic Inspect row click failed"
-expect_poll "the Inspect row's actions open" true traffic_menu_open
-click_item popup:panel vgs.traffic "" "" MenuItem Inspect || fail "Traffic Inspect click failed"
-expect_poll "Inspect shows the app's command line" true traffic_popup_reads DisplayedText "sleep 600"
-expect "Inspect shows the app's pid" true traffic_popup_reads DisplayedText "$traffic_child"
-expect "Inspect shows the app's peer" true traffic_popup_reads DisplayedText "198.51.100.1:443"
-expect "Inspect shows the connection's state" true traffic_popup_reads DisplayedText "Open"
+click_item panel vgs.traffic ContentRow Player || fail "Traffic Details row click failed"
+expect_poll "the Details row's actions open" true traffic_menu_open
+click_item popup:panel vgs.traffic "" "" MenuItem Details || fail "Traffic Details click failed"
+expect_poll "Details shows the app's command line" true traffic_popup_reads DisplayedText "sleep 600"
+expect "Details shows the app's pid" true traffic_popup_reads DisplayedText "$traffic_child"
+expect "Details shows the app's peer" true traffic_popup_reads DisplayedText "198.51.100.1:443"
+expect "Details shows the connection's state" true traffic_popup_reads DisplayedText "Open"
 type_keys -k Escape
-expect_poll "Escape closes Inspect" false traffic_popup_reads DisplayedText "sleep 600"
+expect_poll "Escape closes Details" false traffic_popup_reads DisplayedText "sleep 600"
 expect "the service names the row's own pid" "[$traffic_child]" traffic_inspect_pids Player
 expect "a kill of a pid outside the row is refused" "refused: kill=changed" ipc vgs.traffic invoke kill '{"name":"Player","pids":[42]}'
 expect "a refused kill runs no kill" 0 traffic_kills
-click_item panel vgs.traffic ContentRow Player || fail "Traffic Kill row click failed"
-expect_poll "the Kill row's actions open" true traffic_menu_open
-click_item popup:panel vgs.traffic "" "" MenuItem Kill || fail "Traffic Kill click failed"
-expect_poll "Kill asks first, naming the app" true traffic_popup_reads DisplayedText "Kill Player?"
+click_item panel vgs.traffic ContentRow Player || fail "Traffic Close app row click failed"
+expect_poll "the Close app row's actions open" true traffic_menu_open
+click_item popup:panel vgs.traffic "" "" MenuItem "Close app" || fail "Traffic Close app click failed"
+expect_poll "Close app asks first, naming the app" true traffic_popup_reads DisplayedText "Close Player?"
 expect "the question names the pid" true traffic_popup_reads DisplayedText "Process $traffic_child"
 expect "nothing is signalled before the answer" 0 traffic_kills
-click_item popup:panel vgs.traffic "" "" Button Kill || fail "Traffic Kill answer failed"
-expect_poll "Kill sends SIGTERM to the row's process" "-TERM $traffic_child" traffic_last_kill
+click_item popup:panel vgs.traffic "" "" Button "Close app" || fail "Traffic Close app answer failed"
+expect_poll "Close app sends SIGTERM to the row's process" "-TERM $traffic_child" traffic_last_kill
 expect_poll "the panel learns the request was sent" '{"name": "Player", "state": "sent"}' traffic_ending
 # The question opens with Cancel focused: Return cancels, and Tab then
-# Return presses Kill.
-click_item panel vgs.traffic ContentRow Player || fail "Traffic cancelled Kill row click failed"
-expect_poll "the cancelled Kill row's actions open" true traffic_menu_open
-click_item popup:panel vgs.traffic "" "" MenuItem Kill || fail "Traffic cancelled Kill click failed"
-expect_poll "the cancelled Kill asks first" true traffic_popup_reads DisplayedText "Kill Player?"
+# Return presses Close app.
+click_item panel vgs.traffic ContentRow Player || fail "Traffic cancelled Close app row click failed"
+expect_poll "the cancelled Close app row's actions open" true traffic_menu_open
+click_item popup:panel vgs.traffic "" "" MenuItem "Close app" || fail "Traffic cancelled Close app click failed"
+expect_poll "the cancelled Close app asks first" true traffic_popup_reads DisplayedText "Close Player?"
 type_keys -k Return
-expect_poll "Return presses the focused Cancel" false traffic_popup_reads DisplayedText "Kill Player?"
-expect "a cancelled Kill runs no kill" 1 traffic_kills
+expect_poll "Return presses the focused Cancel" false traffic_popup_reads DisplayedText "Close Player?"
+expect "a cancelled Close app runs no kill" 1 traffic_kills
 : >"$traffic_dir/kill-fail"
-click_item panel vgs.traffic ContentRow Player || fail "Traffic failing Kill row click failed"
-expect_poll "the failing Kill row's actions open" true traffic_menu_open
-click_item popup:panel vgs.traffic "" "" MenuItem Kill || fail "Traffic failing Kill click failed"
-expect_poll "the failing Kill asks first" true traffic_popup_reads DisplayedText "Kill Player?"
+click_item panel vgs.traffic ContentRow Player || fail "Traffic failing Close app row click failed"
+expect_poll "the failing Close app row's actions open" true traffic_menu_open
+click_item popup:panel vgs.traffic "" "" MenuItem "Close app" || fail "Traffic failing Close app click failed"
+expect_poll "the failing Close app asks first" true traffic_popup_reads DisplayedText "Close Player?"
 type_keys -k Tab -k Return
-expect_poll "Tab and Return press Kill" 2 traffic_kills
+expect_poll "Tab and Return press Close app" 2 traffic_kills
 expect_poll "a failed kill reaches the panel" '{"name": "Player", "state": "failed"}' traffic_ending
 rm -- "${traffic_dir:?}/kill-fail"
 kill "$traffic_child" 2>/dev/null || true

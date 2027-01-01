@@ -621,6 +621,16 @@ tree_has shell/Ui/layout/Disclosure.qml "NavigationRow {" && disclosure_row=Navi
 # Google Drive's notes line is a ContentRow, or a ListItem in an older tree.
 notes_row=ListItem
 tree_has shell/plugins/vgs.google-drive/Panel.qml "ContentRow {" && notes_row=ContentRow
+# Labels of VPN and Tailscale that an older tree words otherwise: the last
+# setting of each pane, VPN's list and its Remove, and the step that lets
+# the user control Tailscale.
+vpn_shot_poll="Delay"; vpn_shot_heading="Your VPNs"; vpn_shot_remove="Remove VPN"
+! tree_has shell/plugins/vgs.vpn/VpnBody.qml 'label: "Check every"' || vpn_shot_poll="Check every"
+! tree_has shell/plugins/vgs.vpn/VpnBody.qml 'title: "Profiles"' || vpn_shot_heading=Profiles
+! tree_has shell/plugins/vgs.vpn/ProfileRow.qml 'text: "Remove profile"' || vpn_shot_remove="Remove profile"
+tailscale_poll_label="Delay"; locked_unlock="Let me control Tailscale"
+! tree_has shell/plugins/vgs.tailscale/TailscaleBody.qml 'label: "Check every"' || tailscale_poll_label="Check every"
+! tree_has shell/plugins/vgs.tailscale/manifest.json '"Let my login control Tailscale"' || locked_unlock="Let my login control Tailscale"
 # A tree whose plugin page has two pages draws Status and Requirements on
 # Details; page_details moves the open page there, and an older tree's one
 # page needs no move.
@@ -2290,7 +2300,7 @@ tailscale_shot_finish() {
   rm -f -- "${shim:?}/ss"
 }
 
-tailscale_shot_end() { ipc smoke revealText window vgs.system Field "Check every" | py_reply 'import sys; s=sys.stdin.read().strip(); print("scrolled" if s.replace(".", "", 1).isdigit() else s)'; }
+tailscale_shot_end() { ipc smoke revealText window vgs.system Field "$tailscale_poll_label" | py_reply 'import sys; s=sys.stdin.read().strip(); print("scrolled" if s.replace(".", "", 1).isdigit() else s)'; }
 
 tailscale_shot_panel() {
   ipc_visibility shown hidden smoke instanceGeometry panel vgs.tailscale
@@ -2419,7 +2429,7 @@ backend_locked_shots() { # MODE ID BODY DATA
     vpn_locked_wait "$locked" "keyboard focus opens the switch's reason" open vpn_locked_tip
     take_posed "${locked_name}-locked-$1-switch-focus"
     if type_keys -k Tab; then
-      vpn_locked_wait "$locked" "Tab reaches the switch's unlock mark" '["IconButton","Let my login control Tailscale"]' ipc smoke activeFocusItem panel "$locked_id"
+      vpn_locked_wait "$locked" "Tab reaches the switch's unlock mark" "[\"IconButton\",\"$locked_unlock\"]" ipc smoke activeFocusItem panel "$locked_id"
       take_posed "${locked_name}-locked-$1-mark-focus"
     else
       fail "Tab from the locked header switch failed"

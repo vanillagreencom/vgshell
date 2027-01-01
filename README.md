@@ -103,13 +103,13 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Fonts](shell/plugins/vgs.fonts/README.md) | Change the font of VGS and of your terminal. |
 | [VGS Components](shell/plugins/vgs.gallery/README.md) | Preview VGS controls in the current theme. |
 | [Glass](shell/plugins/vgs.glass/README.md) | See-through, blurred backgrounds for windows, menus and other parts of the screen. |
-| [Google Drive](shell/plugins/vgs.google-drive/README.md) | Keep folders in step with Google Drive. |
+| [Google Drive](shell/plugins/vgs.google-drive/README.md) | Keep folders on this computer the same as on Google Drive. |
 | [Login screen](shell/plugins/vgs.greeter/README.md) | Log in on a screen that looks like your VGS. |
 | [Jarvis](shell/plugins/vgs.jarvis/README.md) | Talk to a voice assistant. |
 | [Keyboard](shell/plugins/vgs.keyboard/README.md) | Change keyboard layouts and key repeat. |
 | [Keyboard Shortcuts](shell/plugins/vgs.keyhints/README.md) | See and change every shortcut VGS adds. |
 | [Launcher](shell/plugins/vgs.launcher/README.md) | Find and open apps, files and system actions. |
-| [Local Sync](shell/plugins/vgs.local-sync/README.md) | Show the rsync and unison jobs on this computer. |
+| [Local Sync](shell/plugins/vgs.local-sync/README.md) | See what copies your folders on this computer, and if it works. |
 | [Lock](shell/plugins/vgs.lock/README.md) | Lock your screen. |
 | [Motion](shell/plugins/vgs.motion/README.md) | Change how things move on the screen, and how fast. |
 | [Mouse](shell/plugins/vgs.mouse/README.md) | Change how your mouse and touchpad work. |
@@ -121,7 +121,7 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Printers](shell/plugins/vgs.printers/README.md) | Add or remove printers and set your default. |
 | [Remote desktop](shell/plugins/vgs.remote-desktop/README.md) | Use your other computers from this one. |
 | [Scratchpads](shell/plugins/vgs.scratchpads/README.md) | Keep an app hidden, and show it with one shortcut. |
-| [Screen mirroring](shell/plugins/vgs.screen-mirroring/README.md) | Share your screen with a TV on this network. |
+| [Screen mirroring](shell/plugins/vgs.screen-mirroring/README.md) | Show your screen on a TV, or your iPhone on this computer. |
 | [Screensaver](shell/plugins/vgs.screensaver/README.md) | Moving text and pictures when you do not use the computer. |
 | [Plugins](shell/plugins/vgs.settings/README.md) | Manage your plugins, settings and shortcuts. |
 | [Sound](shell/plugins/vgs.sound/README.md) | Set the volume, the sound devices and each app's volume. |
@@ -129,14 +129,14 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Passwordless Sudo](shell/plugins/vgs.sudo/README.md) | Run administrator commands without your password, for a time you choose. |
 | [System Monitor](shell/plugins/vgs.sysmon/README.md) | See how busy your computer is. |
 | [System Settings](shell/plugins/vgs.system/README.md) | Sound, displays, network and other system settings in one window. |
-| [Tailscale](shell/plugins/vgs.tailscale/README.md) | Connect to your Tailscale network and route traffic through an exit node. |
+| [Tailscale](shell/plugins/vgs.tailscale/README.md) | Reach your own devices from anywhere, and use one of them as your way to the internet. |
 | [Themes](shell/plugins/vgs.themes/README.md) | Change the colours and the wallpaper of VGS and your apps. |
 | [Network Traffic](shell/plugins/vgs.traffic/README.md) | See network speed and traffic per app. |
 | [Tray](shell/plugins/vgs.tray/README.md) | The small icons of your apps, in the bar. |
 | [UI](shell/plugins/vgs.ui/README.md) | Set the corners of controls, cards and panels, and the shape of the launcher and notifications. |
 | [Updates](shell/plugins/vgs.updates/README.md) | Update your system, VGS, plugins, themes and tools. |
 | [Voice](shell/plugins/vgs.voice/README.md) | Dictate into the focused field. |
-| [VPN](shell/plugins/vgs.vpn/README.md) | Connect your saved VPN and WireGuard profiles. |
+| [VPN](shell/plugins/vgs.vpn/README.md) | Connect to your VPNs, by hand or by itself. |
 | [Web Apps](shell/plugins/vgs.webapps/README.md) | Turn a website into an app with its own window. |
 | [Windows](shell/plugins/vgs.windows/README.md) | Change window corners, borders and shadows. |
 | [Workspaces](shell/plugins/vgs.workspaces/README.md) | Your workspaces as numbers in the bar. Click one to go there. |

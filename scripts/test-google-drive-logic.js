@@ -341,12 +341,11 @@ function verifyTwoWay(L) {
 
     // Untagged old records and tagged copy records are never reworded by
     // the current switch. Their original keys and paths still work. Each
-    // line says where the file is now, that nothing left the other side
-    // and what the user may do, and asks for no review (VGS-2726).
+    // line says where the file is now and what the user may do, and asks for no review (VGS-2726).
     const COPY_HISTORY_TEXT = {
-        "removed-locally": "Earlier copy-only sync: removed here, then put back from Google Drive. The file is here and on Google Drive. Nothing was removed from Google Drive. If you do not need the file, delete it here and remove it from the folder on Google Drive.",
-        "removed-on-drive": "Earlier copy-only sync: removed from Google Drive, then put back from this computer. The file is here and on Google Drive. Nothing was removed from this computer. If you do not need the file, delete it here and remove it from the folder on Google Drive.",
-        renamed: "Earlier copy-only sync: renamed to new.txt on Google Drive, then kept both names. The file is here and on Google Drive with both names. Nothing was removed from Google Drive. If you do not need this name, delete it here and remove it from the folder on Google Drive."
+        "removed-locally": "You deleted this here earlier, and copying brought it back. It is now here and on Google Drive. If you do not need it, delete it in both places.",
+        "removed-on-drive": "This was deleted on Google Drive earlier, and copying brought it back. It is now here and on Google Drive. If you do not need it, delete it in both places.",
+        renamed: "This was renamed to new.txt on Google Drive, and now exists with both names. If you do not need this one, delete it here and on Google Drive."
     };
     for (const kind of ["removed-locally", "removed-on-drive", "renamed"])
         for (const operation of [undefined, "copy"]) {
@@ -1297,7 +1296,7 @@ const controls = [
     ["a doubled name the user owns says what they do", "if (DUPLICATE_KINDS.indexOf(conflict.kind) === -1 || conflict.mine) return conflict.kind;", "if (DUPLICATE_KINDS.indexOf(conflict.kind) === -1) return conflict.kind;"],
     ["a shared doubled name names who can fix it", "conflict.kind + (conflict.owner !== undefined ? \"-shared\" : \"-unowned\")", "conflict.kind + \"-unowned\""],
     ["a change on both sides says which copy is here", "return conflict.copyFolder !== undefined ? \"both-changed-kept\" : \"both-changed\";", "return \"both-changed-kept\";"],
-    ["a copy-only removal says nothing left Google Drive", "The file is here and on Google Drive. Nothing was removed from Google Drive.", "Review unwanted restored files with Jarvis before initialization."],
+    ["a copy-only removal says where the file is now", "You deleted this here earlier, and copying brought it back. It is now here and on Google Drive.", "Review unwanted restored files with Jarvis before initialization."],
     ["a rename names its new name", ".replace(\"{to}\", function () { return conflict.to; })", ""],
     ["the notification counts the rows that need the user", "needsLine(record.needsYou)", "needsLine(record.conflicts.length)"],
     ["the core alone notifies a refused connection", "if (reasons.indexOf(\"authorization-required\") !== -1) return null;", "if (false) return null;"],

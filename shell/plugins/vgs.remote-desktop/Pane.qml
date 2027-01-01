@@ -81,7 +81,7 @@ FocusScope {
                     width: parent.width
                     visible: root.session !== null && root.session.active
                     inline: true
-                    label: "Viewing now"
+                    label: "Connected now"
                     lines: visible ? Remote.tooltip(root.session).details : []
 
                     Label {

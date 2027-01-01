@@ -12,10 +12,10 @@ runner="$VGS_PLUGIN_DIR/bin/google-drive"
 mkdir -p -- "${log%/*}"
 : >"$log"
 [[ $# == 0 ]] || vgs_tui_refuse "$log" 2 "google-drive: refused: arguments=none" "Use Sign in to Google in Google Drive settings." || exit
-vgs_tui_header "Sign in to Google" "VGS syncs your folder pairs. With two-way sync, local removals go to Drive Trash." \
-  "Signing in lets VGS read and change files in your Google Drive." \
-  "The sign-in stays in your desktop keyring. VGS does not show it."
-vgs_tui_step "Finish signing in through your browser. Return here when the browser says you can close the tab."
+vgs_tui_header "Sign in to Google" "With two-way sync, files that you delete here go to the trash of Google Drive." \
+  "VGS can then read and change the files in your Google Drive. It syncs only your folder pairs." \
+  "The sign-in is saved in your keyring."
+vgs_tui_step "Finish in your browser. Come back when it says that you can close the tab."
 logged="$(stat -c %s -- "$log" 2>/dev/null)" || logged=0
 if vgs_tui_logged "$log" "$runner" authorize >>"$log"; then
   vgs_tui_success "You are signed in to Google."

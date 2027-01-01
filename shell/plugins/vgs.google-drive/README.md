@@ -1,6 +1,6 @@
 # Google Drive
 
-VGS syncs folders on this computer with Google Drive. Choose copy-only sync or two-way sync that follows moves, renames and removals on either side. It runs every hour while you are logged in, also while VGS is closed.
+VGS syncs folders on this computer with Google Drive. With Two-way sync on, moves, renames and deletions on either side reach the other. With it off, VGS copies only newer files. It runs every hour while you are logged in, also while VGS is closed.
 
 ![The Google Drive page in Settings](../../../docs/images/plugins/vgs.google-drive-page.webp)
 
@@ -8,17 +8,17 @@ VGS syncs folders on this computer with Google Drive. Choose copy-only sync or t
 
 - Folder pairs: each pair joins one Google Drive folder and one folder on this computer.
 - Sync every hour while you are logged in, and at once with Sync now.
-- Set Two-way sync in Settings. VGS keeps saved choices. A one-time update check keeps existing pairs on copy-only sync when no choice was saved; fresh installs start with two-way selected.
-- With two-way on, a local removal sends a file you own on Drive to Trash. A Drive-side removal keeps the local bytes in the recovery folder for 30 days.
-- A file that another account owns cannot go to your Trash. When you remove it here, it leaves the shared folder and stays in its owner's Google Drive. If Google does not allow that either, VGS puts the file back on this computer. VGS tells you once for each sync.
-- Google can let you view a file but not change it. If you change such a file here, VGS puts Drive's version back and keeps yours in the recovery folder for 30 days.
+- Set Two-way sync in Settings. VGS keeps saved choices. Fresh installs start with it on. After an update, existing pairs stay with it off when no choice was saved.
+- With Two-way sync on, a file of yours that you delete here goes to the trash of Google Drive. When a file is deleted on Google Drive, VGS keeps your copy in Kept copies for 30 days.
+- A file that another account owns cannot go to your trash. When you remove it here, it leaves the shared folder and stays in its owner's Google Drive. If Google does not allow that either, VGS puts the file back on this computer. VGS tells you once for each sync.
+- Google can let you view a file but not change it. If you change such a file here, VGS puts Google's version back and keeps yours in Kept copies for 30 days.
 - VGS skips Google Drive shortcuts. A copy already on this computer stays here outside sync, even if you rename or remove the shortcut. Move it out of the synced folder to keep it separately.
 - If two-way sync already includes a shortcut copy, set up that pair again. Setup lists the copies it leaves out. To include a path again after the shortcut is gone, review the folders and repeat setup.
-- With two-way on, ordinary-file moves and renames reach the other side. Between pairs, VGS copies the file to its destination and removes the old copy after both pairs run; this is not one physical rename.
-- Google Docs, Sheets, Slides and Drawings stay on Drive. With two-way on, download-only Word, Excel, PowerPoint and SVG copies use a separate folder, offered from the flyout. Edit and rename native documents on Drive.
-- When both sides changed, the newer file wins. VGS keeps a losing local version in recovery for 30 days; a resolved losing Drive version goes to Trash, or stays in the file's version history when another account owns the file. If neither version is newer, both changed files stay for you to choose. A removal made while the other side edits a file can preserve the edit.
-- Google controls Trash and revision retention. Emptying Trash can remove its recovery. For ordinary overwrites, Google may remove a revision after 30 days or 100 newer versions. To retain it, select Keep forever in [Manage versions](https://support.google.com/drive/answer/2409045).
-- Turning two-way sync off selects copy-only runs: newer files copy both ways, and removed files come back at the next sync. Changing the switch itself changes no files and keeps pauses.
+- With Two-way sync on, ordinary-file moves and renames reach the other side. Between pairs, VGS copies the file to its destination and removes the old copy after both pairs run; this is not one physical rename.
+- Google Docs, Sheets, Slides and Drawings stay on Google Drive. With Two-way sync on, their Word, Excel, PowerPoint and SVG copies are in a separate folder, offered from the flyout. Changes to these copies do not go back. Edit and rename Google documents on Google Drive.
+- When both sides changed, the newer file wins. VGS keeps a losing local version in Kept copies for 30 days; a losing Google Drive version goes to its trash, or stays in the file's version history when another account owns the file. If neither version is newer, both changed files stay for you to choose. A removal made while the other side edits a file can preserve the edit.
+- Google decides how long it keeps the trash and old versions. Once the trash is empty, its files are gone. For ordinary overwrites, Google may remove a revision after 30 days or 100 newer versions. To retain it, select Keep forever in [Manage versions](https://support.google.com/drive/answer/2409045).
+- With Two-way sync off, newer files copy both ways, and deleted files come back at the next sync. Changing the switch itself changes no files and keeps pauses.
 - Editor temporary files, unfinished downloads, Git folders, keys and credential files are never copied.
 - A bar icon and its flyout show the sync state and the files that need you, with the fix one click away where VGS can run it.
 - A notification when Google Drive needs you: a sign-in, a failed sync or a file that needs you.
@@ -37,9 +37,9 @@ Open the Google Drive page in Settings. Needs attention, at the top of the Setti
 
 The setup preview lists the folders to create where only one side has them, missing access files to create in both folders and unchanged Google document download copies to move into the separate download folder. A file on one side only stops setup, which names it. VGS keeps their subfolders. It moves only copies that match their saved sync record, and never replaces an existing download or discards a file. Edited or unknown copies and duplicate names on Drive stop setup with paths and instructions. Declining the preview creates no folders or access files and moves no copies.
 
-After an actual copy-only run, or a change to the account, folders or sync rules, two-way sync waits for this review and setup again. An unused off/on toggle can reuse a completed setup. A run that would remove more than half of either folder stops for an owner-reviewed preview and one-run allowance; VGS never raises that limit automatically. A pair that an earlier version stopped because Google refused a removal starts again by itself.
+After a sync with Two-way sync off, or a change to the account, folders or sync rules, two-way sync waits for this review and setup again. An unused off/on toggle can reuse a completed setup. A run that would remove more than half of either folder stops for an owner-reviewed preview and one-run allowance; VGS never raises that limit automatically. A pair that an earlier version stopped because Google refused a removal starts again by itself.
 
-Google document copies in the separate download folder can keep old names after a Drive-side rename or removal. Copy-only sync downloads these copies into the synced folder; the setup preview handles them before two-way sync starts.
+Google document copies in the separate download folder can keep old names after a Drive-side rename or removal. With Two-way sync off, VGS downloads these copies into the synced folder; the setup preview handles them before two-way sync starts.
 
 The Settings tab lists your folder pairs. Remove, in a pair's More actions menu, stops its sync after you confirm. Sign out, beside Google account on the same tab, stops the sync and removes the sign-in from your keyring. Either way, your files stay on this computer and in Google Drive. Disabling the plugin does not stop the hourly sync.
 

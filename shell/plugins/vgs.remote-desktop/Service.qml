@@ -81,7 +81,7 @@ Item {
         if (shell === null || registered) return;
         registered = true;
         shell.shortcut.register("connect", "Open a remote desktop", item => root.connect(String(item)));
-        shell.shortcut.register("connect-first", "Open first computer", () => {
+        shell.shortcut.register("connect-first", "Connect to the first computer", () => {
             if (root.profiles.length > 0) root.connect(root.profiles[0].name);
         });
         shell.ipc.handle("connect", arg => root.connect(String(arg)));
@@ -147,7 +147,7 @@ Item {
         ended = next;
         ending = [];
         if (done.length > 0)
-            notify("Remote session ended", Remote.tooltip(Remote.sessionValue(done, hosts)).title + " ended, because hosting is off.");
+            notify("Connection ended", Remote.disconnected(Remote.sessionValue(done, hosts)));
         refresh();
     }
 
@@ -197,7 +197,7 @@ Item {
         if (built.field === "host")
             return refuse("profile=" + name + " field=host", "Enter a valid name in the Computer field in [Remote desktop settings](page:vgs.remote-desktop/Settings/profiles).");
         if (built.field === "output")
-            return refuse("profile=" + name + " field=output", "One screen needs a Screen name for " + profile.host + ". Set it in [Remote desktop settings](page:vgs.remote-desktop/Settings/profiles).");
+            return refuse("profile=" + name + " field=output", "One display needs the name of the display for " + profile.host + ". Set it in [Remote desktop settings](page:vgs.remote-desktop/Settings/profiles).");
         console.info("remote-desktop: connect profile=" + profile.name + " journal=" + Remote.JOURNAL_IDENTIFIER);
         const check = serverCheck.createObject(root, { profile: Object.assign({}, profile), viewer: built.argv });
         check.start();

@@ -16,7 +16,7 @@ tailscale_section_take() { # MODE NAME CAPTION [posed]
   values="$(ipc smoke statusValues vgs.tailscale)" \
     && sections="$(ipc smoke itemValues window vgs.tailscale Section 'title,visible')" \
     && focus="$(ipc smoke activeFocusItem window vgs.tailscale)" \
-    && scroll="$(ipc smoke viewHolding window vgs.system "Check every")" \
+    && scroll="$(ipc smoke viewHolding window vgs.system "$tailscale_poll_label")" \
     || { fail "shot tailscale-section-$1-$2 not taken: its state is unreadable"; return; }
   printf '%s\t%s\t%s\tstate=%s sections=%s focus=%s scroll=%s\n' "$1" "tailscale-section-$1-$2.png" "$3" "$values" "$sections" "$focus" "$scroll" >>"$SHOT_DIR/tailscale-section-states.tsv" \
     || { fail "shot tailscale-section-$1-$2 not taken: its tailscale-section-states.tsv line was not written"; return; }
@@ -66,7 +66,7 @@ tailscale_section_shots() { # MODE DIR
   if tree_has shell/plugins/vgs.tailscale/TailscaleBody.qml 'Copy DNS name'; then
     expect "gateway scrolls into the section" shown tailscale_section_reveal DeviceRow gateway
     click_item "window:System Settings" window vgs.tailscale DeviceRow gateway || fail "the section's gateway row click failed"
-    expect "the menu shot keeps Updates in view" scrolled tailscale_shot_end
+    expect "the menu shot keeps Bar icon in view" scrolled tailscale_shot_end
     type_keys -M shift -k F10 -m shift || fail "the section's gateway menu key failed"
     park_pointer
     tailscale_section_take "$mode" peer-menu "System Settings › Tailscale · Gateway Copy DNS name menu" posed

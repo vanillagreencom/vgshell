@@ -62,7 +62,7 @@ Dialog {
         width: parent.width
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        text: "Enter the password for this VPN profile."
+        text: "Enter the password for this VPN."
     }
     PasswordField {
         id: password

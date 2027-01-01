@@ -4,7 +4,7 @@
   "name": "Tailscale",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Connect to your Tailscale network and route traffic through an exit node.",
+  "description": "Reach your own devices from anywhere, and use one of them as your way to the internet.",
   "license": "MIT",
   "icon": "route",
   "kinds": [
@@ -52,8 +52,8 @@
   "schema": {
     "hideConnectTags": {
       "type": "string",
-      "label": "Hide Connect for these tags",
-      "description": "Separate full tags with commas. Empty keeps Connect in terminal on all supported devices.",
+      "label": "Hide Connect in terminal for",
+      "description": "Tags with commas between them, such as tag:server",
       "presets": [
         {
           "value": "tag:server"
@@ -67,8 +67,8 @@
     "pollSeconds": {
       "page": "vgs.tailscale",
       "type": "number",
-      "label": "Check every",
-      "description": "While the Tailscale flyout and System Settings section are closed",
+      "label": "Delay",
+      "description": "The icon in the bar shows a change after this time at the latest",
       "unit": "seconds",
       "presets": [
         {
@@ -81,7 +81,7 @@
           "value": 60
         }
       ],
-      "group": "Updates"
+      "group": "Bar icon"
     }
   },
   "requirements": [
@@ -89,7 +89,7 @@
       "command": "pasta",
       "packages": {"pacman": "passt", "dnf": "passt", "apt": "passt", "nix": "passt"},
       "optional": true,
-      "purpose": "Keeps the second network separate"
+      "purpose": "Keeps the second network apart"
     },
     {
       "command": "tailscaled",
@@ -102,13 +102,13 @@
       "command": "python3",
       "packages": {"pacman": "python", "dnf": "python3", "apt": "python3", "nix": "python3"},
       "optional": true,
-      "purpose": "Controls the second network"
+      "purpose": "Connects the second network"
     },
     {
       "command": "systemd-run",
       "packages": {"pacman": "systemd", "dnf": "systemd", "apt": "systemd", "nix": "systemd"},
       "optional": true,
-      "purpose": "Keeps the second network connected while you are signed in"
+      "purpose": "Keeps the second network connected"
     },
     {
       "command": "systemctl",
@@ -124,7 +124,7 @@
         "nix": "tailscale"
       },
       "optional": true,
-      "purpose": "Reads and controls your Tailscale connection",
+      "purpose": "Connects you to Tailscale",
       "floor": "1.104.1"
     },
     {
@@ -136,7 +136,7 @@
         "nix": "bash"
       },
       "optional": true,
-      "purpose": "Opens the Tailscale sign-in page"
+      "purpose": "Opens the sign-in page"
     },
     {
       "command": "xdg-open",
@@ -147,7 +147,7 @@
         "nix": "xdg-utils"
       },
       "optional": true,
-      "purpose": "Opens the Tailscale sign-in page and admin console in your browser"
+      "purpose": "Opens Tailscale pages in your browser"
     },
     {
       "command": "ss",
@@ -184,7 +184,7 @@
     },
     "hideConnectTagsProblem": {
       "type": "text",
-      "label": "Connect tag filter",
+      "label": "Hidden tags",
       "hidden": true
     },
     "connection": {
@@ -201,7 +201,7 @@
           "system": "service-tailscaled"
         },
         "allow": {
-          "label": "Let my login control Tailscale",
+          "label": "Let me control Tailscale",
           "system": "tailscale-operator"
         }
       }

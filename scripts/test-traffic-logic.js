@@ -190,11 +190,11 @@ function commandLines(api) {
 }
 test("connection-states-and-command-lines", api => { connectionStates(api); commandLines(api); });
 // Before the core's first probe the step has no reading: the service
-// publishes nothing, so the entry is unreported, never "could not be
-// checked"; a probe that answered unknown still reads that.
+// publishes nothing, so the entry is unreported, never Not available; a
+// probe that answered unknown still reads that.
 function captureUnread(api) {
     assert.deepEqual([api.capture(undefined), api.capture(null)], [null, null], "a step with no reading publishes nothing");
-    assert.equal(api.capture({ state: "unknown", reason: "probe-failed" }).text, "Capture access could not be checked");
+    assert.equal(api.capture({ state: "unknown", reason: "probe-failed" }).available, false);
 }
 test("capture-state-actions", api => {
     // The Setup tone rule (design-system.md, Steps.js stepOpen): the
@@ -251,7 +251,7 @@ const controls = [
     ["ipv6-loopback-counted", 'host === "::1"', 'host === "::2"', api => assert.equal(Object.keys(api.parseSockets(socketBefore)).includes("14"), false)],
     ["unknown-as-zero", 'return "--";', 'return "0 B/s";', api => assert.equal(api.formatRate(null), "--")],
     ["capture-optional-tone", 'tone: reading === "ready" ? "ok" : "info",', 'tone: reading === "ready" ? "ok" : reading === "absent" ? "info" : "warning",', api => assert.equal(api.capture({ state: "needed" }).tone, "info")],
-    ["capture-action", 'needed: { text: "Access needed", action: true },', 'needed: { text: "Access needed", action: false },', api => assert.equal(api.capture({ state: "needed" }).action, true)],
+    ["capture-action", 'needed: { text: "Needs your permission", action: true },', 'needed: { text: "Needs your permission", action: false },', api => assert.equal(api.capture({ state: "needed" }).action, true)],
     ["capture-waits-on-the-user", 'if (known.action === undefined) value.available = false;', '', api => assert.equal(api.capture({ state: "denied" }).available, false)],
     ["capture-absent-ignores-the-requirement", 'const reading = step.state === "absent" && present ? "outside"', 'const reading = false ? "outside"', api => assert.equal(api.capture({ state: "absent" }, true).available, false)],
     ["capture-unread-unknown", '    if (!step) return null;\n', '    if (!step) step = { state: "unknown" };\n', captureUnread]

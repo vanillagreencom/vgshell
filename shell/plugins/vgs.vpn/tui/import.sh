@@ -59,5 +59,5 @@ if [[ $reply =~ $pattern ]]; then
   name="${name//"$file"/[private file]}"
   vgs_tui_success "Imported: $name"
 else
-  vgs_tui_success "VPN profile imported."
+  vgs_tui_success "VPN imported."
 fi

@@ -11,8 +11,8 @@ mkdir -p -- "${log%/*}"
 : >"$log"
 [[ $# -le 1 ]] || vgs_tui_refuse "$log" 2 "google-drive: refused: arguments=pair-id" "Open Set up two-way sync from the Google Drive page." || exit
 vgs_tui_header "Set up two-way sync" \
-  "Review both folders, missing access files and download copies before confirming." \
-  "Keep other computers and apps from changing these folders while you check them. This action keeps the pair's pause."
+  "VGS compares both folders and shows you what it will change before you confirm." \
+  "Do not change these folders meanwhile, also not on other computers. A paused pair stays paused."
 pairs="$(vgs_tui_logged "$log" "$runner" pairs --lines)" ||
   { vgs_tui_failed "$log" "VGS could not read the folder pairs."; exit 1; }
 ids=()
@@ -35,9 +35,8 @@ for id in "${ids[@]}"; do [[ $id != "$selected" ]] || found=true; done
   vgs_tui_refuse "$log" 1 "google-drive: refused: pair=unknown" "This folder pair no longer exists." || exit
 # Keep stdout on the terminal: the runner shows roots and old evidence;
 # rclone's preview goes to the visible terminal.
-vgs_tui_step "VGS compares both folders and shows a preview. The confirmation defaults to No."
 if "$runner" initialize --pair "$selected" 2>>"$log"; then
-  vgs_tui_success "Setup ended. A canceled action changes no synced file."
+  vgs_tui_success "The setup is over. If you canceled, no file was changed."
   exit 0
 fi
 vgs_tui_failed "$log" "Sync is still stopped for this folder. Follow the explanation above, then try setup again."

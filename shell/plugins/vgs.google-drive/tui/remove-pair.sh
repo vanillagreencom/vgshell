@@ -17,7 +17,7 @@ mkdir -p -- "${log%/*}"
 [[ $# == 1 && ${#1} -ge 1 && ${#1} -le 256 && $1 != *[[:cntrl:]]* ]] ||
   vgs_tui_refuse "$log" 2 "google-drive: refused: arguments=pair-id" "Use Remove beside a folder pair in Google Drive settings." || exit
 id="$1"
-vgs_tui_header "Remove a folder pair" "The files stay on this computer and on Google Drive."
+vgs_tui_header "Remove a folder pair" "Your files stay here and on Google Drive."
 pairs="$(vgs_tui_logged "$log" "$runner" pairs --lines)" ||
   { vgs_tui_failed "$log" "VGS could not read the folder pairs."; exit 1; }
 # Each line is `<id>\t<label>`.

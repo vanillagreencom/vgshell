@@ -894,6 +894,7 @@ rows=(
   "logic|Bluetooth plugin logic|node scripts/test-bluetooth-logic.js|"
   "logic|AirPods link and search facts|python3 -I scripts/test-airpods.py|bin/lib/dbus_wire.py||the link and the search import the wire module from the folder their first argument names"
   "logic|screen mirroring logic|node scripts/test-mirroring-logic.js|"
+  "logic|remote desktop notices|node scripts/test-remote-desktop-logic.js|"
   "logic|updates logic|node scripts/test-updates-logic.js|scripts/fixtures/pkg/aur-x86.SRCINFO||the control runs its helper against the shipped inputs and fixtures"
   "logic|displays logic|node scripts/test-displays-logic.js|"
   "logic|workspaces logic|node scripts/test-workspaces-logic.js|"

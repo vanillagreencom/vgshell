@@ -226,7 +226,7 @@ Item {
                     name: header.named ? "Tailscale" : "VPN"
                     checked: true
                     disabledReason: "Sign in as the administrator to change this switch."
-                    unlock: ({ label: "Let my login control Tailscale", run: () => {} })
+                    unlock: ({ label: "Let me control Tailscale", run: () => {} })
                 }
             ]
 
@@ -253,8 +253,8 @@ Item {
                 PaneSwitch {
                     id: repeatedSwitch
                     name: "Tailscale"
-                    disabledReason: "The administrator holds Tailscale until you choose Let my login control Tailscale."
-                    unlock: ({ label: "Let my login control Tailscale", run: () => {} })
+                    disabledReason: "Only an administrator can change Tailscale until you choose Let me control Tailscale."
+                    unlock: ({ label: "Let me control Tailscale", run: () => {} })
                 }
             ]
             // The flyout draws the state line as the title's subtitle
@@ -263,7 +263,7 @@ Item {
             Tailscale.TailscaleBody {
                 id: repeatedBody
                 width: repeatedPane.contentWidth
-                shell: ({ settings: { pollSeconds: 30 }, status: { values: { tailscale: Object.assign(TailscaleLogic.unread(), { state: "running", text: "Connected through Zurich, Switzerland" }) }, rows: [{ key: "setup", action: { offered: true, label: "Let my login control Tailscale" }, hint: "The administrator holds Tailscale. After this step, VGS connects and disconnects for you without a password." }] } })
+                shell: ({ settings: { pollSeconds: 30 }, status: { values: { tailscale: Object.assign(TailscaleLogic.unread(), { state: "running", text: "Connected through Zurich, Switzerland" }) }, rows: [{ key: "setup", action: { offered: true, label: "Let me control Tailscale" }, hint: "The administrator holds Tailscale. After this step, VGS connects and disconnects for you without a password." }] } })
             }
         }
     }
@@ -598,7 +598,7 @@ Item {
             request.open("GET", Qt.resolvedUrl("../../themes/" + data.theme + "/theme.json"), false);
             request.send();
             compare(UnitTheme.override(JSON.parse(request.responseText).tokens), "ok");
-            headerEntry.disabledReason = "The administrator holds Tailscale until you choose Let my login control Tailscale.";
+            headerEntry.disabledReason = "Only an administrator can change Tailscale until you choose Let me control Tailscale.";
             header.visible = true;
             verify(renderedFrame(header));
             const tip = openReason(headerEntry.control);
