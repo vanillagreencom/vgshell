@@ -5,7 +5,7 @@ import qs.Ui
 
 // The System window's sidebar: a search field, then every enabled section
 // under the heading of its group, in the order the panes capability lists
-// them, then the Shell & Plugins row at the foot. The search field holds
+// them, then the Plugins row at the foot. The search field holds
 // the keys, as the Settings list's does: typed text
 // filters the rows, and printable text typed elsewhere in the sidebar goes
 // to it. One ListCursor marks the selected row: Up, Down, the pages and
@@ -13,7 +13,7 @@ import qs.Ui
 // the rows without moving it, then returns to it. The shown section's text
 // and icon stay in the accent while the plate sits on another row.
 // Enter, or Right with the caret at the end of the query, enters the
-// selected section, and Enter on Shell & Plugins opens the Plugins
+// selected section, and Enter on Plugins opens the Plugins
 // window, as a click does. Escape with a query clears it; with none it is
 // left to the window, which closes. The selection follows its entry by
 // id, so a section joining or leaving the list moves no other row's
@@ -24,7 +24,7 @@ FocusScope {
     // The System window: its sections, the shown section and the steps.
     required property Item panel
     property string query: ""
-    // The selected entry: a section id, or `footerKey` for Shell & Plugins.
+    // The selected entry: a section id, or `footerKey` for Plugins.
     property string currentKey: ""
     // Its index: a section of `shown`, or `footerIndex` for Shell &
     // Plugins.
@@ -152,7 +152,7 @@ FocusScope {
                     x: footer.leftPadding
                     y: -contentInkTop
                     width: layout.contentWidth - footer.leftPadding - footer.rightPadding
-                    placeholderText: "Search sections"
+                    placeholderText: "Search pages"
                     leadingIcon: "search"
                     focus: true
                     onTextChanged: page.query = text
@@ -188,7 +188,7 @@ FocusScope {
                     width: parent.width
                     visible: page.shown.length === 0 && page.query.trim() !== ""
                     iconName: "search-x"
-                    text: "No section matches " + JSON.stringify(page.query.trim())
+                    text: "No page matches " + JSON.stringify(page.query.trim())
                     actionText: "Clear search"
                     onActivated: {
                         search.clear();
@@ -251,7 +251,7 @@ FocusScope {
                     id: footer
                     width: parent.width
                     clickable: true
-                    text: "Shell & Plugins"
+                    text: "Plugins"
                     iconName: "blocks"
                     highlighted: page.current === page.footerIndex
                     cursor: plate

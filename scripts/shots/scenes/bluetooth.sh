@@ -26,7 +26,7 @@ scene_bluetooth_setup() {
 }
 
 scene_bluetooth_init() {
-  # The System sidebar's Shell & Plugins row is a ContentRow, or a ListItem in
+  # The System sidebar's Plugins row is a ContentRow, or a ListItem in
   # an older tree.
   footer_row=ListItem
   tree_has shell/plugins/vgs.system/Sidebar.qml "ContentRow {" && footer_row=ContentRow
@@ -41,7 +41,8 @@ scene_bluetooth_init() {
 }
 
 scene_bluetooth() { # MODE
-  local footer_text="Shell & Plugins" footer_scroll
+  local footer_text="Plugins" footer_scroll
+  ! tree_has shell/plugins/vgs.system/Sidebar.qml 'text: "Shell & Plugins"' || footer_text="Shell & Plugins"
   [[ $bluetooth_shot_ready == true ]] || return 0
   expect "enabling vgs.bluetooth for its shot is allowed" ok ipc shell setPluginEnabled vgs.bluetooth true
   expect "enabling vgs.system for the Bluetooth shot is allowed" ok ipc shell setPluginEnabled vgs.system true
@@ -58,9 +59,9 @@ scene_bluetooth() { # MODE
   # without moving the sidebar selection before proving its hover.
   if footer_scroll="$(ipc smoke revealText window vgs.system "$footer_row" "$footer_text")" &&
       [[ $footer_scroll =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-    hover_on "the pointer rests on the System sidebar's Shell & Plugins row" window vgs.system "$footer_row" "$footer_text" "window:System Settings" && take_posed "bluetooth-$1-sidebar-hover"
+    hover_on "the pointer rests on the System sidebar's Plugins row" window vgs.system "$footer_row" "$footer_text" "window:System Settings" && take_posed "bluetooth-$1-sidebar-hover"
   else
-    fail "the System sidebar's Shell & Plugins row could not be revealed: ${footer_scroll:-unreadable}"
+    fail "the System sidebar's Plugins row could not be revealed: ${footer_scroll:-unreadable}"
   fi
   park_pointer
   expect "the System window hides" ok ipc shell hide window vgs.system

@@ -94,7 +94,7 @@ FocusScope {
                 id: interfaceRow
                 width: parent.width
                 label: "Interface"
-                info: "Code and key names keep the theme's fixed-width font.\nThe launcher and notifications keep their own fonts."
+                info: "The launcher and notifications keep their own fonts."
                 themeOffered: true
                 source: root.sourceOf("interfaceFont")
                 themeValue: root.themeOf("interfaceFont")
@@ -117,8 +117,7 @@ FocusScope {
                 id: terminalRow
                 width: parent.width
                 label: "Terminal"
-                info: "This font applies to Kitty and Ghostty.\nKitty changes immediately. Open a new Ghostty window if its font does not change.\nWith no font selected, Kitty uses " + PageReference.fileReference("its config", Paths.configHome + "/kitty/kitty.conf") + ".\nGhostty uses " + PageReference.fileReference("its config", Paths.configHome + "/ghostty/config.ghostty") + "."
-                onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
+                info: "Works in Kitty and Ghostty. If Ghostty does not change, open a new window."
                 themeOffered: true
                 source: root.sourceOf("terminalFont")
                 userValue: root.valueOf("terminalFont")
@@ -129,7 +128,7 @@ FocusScope {
                     Accessible.name: "Terminal font"
                     model: Fonts.offers(root.terminalFamilies, terminalRow.shownValue)
                     placeholderText: "Your terminal's font"
-                    emptyText: root.fonts.state === "read" ? "No fixed-width fonts" : ""
+                    emptyText: root.fonts.state === "read" ? "No fixed-width fonts found" : ""
                     currentIndex: model.indexOf(terminalRow.shownValue)
                     onActivated: index => {
                         const wanted = model[index];
@@ -145,7 +144,7 @@ FocusScope {
             visible: Theme.fileState === "absent"
             width: parent.width
             role: "hint"
-            text: "Apply a theme in [Themes](page:vgs.themes) to use the terminal font."
+            text: "The terminal font works after you apply a theme in [Themes](page:vgs.themes)."
             onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
         }
 

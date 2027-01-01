@@ -117,7 +117,9 @@ notice_banner_settings_shots() {
 
 notice_banner_system_shots() {
   expect "System Settings accepts a request for an unavailable section" ok ipc shell summon window vgs.system '{"pane":"acme.unavailable"}'
-  notice_banner_show system window vgs.system 'That section is not available.' 'window:System Settings'
+  local missing_page="That page is not available."
+  ! tree_has shell/plugins/vgs.system/Window.qml 'That section is not available.' || missing_page="That section is not available."
+  notice_banner_show system window vgs.system "$missing_page" 'window:System Settings'
   expect "System Settings closes after its notice" ok ipc shell hide window vgs.system
 
   # Use an undeclared setting to exercise the refusal banner.

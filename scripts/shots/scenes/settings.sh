@@ -235,7 +235,7 @@ else:
 # its masked field typed into, then opened and cancelled by the pointer, the
 # status fixture's Set up token and Install
 # the tool, Automations' Enable while logged out, Agent Warden's Set up, and
-# Themes' Install browser theming once the chromium target ships. A tool a
+# Themes' browser setup once the chromium target ships. A tool a
 # plugin requires installs from Needs attention.
 # step_offered ID KEY: whether plugin ID's Settings page offers the step of
 # its status entry KEY.
@@ -319,7 +319,9 @@ scene_setup_steps() { # MODE
     rm -f -- "${shim:?}/vsys"
     tree_rescan "a rescan after the stand-in vsys goes starts"
   fi
-  step_shot "$1" vgs.themes browserTheming "Install browser theming" browser-theming
+  local browser_action="Turn on"
+  ! tree_has shell/plugins/vgs.themes/manifest.json '"label": "Install browser theming"' || browser_action="Install browser theming"
+  step_shot "$1" vgs.themes browserTheming "$browser_action" browser-theming
 }
 
 # The Settings window: the list opened from the gear, then with the

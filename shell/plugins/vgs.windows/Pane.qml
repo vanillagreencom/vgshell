@@ -69,7 +69,6 @@ FocusScope {
                 onUseHyprlandValue: root.answer(root.shell.appearance.set("windowRadius", "hyprland"))
                 onUseThemeValue: root.answer(root.shell.appearance.unset("windowRadius"))
                 onOpenHyprlandConfig: root.openHyprlandConfig()
-                info: "Windows use this radius.\nFlyouts and cards use three quarters of it.\nGrouped window tabs use half of it."
                 SavedSlider {
                     id: radius
                     from: root.boundOf("windowRadius", "min")
@@ -94,7 +93,7 @@ FocusScope {
                 onUseHyprlandValue: root.answer(root.shell.appearance.set("borderWidth", "hyprland"))
                 onUseThemeValue: root.answer(root.shell.appearance.unset("borderWidth"))
                 onOpenHyprlandConfig: root.openHyprlandConfig()
-                info: "Use my Hyprland value also keeps the border colours from " + PageReference.fileReference("your Hyprland config", "hypr/hyprland.lua") + "."
+                info: "Use my Hyprland value also brings back the border colours of " + PageReference.fileReference("your Hyprland config", "hypr/hyprland.lua") + "."
                 onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                 SavedSlider {
                     from: root.boundOf("borderWidth", "min")

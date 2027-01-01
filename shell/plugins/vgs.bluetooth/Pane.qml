@@ -68,7 +68,7 @@ FocusScope {
     // in the core's system setup; answers the core's reply.
     function turnOnService() {
         const reply = shell.status.act("service");
-        power.problem = reply === "ok" ? "" : "VGS could not open the Bluetooth service setup.";
+        power.problem = reply === "ok" ? "" : "VGS could not open the setup for Bluetooth.";
         if (reply !== "ok") console.warn("bluetooth: act service " + reply);
         return reply;
     }
@@ -150,8 +150,8 @@ FocusScope {
                 inline: true
                 enabled: root.powerOn
                 info: root.discoverLeaseState === "refused"
-                    ? "Another app handles Bluetooth pairing, so pairing requests go there."
-                    : "Other devices can find and pair with this computer while this page is open and Discoverable is on."
+                    ? "Another app answers pairing requests."
+                    : "Other devices find this computer only while this page is open."
                 Switch {
                     size: "sm"
                     Accessible.name: "Discoverable"

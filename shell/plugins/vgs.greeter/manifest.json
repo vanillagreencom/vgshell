@@ -4,7 +4,7 @@
   "name": "Login screen",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Log in on a screen in your VGS theme.",
+  "description": "Log in on a screen that looks like your VGS.",
   "license": "MIT",
   "icon": "log-in",
   "kinds": ["service"],
@@ -12,10 +12,10 @@
   "capabilities": ["status", "system"],
   "systemSteps": ["greeter", "unattended-restart"],
   "status": {
-    "greeter": {"type": "state", "label": "Login screen", "hint": "To use the login screen from a folder your account owns, install VGS for all users", "link": {"text": "install VGS for all users", "url": "https://github.com/vanillagreencom/vgshell#install"}, "action": {"label": "Set up", "system": "greeter"}, "setup": true},
+    "greeter": {"type": "state", "label": "Login screen", "hint": "The login screen works only with a VGS that is installed for all users", "link": {"text": "for all users", "url": "https://github.com/vanillagreencom/vgshell#install"}, "action": {"label": "Set up", "system": "greeter"}, "setup": true},
     "unattendedRestart": {
       "type": "state",
-      "label": "Unattended restart",
+      "label": "Start without passwords",
       "setup": "optional",
       "actions": {
         "on": { "label": "Turn on", "system": "unattended-restart" },
@@ -24,11 +24,11 @@
     },
     "restartRecovery": {
       "type": "state",
-      "label": "Disk unlock",
+      "label": "Start without the disk password",
       "setup": "optional",
       "action": { "label": "Turn off", "undo": "unattended-restart", "tone": "danger", "icon": "lock" }
     },
-    "theme": {"type": "state", "label": "Login screen theme"}
+    "theme": {"type": "state", "label": "Look of the login screen"}
   },
   "requirements": [
   {
@@ -40,7 +40,7 @@
       "nix": "greetd"
     },
     "optional": false,
-    "purpose": "Starts the login screen at boot"
+    "purpose": "Starts the login screen"
   },
   {
     "command": "uwsm",
@@ -50,7 +50,7 @@
       "nix": "uwsm"
     },
     "optional": true,
-    "purpose": "Starts the Hyprland session you choose on the login screen"
+    "purpose": "Starts Hyprland after you log in"
   },
   {
     "command": "startx",
@@ -61,7 +61,7 @@
       "nix": "xorg.xinit"
     },
     "optional": true,
-    "purpose": "Starts an X11 session you choose on the login screen"
+    "purpose": "Starts an older (X11) desktop after you log in"
   },
   {
     "command": "getent",
@@ -72,7 +72,7 @@
       "nix": "glibc.getent"
     },
     "optional": false,
-    "purpose": "Lists the accounts on the login screen"
+    "purpose": "Lists the users on the login screen"
   },
   {
     "command": "systemctl",
@@ -83,7 +83,7 @@
       "nix": "systemd"
     },
     "optional": true,
-    "purpose": "Suspends, restarts and shuts down from the login screen"
+    "purpose": "Sleep, restart and shut down from the login screen"
   },
   {
     "command": "bash",
@@ -94,7 +94,7 @@
       "nix": "bash"
     },
     "optional": false,
-    "purpose": "Lists the sessions and copies the theme for the login screen"
+    "purpose": "Lists the desktops you can start"
   },
   {
     "command": "realpath",
@@ -105,7 +105,7 @@
       "nix": "coreutils"
     },
     "optional": false,
-    "purpose": "Finds the login screen's view"
+    "purpose": "Finds the files of the login screen"
   },
   {
     "command": "test",
@@ -116,7 +116,7 @@
       "nix": "coreutils"
     },
     "optional": false,
-    "purpose": "Checks the login screen's view"
+    "purpose": "Checks the files of the login screen"
   },
   {
     "command": "readlink",
@@ -127,7 +127,7 @@
       "nix": "coreutils"
     },
     "optional": false,
-    "purpose": "Finds the theme's background image for the login screen"
+    "purpose": "Finds the background of your theme"
   },
   {
     "command": "sha256sum",
@@ -138,7 +138,7 @@
       "nix": "coreutils"
     },
     "optional": false,
-    "purpose": "Copies the theme only when it changed"
+    "purpose": "Copies your theme only when it changed"
   },
   {
     "command": "mktemp",
@@ -149,7 +149,7 @@
       "nix": "coreutils"
     },
     "optional": false,
-    "purpose": "Copies the theme for the login screen"
+    "purpose": "Copies your theme for the login screen"
   },
   {
     "command": "install",
@@ -160,7 +160,7 @@
       "nix": "coreutils"
     },
     "optional": false,
-    "purpose": "Copies the theme for the login screen"
+    "purpose": "Copies your theme for the login screen"
   },
   {
     "command": "mv",
@@ -171,7 +171,7 @@
       "nix": "coreutils"
     },
     "optional": false,
-    "purpose": "Copies the theme for the login screen"
+    "purpose": "Copies your theme for the login screen"
   },
   {
     "command": "rm",
@@ -182,7 +182,7 @@
       "nix": "coreutils"
     },
     "optional": false,
-    "purpose": "Removes a background the theme no longer has"
+    "purpose": "Removes an old background"
   },
   {
     "command": "mkdir",
@@ -193,7 +193,7 @@
       "nix": "coreutils"
     },
     "optional": false,
-    "purpose": "Copies the theme for the login screen"
+    "purpose": "Copies your theme for the login screen"
   }
 ]
 }

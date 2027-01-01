@@ -67,7 +67,7 @@ function failureText(failures, message) {
     var text = String(message || "").trim();
     if (text !== "") {
         console.warn("lock: pam=" + text);
-        if (/token is no longer valid|password.*expired/i.test(text)) return "Your password has expired. Contact your system administrator.";
+        if (/token is no longer valid|password.*expired/i.test(text)) return "Your password has expired. Ask the person who manages this computer.";
         return "Could not unlock the screen. Check your password and try again.";
     }
     return failures > 1 ? "Wrong password (" + failures + ")" : "Wrong password";
@@ -102,13 +102,13 @@ function sleepLine(line) {
 // start.
 function sleepStatus(state, detail) {
     switch (state) {
-    case "off": return { tone: "info", text: "Off: the session is not locked before sleep" };
-    case "missing": return { tone: "warning", text: "Tools needed to lock before sleep are missing. Install them from the notice." };
-    case "held": return { tone: "ok", text: "The session locks before sleep" };
+    case "off": return { tone: "info", text: "Off: the screen is not locked before sleep" };
+    case "missing": return { tone: "warning", text: "Tools to lock before sleep are missing. Install them in Needs attention." };
+    case "held": return { tone: "ok", text: "The screen locks before sleep" };
     // The chip holds a short reading; the wait goes in the line under it.
-    case "unconfirmed": return { tone: "info", text: "The session locks before sleep", hint: "Temporary unlock waits until VGS can read the sleep state." };
+    case "unconfirmed": return { tone: "info", text: "The screen locks before sleep", hint: "Temporary unlock waits until VGS knows if the computer goes to sleep." };
     case "starting": return { tone: "info", text: "Preparing to lock before sleep" };
-    case "failed": return { tone: "warning", text: "Locking before sleep is unavailable. Lock the screen before sleep." };
+    case "failed": return { tone: "warning", text: "VGS cannot lock before sleep. Lock the screen yourself first." };
     }
     throw new Error("sleepStatus: state " + JSON.stringify(state) + " is not off, missing, starting, held, unconfirmed or failed");
 }
@@ -119,12 +119,12 @@ function sleepStatus(state, detail) {
 // notification the user sees once back at the desktop, critical so it stays
 // until dismissed; null for a confirmed lock.
 function lastSleep(reason) {
-    const warn = message => ({ title: "The session was not locked before sleep", message: message, tone: "danger", icon: "lock-open", urgency: "critical" });
+    const warn = message => ({ title: "The screen was not locked before sleep", message: message, tone: "danger", icon: "lock-open", urgency: "critical" });
     switch (reason) {
-    case "secure": return { status: { tone: "ok", text: "The session was locked before the last sleep" }, notice: null };
-    case "refused": return { status: { tone: "danger", text: "The computer slept without the VGS lock" }, notice: warn("Another lock screen may be running. Stop it so that VGS can lock the session before sleep.") };
-    case "timeout": return { status: { tone: "danger", text: "The computer slept before VGS confirmed the lock" }, notice: warn("The computer may have slept unlocked. Lock the screen before sleep.") };
-    case "closed": return { status: { tone: "danger", text: "The lock check stopped before sleep" }, notice: warn("The computer may have slept unlocked. Lock the screen before sleep.") };
+    case "secure": return { status: { tone: "ok", text: "The screen was locked before the last sleep" }, notice: null };
+    case "refused": return { status: { tone: "danger", text: "The computer slept, and VGS did not lock it" }, notice: warn("Another lock screen may be running. Stop it, so that VGS can lock.") };
+    case "timeout": return { status: { tone: "danger", text: "The computer slept before the lock was sure" }, notice: warn("It may have slept unlocked. Lock the screen yourself before sleep.") };
+    case "closed": return { status: { tone: "danger", text: "VGS lost contact with the lock before sleep" }, notice: warn("It may have slept unlocked. Lock the screen yourself before sleep.") };
     }
     throw new Error("lastSleep: reason " + JSON.stringify(reason) + " is not secure, refused, timeout or closed");
 }
@@ -133,5 +133,5 @@ function lastSleep(reason) {
 // last lock this plugin asked for, until a later lock is confirmed.
 function lockStatus(refused) {
     if (refused !== true) return { tone: "ok", text: "Ready" };
-    return { tone: "warning", text: "Hyprland refused or ended the last lock: another lock screen may hold the session" };
+    return { tone: "warning", text: "The last lock did not hold. Another lock screen may be running." };
 }

@@ -260,7 +260,7 @@ function progressText(downloading) {
     case "downloading":
         return "Downloading " + (downloading.total === null ? sizeText(downloading.bytes) : Math.round(downloading.bytes / MEGABYTE) + " of " + sizeText(downloading.total));
     case "verifying":
-        return "Verifying the archive";
+        return "Checking the download";
     case "unpacking":
         return "Unpacking the wallpapers";
     default:
@@ -286,8 +286,8 @@ var WALLPAPER_SOURCES = [
 // first is the one each open starts on and the only one with a single
 // screen.
 var SCREEN_SCOPES = [
-    { scope: "every", label: "All monitors" },
-    { scope: "this", label: "This monitor" }
+    { scope: "every", label: "All displays" },
+    { scope: "this", label: "This display" }
 ];
 
 // The theme capability's `set` screen that shows an image on every screen
@@ -523,25 +523,25 @@ function applied(result) {
 // ThemeRunner and vgshell own these reason codes. This table gives every
 // theme view the same user text, without publishing diagnostic fields.
 var REASON_TEXT = [
-    [/busy/, "Another theme action is running. Wait for it to finish."],
-    [/start-failed/, "The theme action could not start. Try again."],
+    [/busy/, "VGS is still changing a theme. Wait until it is finished."],
+    [/start-failed/, "VGS could not start this. Try again."],
     [/output-unreadable|unreadable/, "The theme files could not be read. Try again."],
-    [/(?:redirect-)?not-https/, "VGS blocked an insecure download. Choose another theme or wallpaper."],
-    [/launcher-missing/, "The setup window could not open. VGS is missing its terminal launcher, xdg-terminal-exec. Reinstall VGS to restore it."],
-    [/sha256|checksum|\bsize\b|\bpin\b/, "The download did not pass its safety check. Try the download again."],
+    [/(?:redirect-)?not-https/, "VGS stopped this download because its address is not secure. Choose another theme or wallpaper."],
+    [/launcher-missing/, "The setup window could not open, because the program xdg-terminal-exec is missing. Reinstall VGS to get it back."],
+    [/sha256|checksum|\bsize\b|\bpin\b/, "The downloaded file is not the one VGS expected. Try the download again."],
     [/download|fetch|network|http/, "The download failed. Check your connection and try again."],
     [/unwritable|writing|permission/, "VGS could not save the theme files. Check folder permissions and try again."],
-    [/wiring-conflict|selection-refused/, "The application settings could not be changed. Check its settings and try again."],
-    [/not-detected/, "The application is not installed."],
+    [/wiring-conflict|selection-refused/, "VGS could not change the settings of the app. Check its settings and try again."],
+    [/not-detected/, "The app is not installed."],
     [/not-found|absent|missing/, "The theme or image is missing. Choose another one."],
-    [/name-mismatch/, "The theme name does not match its folder. Choose another theme."],
-    [/malformed|schema|json|unknown|invalid|archive|symlink|outside|unsafe/, "The theme files are not supported. Choose another theme."]
+    [/name-mismatch/, "This theme is damaged: its name and its folder do not match. Choose another theme."],
+    [/malformed|schema|json|unknown|invalid|archive|symlink|outside|unsafe/, "VGS cannot use this theme. Choose another one."]
 ];
 
 function reasonText(reason) {
     for (var i = 0; i < REASON_TEXT.length; i++)
         if (REASON_TEXT[i][0].test(String(reason))) return REASON_TEXT[i][1];
-    return "The theme action failed. Try again or choose another theme.";
+    return "That did not work. Try again or choose another theme.";
 }
 
 function problem(step, name, result, packages) {
@@ -549,7 +549,7 @@ function problem(step, name, result, packages) {
     case "install":
         return result.state === "ok" ? "" : "Could not install " + label(name, packages) + ". " + reasonText(result.reason);
     case "apply":
-        if (result.state === "partial") return label(name, packages) + " is applied. Some applications did not change. Open the Themes panel for details.";
+        if (result.state === "partial") return label(name, packages) + " is on, but some apps did not change. The Themes panel says which.";
         return applied(result) ? "" : "Could not apply " + label(name, packages) + ". " + reasonText(result.reason);
     case "download":
         return result.state === "ok" ? "" : "Could not download wallpapers for " + label(name, packages) + ". " + reasonText(result.reason);
@@ -568,7 +568,7 @@ function problem(step, name, result, packages) {
 // error with the reason when the package is not applied.
 function applyNotice(name, result, packages) {
     if (result.state === "partial")
-        return { title: label(name, packages) + " is partly applied", message: "Some applications did not change. The Themes panel lists them.", tone: "warning", icon: "palette" };
+        return { title: "Some apps did not take " + label(name, packages), message: "The Themes panel lists them.", tone: "warning", icon: "palette" };
     if (applied(result)) return null;
     return { title: "Could not apply " + label(name, packages), message: reasonText(result.reason), tone: "danger", icon: "palette" };
 }

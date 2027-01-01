@@ -269,7 +269,7 @@ Item {
             if (quiet.indexOf(target.state) === -1)
                 lines.push(target.name + ": " + BrowserLogic.reasonText(target.reason));
             for (const file of target.dropped === undefined ? [] : target.dropped)
-                lines.push(target.name + " uses the VGS settings for " + file);
+                lines.push(target.name + " does not use the file " + file + " of this theme. VGS made one from the colours of the theme.");
         }
         return lines;
     }
@@ -353,7 +353,6 @@ Item {
                 Section {
             id: wallpaperSection
             title: "Wallpaper"
-            description: "Use the arrows to change to another wallpaper from this theme."
 
             Item {
                 width: wallpaperSection.width
@@ -405,13 +404,13 @@ Item {
         Section {
             id: installedSection
             title: "Installed"
-            description: "Applies to VGS and the apps you theme with it."
+            description: "A theme also changes the colours of other apps, such as terminals, editors and browsers."
 
             Label {
                 role: "hint"
                 width: installedSection.width
                 visible: text !== ""
-                text: root.listReason === "" ? "" : "The theme list is unavailable. " + BrowserLogic.reasonText(root.listReason)
+                text: root.listReason === "" ? "" : "VGS could not load your themes. " + BrowserLogic.reasonText(root.listReason)
                 color: Theme.color.danger
                 wrapMode: Text.Wrap
             }
@@ -461,14 +460,13 @@ Item {
 
         Section {
             id: catalogSection
-            title: "Catalog"
-            description: "Install a theme before downloading its wallpapers."
+            title: "More themes"
 
             Label {
                 role: "hint"
                 width: catalogSection.width
                 visible: text !== ""
-                text: root.catalogReason === "" ? "" : "The theme catalog is unavailable. " + BrowserLogic.reasonText(root.catalogReason)
+                text: root.catalogReason === "" ? "" : "VGS could not load the list of new themes. " + BrowserLogic.reasonText(root.catalogReason)
                 color: Theme.color.danger
                 wrapMode: Text.Wrap
             }

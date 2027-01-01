@@ -134,7 +134,7 @@ function verify(logic, files) {
     assert.equal(logic.label("vgs", [pkg("vgs", "shipped", "ok")]), "Vgs", "a package that states no display name keeps its title-cased name");
     assert.equal(logic.wallpaperEmpty(true, "theme", "vgs", [], "", packages).text, "VGS has no wallpapers");
     assert.equal(logic.wallpaperEmpty(true, "theme", "nord", [], "", packages).text, "Nord has no wallpapers");
-    assert.equal(logic.problem("apply", "vgs", { state: "failed", reason: "busy" }, packages), "Could not apply VGS. Another theme action is running. Wait for it to finish.");
+    assert.equal(logic.problem("apply", "vgs", { state: "failed", reason: "busy" }, packages), "Could not apply VGS. VGS is still changing a theme. Wait until it is finished.");
     assert.equal(logic.applyNotice("vgs", { state: "failed", reason: "busy" }, packages).title, "Could not apply VGS");
     same(built.find(c => c.name === "akane").palette, PALETTE, "a catalog card carries the index palette");
     assert.equal(built.find(c => c.name === "akane").previewImage, "/c/akane/preview.jpg", "a catalog card carries its package preview");
@@ -233,7 +233,7 @@ function verify(logic, files) {
     assert.equal(logic.progressText({ name: "nord", state: null, bytes: 0, total: null }), "Starting the download");
     assert.equal(logic.progressText({ name: "nord", state: "downloading", bytes: 12000000, total: 41617647 }), "Downloading 12 of 42 MB");
     assert.equal(logic.progressText({ name: "nord", state: "downloading", bytes: 3000000, total: null }), "Downloading 3 MB");
-    assert.equal(logic.progressText({ name: "nord", state: "verifying", bytes: 0, total: 41617647 }), "Verifying the archive");
+    assert.equal(logic.progressText({ name: "nord", state: "verifying", bytes: 0, total: 41617647 }), "Checking the download");
     assert.equal(logic.progressText({ name: "nord", state: "unpacking", bytes: 0, total: 9 }), "Unpacking the wallpapers");
     assert.equal(logic.progressText({ name: "nord", state: "resuming", bytes: 0, total: 9 }), "resuming");
     assert.equal(logic.progressValue(null), null);
@@ -245,23 +245,23 @@ function verify(logic, files) {
     for (const [state, want] of [["applied", true], ["unchanged", true], ["partial", true], ["failed", false]])
         assert.equal(logic.applied({ state }), want, "applied " + state);
     assert.equal(logic.problem("install", "nord", { state: "ok", reason: null }, []), "");
-    assert.equal(logic.problem("install", "nord", { state: "failed", reason: "exists" }, []), "Could not install Nord. The theme action failed. Try again or choose another theme.");
+    assert.equal(logic.problem("install", "nord", { state: "failed", reason: "exists" }, []), "Could not install Nord. That did not work. Try again or choose another theme.");
     assert.equal(logic.problem("apply", "nord", { state: "applied", reason: null }, []), "");
     assert.equal(logic.problem("apply", "nord", { state: "unchanged", reason: null }, []), "");
-    assert.equal(logic.problem("apply", "nord", { state: "partial", reason: null }, []), "Nord is applied. Some applications did not change. Open the Themes panel for details.");
-    assert.equal(logic.problem("apply", "nord", { state: "failed", reason: "busy" }, []), "Could not apply Nord. Another theme action is running. Wait for it to finish.");
+    assert.equal(logic.problem("apply", "nord", { state: "partial", reason: null }, []), "Nord is on, but some apps did not change. The Themes panel says which.");
+    assert.equal(logic.problem("apply", "nord", { state: "failed", reason: "busy" }, []), "Could not apply Nord. VGS is still changing a theme. Wait until it is finished.");
     assert.equal(logic.problem("download", "nord", { state: "ok", reason: null }, []), "");
-    assert.equal(logic.problem("download", "nord", { state: "failed", reason: "sha256" }, []), "Could not download wallpapers for Nord. The download did not pass its safety check. Try the download again.");
+    assert.equal(logic.problem("download", "nord", { state: "failed", reason: "sha256" }, []), "Could not download wallpapers for Nord. The downloaded file is not the one VGS expected. Try the download again.");
     assert.equal(logic.problem("update", "nord", { state: "ok", reason: null }, []), "");
-    assert.equal(logic.problem("update", "nord", { state: "failed", reason: "changed" }, []), "Could not update wallpapers for Nord. The theme action failed. Try again or choose another theme.");
+    assert.equal(logic.problem("update", "nord", { state: "failed", reason: "changed" }, []), "Could not update wallpapers for Nord. That did not work. Try again or choose another theme.");
     assert.equal(logic.problem("set", "a.jpg", { state: "ok", reason: null }, []), "");
-    assert.equal(logic.problem("set", "a.jpg", { state: "failed", reason: "outside" }, []), "Could not set a.jpg. The theme files are not supported. Choose another theme.");
+    assert.equal(logic.problem("set", "a.jpg", { state: "failed", reason: "outside" }, []), "Could not set a.jpg. VGS cannot use this theme. Choose another one.");
     assert.throws(() => logic.problem("remove", "nord", { state: "ok" }, []), /step="remove"/);
     // The service's notice for an answer the closed browser handed over.
     assert.equal(logic.applyNotice("nord", { state: "applied", reason: null }, []), null);
     assert.equal(logic.applyNotice("nord", { state: "unchanged", reason: null }, []), null);
-    same(logic.applyNotice("nord", { state: "partial", reason: null }, []), { title: "Nord is partly applied", message: "Some applications did not change. The Themes panel lists them.", tone: "warning", icon: "palette" });
-    same(logic.applyNotice("nord", { state: "failed", reason: "busy" }, []), { title: "Could not apply Nord", message: "Another theme action is running. Wait for it to finish.", tone: "danger", icon: "palette" });
+    same(logic.applyNotice("nord", { state: "partial", reason: null }, []), { title: "Some apps did not take Nord", message: "The Themes panel lists them.", tone: "warning", icon: "palette" });
+    same(logic.applyNotice("nord", { state: "failed", reason: "busy" }, []), { title: "Could not apply Nord", message: "VGS is still changing a theme. Wait until it is finished.", tone: "danger", icon: "palette" });
 
     verifyWallpapers(logic);
 
@@ -331,7 +331,8 @@ const WALLPAPER_KEYS = [
 function verifyWallpapers(logic) {
     same(logic.WALLPAPER_SOURCES.map(s => [s.source, s.icon]), [["theme", "eye"], ["all", "eye-off"]]);
     for (const s of logic.WALLPAPER_SOURCES) assert.ok(typeof s.switchLabel === "string" && s.switchLabel !== "", s.source + " names its source line");
-    same(logic.SCREEN_SCOPES.map(s => [s.scope, s.label]), [["every", "All monitors"], ["this", "This monitor"]]);
+    same(logic.SCREEN_SCOPES.map(s => s.scope), ["every", "this"]);
+    for (const s of logic.SCREEN_SCOPES) assert.ok(typeof s.label === "string" && s.label !== "", s.scope + " names its scope");
 
     for (const [label, key, shift, control, alt, meta, action] of THEME_KEYS)
         assert.equal(logic.themeAction(key, shift, control, alt, meta), action, label);

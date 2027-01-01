@@ -69,7 +69,9 @@ scene_wallpaper-browser() { # MODE
   park_pointer
   wallpaper_look "$name" "$look"
   take "wallpaper-browser-$1"
-  word_hover_shot "wallpaper-browser-$1-hover-scope" "This monitor"
+  local this_scope="This display"
+  ! tree_has shell/plugins/vgs.themes/BrowserLogic.js 'label: "This monitor"' || this_scope="This monitor"
+  word_hover_shot "wallpaper-browser-$1-hover-scope" "$this_scope"
   word_hover_shot "wallpaper-browser-$1-hover-source" "Show all"
   wallpaper_look "$name" "$look"
   hover_card "the pointer rests on the wallpaper browser's next card" && take_posed "wallpaper-browser-$1-hover"

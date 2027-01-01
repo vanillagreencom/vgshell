@@ -13,7 +13,7 @@
   "defaultSection": "right",
   "pane": { "group": "Hardware", "order": 10 },
   "requirements": [
-    { "command": "pactl", "packages": { "pacman": "libpulse", "apt": "pulseaudio-utils", "dnf": "pulseaudio-utils", "nix": "pulseaudio" }, "optional": false, "purpose": "Reads input availability and moves playing apps to the output you choose" }
+    { "command": "pactl", "packages": { "pacman": "libpulse", "apt": "pulseaudio-utils", "dnf": "pulseaudio-utils", "nix": "pulseaudio" }, "optional": false, "purpose": "Moves playing apps to the output you choose, and shows which microphones are connected" }
   ],
   "settings": {
     "volumeStep": 5
@@ -22,7 +22,6 @@
     "volumeStep": {
       "type": "number",
       "label": "Volume step",
-      "description": "Used by the volume keys and the mouse wheel",
       "unit": "%",
       "presets": [{ "value": 2 }, { "value": 5 }, { "value": 10 }]
     }
@@ -32,12 +31,12 @@
       { "shortcut": "volume-up", "key": "XF86AudioRaiseVolume" },
       { "shortcut": "volume-down", "key": "XF86AudioLowerVolume" },
       { "shortcut": "mute", "key": "XF86AudioMute" },
-      { "shortcut": "mic-mute", "key": "XF86AudioMicMute", "info": "Mutes the microphone for every app, including Jarvis." },
-      { "shortcut": "mic-mute-alt", "key": "SUPER+M", "info": "Mutes the microphone for every app, including Jarvis." }
+      { "shortcut": "mic-mute", "key": "XF86AudioMicMute" },
+      { "shortcut": "mic-mute-alt", "key": "SUPER+M" }
     ]
   },
   "status": {
     "streams": { "type": "state", "label": "Playing apps" },
-    "inputRoutes": { "type": "data", "label": "Input availability" }
+    "inputRoutes": { "type": "data", "label": "Connected microphones" }
   }
 }

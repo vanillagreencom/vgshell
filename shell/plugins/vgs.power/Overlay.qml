@@ -245,8 +245,8 @@ Item {
                 width: pane.contentWidth
                 role: "body"
                 wrapMode: Text.Wrap
-                text: root.view.state === "checking" ? "Checking available actions…"
-                    : root.view.state === "failed" ? "VGS could not read the available power actions. Close and open the power menu to try again."
+                text: root.view.state === "checking" ? "Loading…"
+                    : root.view.state === "failed" ? "VGS could not find out what this computer can do. Close the power menu and open it again."
                     : root.rows.length === 0 ? "No power actions are available." : ""
             }
 

@@ -67,7 +67,6 @@ Column {
             id: sensitivitySource
             setting: "sensitivity"
             label: "Pointer speed"
-            info: root.shell === null ? "" : root.shell.manifest.schema.sensitivity.info
             SavedSlider {
                 id: pointerSpeed
                 from: -1
@@ -112,7 +111,6 @@ Column {
             visible: !root.compact
             setting: "leftHanded"
             label: "Left-handed"
-            info: root.shell === null ? "" : root.shell.manifest.schema.leftHanded.info
             Switch {
                 size: "sm"
                 Accessible.name: "Left-handed"

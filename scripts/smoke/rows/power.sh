@@ -372,12 +372,12 @@ for row in json.load(sys.stdin):
 print(json.dumps(choices, sort_keys=True))' "$repo/shell/plugins/vgs.power/manifest.json"; }
 power_pane_list_open() { ipc smoke itemValues window vgs.power Select listOpen | py_reply 'import json,sys; print(any(r["listOpen"] for r in json.load(sys.stdin)))'; }
 
-# The message kind (ValueSourceRow) of Power's Key press wake and Pointer
-# movement wake rows.
+# The message kind (ValueSourceRow) of Power's Wake by key and Wake by
+# mouse rows.
 power_display_wake_messages() {
   ipc smoke itemValues window vgs.power ValueSourceRow label,messageKind,visible | py_reply 'import json,sys
 rows = {r["label"]: r["messageKind"] for r in json.load(sys.stdin) if r["visible"]}
-print(json.dumps([rows.get(label, "hidden") for label in ("Key press wake", "Pointer movement wake")]))'
+print(json.dumps([rows.get(label, "hidden") for label in ("Wake by key", "Wake by mouse")]))'
 }
 
 power_display_wake_check() {
@@ -418,7 +418,7 @@ DISPLAY_WAKE
 # the focused item, the section's content from its top
 # (ScrollArea.revealFocus), so the reveal waits for the keys first. A
 # reveal that scrolls the section moves the target before the window draws
-# it there, and a click sent at once left Sleep action's list closed
+# it there, and a click sent at once left Sleep mode's list closed
 # (VGS-2098, after the Lock after row pushed it below the fold), so the
 # click waits for the window's next frame (windowFrames, Qt's frameSwapped).
 power_pane_pick() {
@@ -450,7 +450,7 @@ power_install_shown() { [[ $(ipc smoke scopedWindowGeometry window vgs.power Fie
 power_wake_lifecycle() {
   ipc smoke setupLifecycleRead "$1" | jq -r 'if .manager == .scoped then .manager.startState else "disagrees" end'
 }
-# power_wake_unavailable ID: `reason` while pane ID's Wake sources field
+# power_wake_unavailable ID: `reason` while pane ID's Wake devices field
 # draws its label and the blocker's cause under it, and no other text: no
 # reading, chip or action stands beside them. Else what the field draws.
 power_wake_unavailable() {
@@ -458,9 +458,9 @@ power_wake_unavailable() {
   blocker="$(ipc smoke readInstance window "$1" wakeBlocker)" && texts="$(ipc smoke itemTexts window "$1" Field)" || return 1
   python3 -c 'import json,sys
 blocker, texts = map(json.loads, sys.argv[1:])
-fields = [row for row in texts if row and row[0] == "Wake sources"]
+fields = [row for row in texts if row and row[0] == "Wake devices"]
 cause = "" if blocker is None or blocker["state"] != "unavailable" else blocker["explanation"]
-print("reason" if cause and fields == [["Wake sources", cause]] else json.dumps([cause, fields]))' "$blocker" "$texts"
+print("reason" if cause and fields == [["Wake devices", cause]] else json.dumps([cause, fields]))' "$blocker" "$texts"
 }
 power_fake_usb_permission() {
   local attribute="$devices_sysfs_root/bus/usb/devices/usb99/power/wakeup" value
@@ -473,27 +473,27 @@ power_wake_failure_reason_matches() {
   blocker="$(ipc smoke readInstance window acme.power-wakefail wakeBlocker)" || return 1
   rows="$(ipc smoke setupRows window vgs.settings)" || return 1
   explanation="$(jq -er .explanation <<<"$blocker")" || return 1
-  hint="$(ipc smoke scopedWindowGeometry window acme.power-wakefail Field 'Wake sources' LinkText "$explanation")" || return 1
+  hint="$(ipc smoke scopedWindowGeometry window acme.power-wakefail Field 'Wake devices' LinkText "$explanation")" || return 1
   jq -cn --argjson blocker "$blocker" --argjson rows "$rows" --arg hint "$hint" \
     '$blocker.state == "unavailable" and $blocker.explanation != "" and $blocker.pageReference == null and ($hint | startswith("[")) and
      any($rows[]; .key == "wakeSources" and (.lines | index($blocker.explanation) != null) and all(.buttons[]; .enabled | not))'
 }
 power_wake_visible() {
-  ipc smoke itemValues window vgs.power Field label,visible | py_reply 'import json,sys; print(sum(row["visible"] and row["label"] == "Wake sources" for row in json.load(sys.stdin)))'
+  ipc smoke itemValues window vgs.power Field label,visible | py_reply 'import json,sys; print(sum(row["visible"] and row["label"] == "Wake devices" for row in json.load(sys.stdin)))'
 }
 power_wake_attention() {
   ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; print(sum(row["key"] == "wakeSources" for row in json.load(sys.stdin)))'
 }
 power_wake_allow() {
-  [[ $(ipc smoke scopedWindowGeometry window vgs.power Field "Wake sources" Button Allow) == \[* ]] && echo true || echo false
+  [[ $(ipc smoke scopedWindowGeometry window vgs.power Field "Wake devices" Button Allow) == \[* ]] && echo true || echo false
 }
 power_wake_setup_guidance() {
   local tree="$sandbox/power-wake-failure"
   devices_usb_wake disabled
   rescan "Power rereads the disabled permission on the fake USB hub"
-  expect_poll "Wake sources has a reported setup step" needed power_wake_step
+  expect_poll "Wake devices has a reported setup step" needed power_wake_step
   expect_poll "the mounted Power pane agrees with the manager service lifecycle" running power_wake_lifecycle vgs.power
-  expect_poll "Wake sources offers Allow in the pane" true power_wake_allow
+  expect_poll "Wake devices offers Allow in the pane" true power_wake_allow
   expect "the fake hub starts with wake permission disabled" disabled power_fake_usb_permission
   devices_usb_wake remove
   rescan "Power sees the empty USB inventory"
@@ -536,7 +536,7 @@ PYTHON
   expect "the failed-service fixture can be enabled" ok ipc shell setPluginEnabled acme.power-wakefail true
   expect "the Power pane can open despite the fixture's failed service" ok ipc shell summon window vgs.system '{"pane":"acme.power-wakefail"}'
   expect_poll "the pane survives and both lifecycle readers report failed" failed power_wake_lifecycle acme.power-wakefail
-  expect_poll "the failed pane draws the cause alone under Wake sources" reason power_wake_unavailable acme.power-wakefail
+  expect_poll "the failed pane draws the cause alone under Wake devices" reason power_wake_unavailable acme.power-wakefail
   expect "the fixture's page can be inspected without an action" ok ipc shell summon window vgs.settings '{"plugin":"acme.power-wakefail"}'
   expect_poll "the pane and Needs attention draw the same cause and offer no dead link or action" true power_wake_failure_reason_matches
   expect "the fixture's Settings page closes" ok ipc shell hide window vgs.settings
@@ -901,7 +901,7 @@ power_buttons_check() {
   expect_poll "fresh applied state withdraws Apply" '[false, null]' power_button_action
   expect "Settings opens for the read-only button policy" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Details"}'
   expect_poll "Details reports the applied power button choice read-only" '"Sleep"' \
-    ipc smoke readMatchingDescendant window vgs.settings StatusLine label "Power button applied" text
+    ipc smoke readMatchingDescendant window vgs.settings StatusLine label "Power button now" text
   expect "Settings hides after the applied reading" ok ipc shell hide window vgs.settings
   expect_poll "System Settings is available for the remaining choices" '["vgs.power"]' window_panes
   forget_record
@@ -909,11 +909,11 @@ power_buttons_check() {
   type_keys -k Home -k Return || fail "reselecting Shut down for the power button failed"
   expect_poll "reselecting Shut down saves the explicit poweroff value" '"poweroff"' power_setting powerKeyAction
   expect_poll "the default power button choice remains applicable" '[true, "poweroff"]' power_button_action
-  power_pane_pick "Close the lid" Select "Sleep" || fail "the lid choice did not open"
+  power_pane_pick "Closing the lid" Select "Sleep" || fail "the lid choice did not open"
   type_keys -k End -k Return || fail "choosing Do nothing for the lid failed"
   expect_poll "choosing Do nothing saves ignore for the lid" '"ignore"' power_setting lidAction
   expect_poll "the saved lid choice offers Apply" '[true, "ignore"]' power_button_action lidSwitch
-  power_pane_pick "Close the lid" Select "Do nothing" || fail "the saved lid choice did not open"
+  power_pane_pick "Closing the lid" Select "Do nothing" || fail "the saved lid choice did not open"
   type_keys -k Home -k Return || fail "reselecting Sleep for the lid failed"
   expect_poll "reselecting Sleep saves the explicit suspend value" '"suspend"' power_setting lidAction
   expect_poll "the default lid choice matches its live value" '[false, null]' power_button_action lidSwitch
@@ -1040,7 +1040,7 @@ power_sleep_after_idle() {
     expect "the refused $action remains saved" "\"$action\"" power_setting sleepAction
     expect "Never stops the unsupported $action period" ok power_idle_set vgs.power sleepAfterSeconds 0
     expect "the pane opens to repair the unsupported $action" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
-    power_pane_pick "Sleep action" Select "Saved choice" || fail "the unsupported $action chooser does not open in the pane"
+    power_pane_pick "Sleep mode" Select "Saved choice" || fail "the unsupported $action chooser does not open in the pane"
     expect_poll "the pane's sleep chooser opens" True power_pane_list_open
     type_keys -k Home -k Return || fail "the explicit supported sleep choice failed"
     expect_poll "the explicit choice replaces $action with Suspend" '"suspend"' power_setting sleepAction
@@ -1377,8 +1377,8 @@ QML_SCOPE_AWAY
   expect "sleep uses the scope test's short time" ok power_idle_set vgs.power sleepAfterSeconds 2
   generations="$(power_scope_generations)"
   while IFS='|' read -r displays locking wanted; do
-    expect "Keep displays awake accepts $displays" ok power_idle_set vgs.power stayAwakeKeepDisplaysAwake "$displays"
-    expect "Keep locking on accepts $locking" ok power_idle_set vgs.power stayAwakeKeepLockingOn "$locking"
+    expect "Keep displays on accepts $displays" ok power_idle_set vgs.power stayAwakeKeepDisplaysAwake "$displays"
+    expect "Still lock the screen accepts $locking" ok power_idle_set vgs.power stayAwakeKeepLockingOn "$locking"
     type_keys -k Shift_L || fail "the scope case's nested input failed"
     expect_poll "the scope displays=$displays locking=$locking selects only its named stages" "$wanted" power_scope_state
     expect "scope edits preserve all live watch generations" "$generations" power_scope_generations
@@ -1901,7 +1901,7 @@ PY_REVISE
   expect_poll "On battery's list opens" True power_pane_list_open
   type_keys -k Home -k Return || fail "choosing Power saver in On battery's list failed"
   expect_poll "choosing On battery's Power saver stores it" '"power-saver"' power_setting batteryProfile
-  expect_poll "On battery marks Power saver and When charging keeps Performance" '{"batteryProfile": 0, "chargerProfile": 2, "criticalThreshold": 1, "displayOffSeconds": 3, "lowThreshold": 1, "sleepAfterSeconds": 0}' power_pane_choices
+  expect_poll "On battery marks Power saver and With charger keeps Performance" '{"batteryProfile": 0, "chargerProfile": 2, "criticalThreshold": 1, "displayOffSeconds": 3, "lowThreshold": 1, "sleepAfterSeconds": 0}' power_pane_choices
   power_pane_pick "On battery" Select "Power saver" || fail "the second click on On battery's list failed"
   expect_poll "On battery's list reopens" True power_pane_list_open
   type_keys -k End -k Return || fail "choosing Performance in On battery's list failed"

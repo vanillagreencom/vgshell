@@ -210,7 +210,8 @@ PYKEYBOARD
     take "system-$1-keyboard"
     # Read the section headings of the captured tree, including the
     # capitals in the before tree.
-    local repeat_section="Key repeat" modifier_section="Modifier options"
+    local repeat_section="Key repeat" modifier_section="Modifier keys"
+    ! tree_has shell/plugins/vgs.keyboard/KeyboardControls.qml 'title: "Modifier options"' || modifier_section="Modifier options"
     if tree_has shell/plugins/vgs.keyboard/KeyboardControls.qml 'title: "Key Repeat"'; then
       repeat_section="Key Repeat"
       modifier_section="Modifier Options"

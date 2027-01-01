@@ -101,13 +101,13 @@ Column {
                     y: action.visible ? action.y + action.height + Theme.row.lineGap : names.height + Theme.row.lineGap
                     width: parent.width
                     spacing: Theme.listItem.gap
-                    Badge { visible: root.displayed; text: "Displayed"; tone: "accent" }
+                    Badge { visible: root.displayed; text: "In use"; tone: "accent" }
                     Badge { visible: root.installed; text: "Installed"; tone: "accent" }
-                    Badge { visible: root.modified; text: "Modified"; tone: "warning" }
+                    Badge { visible: root.modified; text: "Changed by you"; tone: "warning" }
                     Badge { visible: root.applying; text: "Applying"; tone: "info" }
                     Badge { visible: root.definitionUpdate; text: "Update"; tone: "warning" }
                     Badge { visible: root.imageryUpdate; text: "Wallpaper update"; tone: "warning" }
-                    Badge { visible: root.packageState === "shadowed"; text: "Hidden by another copy"; tone: "neutral" }
+                    Badge { visible: root.packageState === "shadowed"; text: "Another copy is used"; tone: "neutral" }
                     Badge { visible: root.packageState === "refused"; text: "Unavailable"; tone: "danger" }
                     Row {
                         visible: root.busyText !== ""

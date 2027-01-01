@@ -63,7 +63,7 @@
     "allowDelegateUnlock": {
       "type": "boolean",
       "label": "Temporary unlock",
-      "info": "Any app running as you can unlock without a password for up to 60 seconds. It can keep the desk open as long as it renews access.\nVGS cannot check that Jarvis made the request or that you approved it.\nTurning this off ends access.\nA crash during access leaves the desk open until VGS starts again. A stall can delay locking.\nSleep can extend access if Lock before sleep is off.",
+      "info": "Any app can open the lock without your password, and keep it open for as long as it asks. VGS cannot check that it is Jarvis. If VGS crashes meanwhile, the screen stays open until VGS starts again.",
       "group": "Lock"
     }
   },
@@ -71,7 +71,7 @@
     "lock": {
       "type": "state",
       "label": "Lock",
-      "hint": "Another lock screen can prevent VGS from locking the session"
+      "hint": "Another lock screen can stop VGS from locking"
     },
     "sleep": {
       "type": "state",
@@ -84,21 +84,21 @@
     "temporaryAccess": {
       "type": "state",
       "label": "Temporary access",
-      "info": "An app can keep the desk open as long as it renews access. VGS locks within 60 seconds after renewals stop.\nThe lock key or turning off permission ends access.\nA crash during access leaves the desk open until VGS starts again. A stall can delay locking.\nSleep can extend access if Lock before sleep is off."
+      "info": "The lock key ends it at once. If no app asks again, the screen locks within 60 seconds."
     }
   },
   "requirements": [
-    { "command": "systemd-inhibit", "packages": { "pacman": "systemd", "apt": "systemd", "nix": "systemd", "dnf": "systemd" }, "optional": false, "purpose": "Delays sleep while the session locks" },
-    { "command": "dbus-monitor", "packages": { "pacman": "dbus", "apt": "dbus-bin", "nix": "dbus", "dnf": "dbus-tools" }, "optional": false, "purpose": "Detects when the computer is about to sleep" },
-    { "command": "busctl", "packages": { "pacman": "systemd", "apt": "systemd", "nix": "systemd", "dnf": "systemd" }, "optional": false, "purpose": "Checks how long the computer can wait for the lock" },
-    { "command": "readlink", "packages": { "pacman": "coreutils", "apt": "coreutils", "nix": "coreutils", "dnf": "coreutils" }, "optional": false, "purpose": "Finds the theme's background image for the lock screen" }
+    { "command": "systemd-inhibit", "packages": { "pacman": "systemd", "apt": "systemd", "nix": "systemd", "dnf": "systemd" }, "optional": false, "purpose": "Holds back sleep until the screen is locked" },
+    { "command": "dbus-monitor", "packages": { "pacman": "dbus", "apt": "dbus-bin", "nix": "dbus", "dnf": "dbus-tools" }, "optional": false, "purpose": "Notices when the computer goes to sleep" },
+    { "command": "busctl", "packages": { "pacman": "systemd", "apt": "systemd", "nix": "systemd", "dnf": "systemd" }, "optional": false, "purpose": "Checks how long sleep can wait for the lock" },
+    { "command": "readlink", "packages": { "pacman": "coreutils", "apt": "coreutils", "nix": "coreutils", "dnf": "coreutils" }, "optional": false, "purpose": "Finds the background of your theme" }
   ],
   "hyprland": {
     "binds": [
       {
         "shortcut": "lock",
         "key": "SUPER+DELETE",
-        "info": "Locks immediately and ends temporary access.\nUse your password to unlock. Temporary unlock also permits password-free access requests."
+        "info": "Also ends temporary access."
       }
     ]
   }

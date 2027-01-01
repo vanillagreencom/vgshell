@@ -796,7 +796,7 @@ type_keys "akane" || fail "typing akane failed"
 expect_poll "the filter selects akane" '"akane"' view_value selectedName
 akane_rail="$(rail_top)" || fail "the rail's top before akane's failure is unreadable"
 type_keys -k Return || fail "sending Return for akane failed"
-expect_poll "the apply after the install fails with the runner's reason" '"Could not apply Akane. Another theme action is running. Wait for it to finish."' view_value problem
+expect_poll "the apply after the install fails with the runner's reason" '"Could not apply Akane. VGS is still changing a theme. Wait until it is finished."' view_value problem
 expect "a failure line leaves the rail where it was" held rail_held "$akane_rail"
 expect "the install before the failed apply landed" True bash -c '[[ -f $1/akane/.vgs-catalog.json ]] && echo True' _ "$installed"
 expect_poll "the cards read akane installed after the failed apply" True selected_installed
@@ -832,14 +832,14 @@ wall_has() { wall_value shownCards | py_reply 'import json,sys; keys=[c["key"] f
 wall_job() { wall_value job | py_reply 'import json,sys; j=json.load(sys.stdin); print("none" if j is None else j["step"])'; }
 nord_a="$installed/nord/backgrounds/a.jpg"; nord_b="$installed/nord/backgrounds/b.jpg"; nord_c="$installed/nord/backgrounds/c.jpg"
 wall_output=SMOKE-WALL
-# scope_tones: whether All monitors and This monitor each draw in
+# scope_tones: whether All displays and This display each draw in
 # carousel.hintActive, as [all, this]; the chosen word does, the other
 # carousel.hint.
 scope_tones() {
   local text all this
   text="$(ipc smoke themeValue carousel.hintActive)" || return
-  all="$(ipc smoke readMatchingDescendant overlay vgs.themes Label text "All monitors" color)" || return
-  this="$(ipc smoke readMatchingDescendant overlay vgs.themes Label text "This monitor" color)" || return
+  all="$(ipc smoke readMatchingDescendant overlay vgs.themes Label text "All displays" color)" || return
+  this="$(ipc smoke readMatchingDescendant overlay vgs.themes Label text "This display" color)" || return
   python3 -c '
 import json, sys
 # A colour reads as {r, g, b, a}, #rrggbb, or #aarrggbb, the form Theme
@@ -852,12 +852,12 @@ def rgba(text):
 text = rgba(sys.argv[1])
 print(json.dumps([rgba(sys.argv[2]) == text, rgba(sys.argv[3]) == text]))' "$text" "$all" "$this"
 }
-# scope_weights: the font weights All monitors and This monitor draw at, as
+# scope_weights: the font weights All displays and This display draw at, as
 # [all, this]; the chosen word draws at bodyStrong's, the other at itemHint's.
 scope_weights() {
   local all this
-  all="$(ipc smoke readMatchingDescendant overlay vgs.themes Label text "All monitors" font)" || return
-  this="$(ipc smoke readMatchingDescendant overlay vgs.themes Label text "This monitor" font)" || return
+  all="$(ipc smoke readMatchingDescendant overlay vgs.themes Label text "All displays" font)" || return
+  this="$(ipc smoke readMatchingDescendant overlay vgs.themes Label text "This display" font)" || return
   python3 -c 'import json,sys; print(json.dumps([json.loads(a)["weight"] for a in sys.argv[1:]]))' "$all" "$this"
 }
 fixture_image="$repo/scripts/smoke/fixtures/theme-image.jpg"
@@ -1056,7 +1056,7 @@ type_keys "akane" || fail "typing akane for the growing column control failed"
 expect_poll "the growing column control's filter selects akane" '"akane"' view_value selectedName
 grown_rail="$(rail_top)" || fail "the rail's top before the growing column control's failure is unreadable"
 type_keys -k Return || fail "sending Return for the growing column control failed"
-expect_poll "the growing column control's apply fails" '"Could not apply Akane. Another theme action is running. Wait for it to finish."' view_value problem
+expect_poll "the growing column control's apply fails" '"Could not apply Akane. VGS is still changing a theme. Wait until it is finished."' view_value problem
 expect "control: a caption that grows with the failures moves the rail" moved bash -c 'echo "${1%% *}"' _ "$(rail_held "$grown_rail")"
 expect "the growing column control browser hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the growing column control browser closes" 0 layer_count vgs:overlay
@@ -1145,7 +1145,7 @@ expect "the view starts on every monitor" '"every"' wall_value scope
 expect "two screens show the scope control" true wall_value scoped
 expect_poll "the selection starts on the image every screen shows" "$nord_a" wall_selected
 expect "the wallpaper card decodes at card size times screen scale" True card_source_size_matches "$nord_a"
-expect_poll "the resting wallpaper view draws its hint line and scope line alone" '["/", "All monitors", "Apply to:", "Show all", "This monitor", "Type a wallpaper name to search", "|"]' rest_texts
+expect_poll "the resting wallpaper view draws its hint line and scope line alone" '["/", "All displays", "Apply to:", "Show all", "This display", "Type a wallpaper name to search", "|"]' rest_texts
 expect "the wallpaper view draws no search field" absent search_field
 
 # The wallpaper filter: text reaches the filter, filters the rail, Space
@@ -1168,7 +1168,7 @@ type_keys "b." || fail "typing the wallpaper filter failed"
 expect_poll "typing reaches the wallpaper filter" '"b."' wall_value filterText
 expect_poll "the wallpaper filter keeps b.jpg alone" "[\"$nord_b\"]" wall_keys
 # The divider before Show all belongs to the source line and stays.
-expect_poll "the wallpaper footer shows the typed filter in place of the hint" '["/", "All monitors", "Apply to:", "Show all", "This monitor", "b.", "|"]' rest_texts
+expect_poll "the wallpaper footer shows the typed filter in place of the hint" '["/", "All displays", "Apply to:", "Show all", "This display", "b.", "|"]' rest_texts
 expect "the typed wallpaper filter sits on the hint's line, at its top and height" "$wall_line" text_line b.
 expect "a typed wallpaper filter leaves Show all on its rest row" "$wall_show_all" text_top "Show all"
 expect "a typed wallpaper filter leaves the divider on its rest row" "$wall_divider" text_top "|"
@@ -1283,7 +1283,7 @@ expect_poll "Alt+M flips the scope back" '"every"' wall_value scope
 type_keys -M alt -k m -m alt || fail "sending Alt+M for this monitor failed"
 expect_poll "Alt+M flips the scope to this monitor again" '"this"' wall_value scope
 
-# This monitor: Return sets b.jpg on the browser's screen alone and closes.
+# This display: Return sets b.jpg on the browser's screen alone and closes.
 type_keys -k Right || fail "sending Right failed"
 expect_poll "Right selects b.jpg" "$nord_b" wall_selected
 type_keys -k Return || fail "sending Return for this monitor failed"
@@ -1292,8 +1292,8 @@ expect_poll "the browser's screen draws b.jpg" "$nord_b ready" background_image_
 expect "the other screen keeps nord's first image" "$nord_a ready" background_image_on "$other_screen"
 expect "a set for this monitor keeps the current image" "\"$nord_a\"" bg_current
 
-# Each open starts on every monitor; This monitor selects the screen's own
-# image, and All monitors sets the current image on every screen, the
+# Each open starts on every monitor; This display selects the screen's own
+# image, and All displays sets the current image on every screen, the
 # screen's own cleared.
 press_wallpapers || fail "typing SUPER+SHIFT+W to reopen failed"
 expect_poll "SUPER+SHIFT+W opens the browser again" 1 layer_count vgs:overlay
@@ -1311,7 +1311,7 @@ expect "the other screen draws a.jpg" "$nord_a ready" background_image_on "$othe
 expect "a set for every monitor clears each screen's own image" '{}' bg_screens
 
 # Control: a copy of the view that sets every image as the current one
-# moves the other screen's image under This monitor.
+# moves the other screen's image under This display.
 browser_control_begin theme-browser-wallpaper-scope "scope"
 press_wallpapers || fail "typing SUPER+SHIFT+W for the scope control failed"
 expect_poll "SUPER+SHIFT+W opens the scope control's browser" 1 layer_count vgs:overlay
@@ -1331,12 +1331,12 @@ expect "set --every-screen puts nord's first image back on every screen" "ok bac
 press_wallpapers || fail "typing SUPER+SHIFT+W for the scope word click failed"
 expect_poll "SUPER+SHIFT+W opens the browser for the scope word click" 1 layer_count vgs:overlay
 expect_poll "the scope word view selects a.jpg" "$nord_a" wall_selected
-expect "the chosen All monitors draws brighter than This monitor" '[true, false]' scope_tones
-expect "the chosen All monitors draws bolder than This monitor" '[600, 400]' scope_weights
-click_in vgs:overlay overlay vgs.themes DisplayedText "This monitor" || fail "the click on This monitor failed"
-expect_poll "a click on This monitor chooses it" '"this"' wall_value scope
-expect_poll "the clicked This monitor draws brighter than All monitors" '[false, true]' scope_tones
-expect_poll "the clicked This monitor draws bolder than All monitors" '[400, 600]' scope_weights
+expect "the chosen All displays draws brighter than This display" '[true, false]' scope_tones
+expect "the chosen All displays draws bolder than This display" '[600, 400]' scope_weights
+click_in vgs:overlay overlay vgs.themes DisplayedText "This display" || fail "the click on This display failed"
+expect_poll "a click on This display chooses it" '"this"' wall_value scope
+expect_poll "the clicked This display draws brighter than All displays" '[false, true]' scope_tones
+expect_poll "the clicked This display draws bolder than All displays" '[400, 600]' scope_weights
 browser_focused "a click on a scope word leaves the keyboard with the view"
 type_keys -k Right || fail "sending Right after the scope word click failed"
 expect_poll "Right after the click steps the rail" "$nord_b" wall_selected

@@ -212,7 +212,7 @@ FocusScope {
                     width: parent.width
                     role: "hint"
                     visible: root.updateRow === null
-                    text: "Update options are available when the Updates plugin is installed."
+                    text: "Install the Updates plugin to change this."
                     wrapMode: Text.Wrap
                 }
 
@@ -263,8 +263,8 @@ FocusScope {
         Section {
             width: parent.width
             visible: root.showReview
-            title: "Agent review"
-            description: root.usesYay ? "Yay uses its own review menus." : ""
+            title: "AI review"
+            description: root.usesYay ? "Works only with paru. Yay has its own review." : ""
             rowSpacing: Theme.stack.row
 
             GroupList {
@@ -273,8 +273,8 @@ FocusScope {
                     width: parent.width
                     inline: true
                     label: "Before installing"
-                    info: beforeInstalling.currentIndex === 2 ? "VGS asks each time. Without an agent, review is off by default." : ""
-                    hint: "VGS asks first with a custom AUR command"
+                    info: beforeInstalling.currentIndex === 2 ? "When you install or update, VGS asks first. It offers the review if it finds an AI agent." : ""
+                    hint: "If VGS cannot review with your own AUR command, it asks you first"
                     Select {
                         id: beforeInstalling
                         objectName: "packageReviewChoice"
@@ -319,8 +319,8 @@ FocusScope {
                     key: "command"
                     spec: ({
                         type: "string", label: "Review command",
-                        info: customChosen || Boolean(root.review.command) ? "The command starts in its own review folder, or one fixed folder when it starts with claude.\nNeither folder holds updates or other reviews, so an agent with its own sandbox cannot change them.\nA claude or codex command uses the account above.\nWithout -p, claude asks before it reads review files or saves a verdict, unless your options decide.\nVGS does not restrict commands that have no sandbox." : "",
-                        presets: [{ value: "", label: "Use the AI agent above" }],
+                        info: customChosen || Boolean(root.review.command) ? "VGS does not limit what your command can do. With claude, add -p, or it stops and waits for you." : "",
+                        presets: [{ value: "", label: "Use the agent above" }],
                         allowCustom: true
                     })
                     value: root.review.command || ""

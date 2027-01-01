@@ -2140,7 +2140,7 @@ capture_terminal_ready() {
 }
 
 # The System window as it opens with no System section enabled: the
-# sidebar holds Shell & Plugins alone and the page its empty state. The
+# sidebar holds the Plugins row alone and the page its empty state. The
 # sandbox starts the plugin disabled, so the scene enables it for the shot
 # and disables it again. A tree that ships vgs.displays then takes System
 # → Displays, system-<mode>-displays, over the device fakes' Pro Display
@@ -2986,8 +2986,8 @@ voice_model_installed="$sandbox/voice-model-installed"
 # scene a dark mode's theme file holds the shipped vgs bytes, so its row
 # is current and not modified, as the installed light package's is in
 # light. The dark and light passes, narrow ones included, must draw the
-# same rows, badges and lines at the top and after the failure, Displayed
-# aside, which marks the mode's own theme: the first of them sets each
+# same rows, badges and lines at the top and after the failure, the badge
+# aside that marks the mode's own theme: the first of them sets each
 # stage's reference.
 themes_mismatch="$home/.config/vgshell/themes/mismatch"
 # VPN reads the stand-in profiles of scripts/fixtures/vpn/ through the nmcli

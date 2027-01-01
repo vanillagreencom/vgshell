@@ -132,7 +132,7 @@ function chargeLimitView(device, pending, problem) {
 }
 
 function chargeLimitHint(limit) {
-    return limit.end > 0 ? "Stops at " + limit.end + "%" : "The battery sets the limit";
+    return limit.end > 0 ? "Stops at " + limit.end + "%" : "The battery decides when to stop";
 }
 
 function chargeServiceAbsent(stderr) {
@@ -475,8 +475,8 @@ function rememberedSetting(batteryPresent, onBattery) {
 // elided line with no link, so it stays short and plain.
 function profileRuleText(batteryPresent) {
     return batteryPresent === true
-        ? "Power sets it when you connect or disconnect power"
-        : "Power sets one profile from the bar";
+        ? "Changes when you connect or disconnect the charger"
+        : "You choose one in the bar";
 }
 
 function profileForSource(onBattery, settings, choices) {
@@ -533,9 +533,9 @@ function sleepAllowed(code, text) {
 }
 
 var SLEEP_ACTIONS = [
-    { value: "suspend", label: "Suspend", method: "Suspend" },
+    { value: "suspend", label: "Sleep", method: "Suspend" },
     { value: "hibernate", label: "Hibernate", method: "Hibernate" },
-    { value: "suspend-then-hibernate", label: "Suspend then hibernate", method: "SuspendThenHibernate" }
+    { value: "suspend-then-hibernate", label: "Sleep, then hibernate", method: "SuspendThenHibernate" }
 ];
 
 function sleepChoices(allowed) {
@@ -552,9 +552,9 @@ function sleepMethod(action, allowed) {
 // `vgshell power`, which the service runs as its one route.
 var POWER_ACTIONS = [
     { id: "logout", label: "Log out", icon: "log-out", failed: "Could not log out" },
-    { id: "suspend", label: "Suspend", icon: "moon", failed: "Could not suspend" },
+    { id: "suspend", label: "Sleep", icon: "moon", failed: "Could not go to sleep" },
     { id: "hibernate", label: "Hibernate", icon: "snowflake", failed: "Could not hibernate" },
-    { id: "reboot", label: "Reboot", icon: "rotate-ccw", failed: "Could not reboot" },
+    { id: "reboot", label: "Restart", icon: "rotate-ccw", failed: "Could not restart" },
     { id: "poweroff", label: "Shut down", icon: "power-off", failed: "Could not shut down" },
     { id: "switch-user", label: "Switch user", icon: "users", failed: "Could not switch user" }
 ];
@@ -565,8 +565,8 @@ var POWER_ACTIONS = [
 function actionFailurePayload(id, kind) {
     var action = POWER_ACTIONS.find(function (entry) { return entry.id === id; });
     var messages = {
-        busy: "Another power action is running. Wait for it to finish.",
-        unavailable: "This action is not available on this computer now.",
+        busy: "Another power action is still running. Wait for it to finish.",
+        unavailable: "This computer cannot do that now.",
         failed: "VGS could not finish this action. Try again."
     };
     if (!hasOwn(messages, kind)) throw new Error("power: action failure kind=" + kind);
@@ -725,9 +725,9 @@ function wakeObserved(previous, present, on, wired) {
 function wakeProblemText(failure, on) {
     if (failure === "") return "";
     var retry = on === true ? " Turn Wake on LAN off and on to try again." : " Turn Wake on LAN on and off to try again.";
-    if (failure === "list") return "VGS could not read the wired connections." + retry;
-    if (failure === "read") return "VGS could not read Wake on LAN on a wired connection." + retry;
-    if (failure === "write") return "VGS could not save Wake on LAN on a wired connection." + retry;
+    if (failure === "list") return "VGS could not check your wired network." + retry;
+    if (failure === "read") return "VGS could not read the Wake on LAN setting of a wired network." + retry;
+    if (failure === "write") return "VGS could not save Wake on LAN for a wired network." + retry;
     throw new Error("wakeProblemText: failure " + JSON.stringify(failure) + " has no text");
 }
 
@@ -761,14 +761,14 @@ function wakeSourcesValue(step, bluetooth) {
     if (!step) return { tone: "info", text: "Checking", pending: true };
     if (wakeAbsent(step)) return { tone: "ok", text: "No wake devices", action: false };
     if (step.state === "needed" || step.state === "nixos")
-        return { tone: "info", text: "Not allowed yet", action: true, hint: "Allow wake source changes before VGS can apply these settings." };
+        return { tone: "info", text: "Not allowed yet", action: true, hint: "Choose Allow first. Then VGS can use these settings." };
     if (step.state !== "ready") return { tone: "info", text: "Not available", available: false,
-        hint: step.state === "denied" ? "USB wake setup is not permitted on this computer"
-            : "VGS could not read USB wake settings" };
+        hint: step.state === "denied" ? "This computer does not let VGS change what USB devices may do"
+            : "VGS could not check which USB devices can wake the computer" };
     if (bluetooth.state === "failed") return { tone: "info", text: "Not available", available: false,
-        hint: bluetooth.reason === "permission-denied" ? "The Bluetooth service denied permission to change wake sources."
-            : bluetooth.reason === "write-failed" ? "The Bluetooth service could not change wake permission."
-            : "VGS could not read Bluetooth wake permission." };
+        hint: bluetooth.reason === "permission-denied" ? "VGS is not allowed to change which Bluetooth devices can wake the computer."
+            : bluetooth.reason === "write-failed" ? "VGS could not change which Bluetooth devices can wake the computer."
+            : "VGS could not check which Bluetooth devices can wake the computer." };
     return bluetooth.state === "ready" ? { tone: "ok", text: "Ready" } : { tone: "info", text: "Checking", pending: true };
 }
 

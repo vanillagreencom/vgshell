@@ -68,7 +68,7 @@ FocusScope {
             visible: root.groups.length === 0
             width: parent.width
             iconName: "volume-x"
-            text: "Enable a plugin with sounds in Shell & Plugins."
+            text: "No plugin that is turned on has a sound. Turn one on in the Plugins window."
         }
 
         // Keyed by plugin and by event, so a choice, which replaces every

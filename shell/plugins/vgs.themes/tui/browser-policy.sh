@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The vgs.themes TUI `browser-policy`, which the Settings page's Install
-# browser theming button opens: `vgshell theme browser-policy install`, which
+# The vgs.themes TUI `browser-policy`, which the Settings page's Turn on
+# button beside Browser theme opens: `vgshell theme browser-policy install`, which
 # installs the Chromium-family colour writer and its sudoers rule once,
 # sudo asking for the password in this terminal
 # (docs/architecture/themes.md § Targets). The VGS tree is the one
@@ -14,15 +14,15 @@ if [[ -z $lib ]]; then
   exit 2
 fi
 if [[ $# -gt 0 ]]; then
-  printf 'This setup request is invalid. Open Themes and try again.\n' >&2
+  printf 'This setup did not open correctly. Open it again from Themes.\n' >&2
   exit 2
 fi
 # shellcheck source=SCRIPTDIR/../../../../bin/lib/tui.sh
 source "$lib"
 tree="${lib%/bin/lib/tui.sh}"
 
-vgs_tui_header "Browser theming" \
-  "Apply theme colours to Chromium, Chrome, Edge and Brave." \
-  "Setup asks for your password."
-vgs_tui_step "Setting up browser theming"
+vgs_tui_header "Themes in your browser" \
+  "Gives Chromium, Chrome, Edge and Brave the colours of your theme." \
+  "You need to enter your password."
+vgs_tui_step "Setting up your browser"
 "$tree/bin/vgshell" theme browser-policy install

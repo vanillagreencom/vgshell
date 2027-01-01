@@ -4,7 +4,7 @@
   "name": "Motion",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Set how the shell and your windows move.",
+  "description": "Change how things move on the screen, and how fast.",
   "license": "MIT",
   "icon": "wand-sparkles",
   "kinds": ["pane"],

@@ -165,14 +165,14 @@ function view(key, changes) {
 // its open() rescans, and SystemSteps probes after each scan. Turning
 // Bluetooth off and on probes nothing.
 var RECHECK_REASONS = ["probe-failed", "probe-timeout", "systemctl-failed"];
-var RECHECK_HINT = "VGS could not check Bluetooth. Close and open Settings to check again.";
+var RECHECK_HINT = "Close and open Settings to check again.";
 // The hint of each unknown reason no check changes: no systemctl
 // (probe_service), a unit systemd cannot load (probe_service's other
 // LoadState) and a package manager detector that failed (probe_all).
 var LASTING_HINTS = {
-    "systemctl-missing": "VGS starts Bluetooth through systemd, and this computer does not use systemd",
-    "load-state": "The Bluetooth service on this computer has an error. It stays off until an administrator repairs it.",
-    "system-undetected": "VGS could not tell which package manager this computer uses, so it cannot start Bluetooth"
+    "systemctl-missing": "VGS cannot start Bluetooth on this computer, because it does not use systemd",
+    "load-state": "Bluetooth has an error on this computer. An administrator must repair it.",
+    "system-undetected": "VGS cannot start Bluetooth, because it does not know how programs are installed on this computer"
 };
 
 // The Settings setup step for the Bluetooth service from STEP, the
@@ -195,9 +195,9 @@ function serviceRow(step, adapters) {
         return { tone: "warning", text: "Not installed", action: "tools", hint: "Bluetooth is not installed. Install it to use Bluetooth." };
     case "denied":
         return { tone: "info", text: "Turned off", available: false,
-            hint: "An administrator turned Bluetooth off on this computer. It stays off until they turn it back on." };
+            hint: "An administrator turned Bluetooth off. Only they can turn it on again." };
     case "unknown":
-        if (RECHECK_REASONS.indexOf(step.reason) !== -1) return { tone: "info", text: "Bluetooth check incomplete", available: false, hint: RECHECK_HINT };
+        if (RECHECK_REASONS.indexOf(step.reason) !== -1) return { tone: "info", text: "VGS could not check Bluetooth", available: false, hint: RECHECK_HINT };
         if (Object.prototype.hasOwnProperty.call(LASTING_HINTS, step.reason)) return { tone: "info", text: "Bluetooth unavailable", available: false, hint: LASTING_HINTS[step.reason] };
         throw new Error("bluetooth: service step unknown reason " + JSON.stringify(step.reason) + " is not one of " + RECHECK_REASONS.concat(Object.keys(LASTING_HINTS)).join(", "));
     }
@@ -469,7 +469,7 @@ var PROMPTS = {
     "authorize": {
         field: "", accept: "true", dismiss: false, cancels: true,
         title: function (who, entry) { return entry.service !== "" ? "Allow " + who + " to connect?" : "Pair with " + who + "?"; },
-        message: function (who, entry) { return entry.service !== "" ? "It asks for the service " + entry.service + "." : "Another device asks to pair with this computer."; },
+        message: function (who, entry) { return entry.service !== "" ? "It wants to use: " + entry.service + "." : "Another device asks to pair with this computer."; },
         actions: [{ label: "Decline", role: "cancel" }, { label: "Allow", role: "accept" }]
     },
     "cancel": {
@@ -820,11 +820,11 @@ function deviceMenu(row, pairing) {
 }
 
 // The menu of one of your devices where the view manages them: its
-// deviceMenu, then Rename, Trust or Don't trust, and Forget.
+// deviceMenu, then Rename, whether it connects by itself, and Forget.
 function manageMenu(row, pairing) {
     return deviceMenu(row, pairing).concat([
         { key: "rename", text: "Rename", iconName: "pencil" },
-        row.trusted ? { key: "untrust", text: "Don't trust", iconName: "shield-off" } : { key: "trust", text: "Trust", iconName: "shield-check" },
+        row.trusted ? { key: "untrust", text: "Do not let it connect by itself", iconName: "shield-off" } : { key: "trust", text: "Let it connect by itself", iconName: "shield-check" },
         { key: "forget", text: "Forget", iconName: "trash" }
     ]);
 }

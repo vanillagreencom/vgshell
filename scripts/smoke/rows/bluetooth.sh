@@ -123,7 +123,7 @@ bt_menu_keyboard() {
   done
 }
 bt_menu_open() { ipc smoke menus window vgs.bluetooth | py_reply 'import json,sys; print(any(m["opened"] for m in json.load(sys.stdin)))'; }
-bt_menu_choice() { ipc smoke menus window vgs.bluetooth | py_reply 'import json,sys; m=next((m for m in json.load(sys.stdin) if m["opened"]), {}); print("trust" if m.get("current") in ("Trust", "Don\u0027t trust") else "other")'; }
+bt_menu_choice() { ipc smoke menus window vgs.bluetooth | py_reply 'import json,sys; m=next((m for m in json.load(sys.stdin) if m["opened"]), {}); print("trust" if m.get("current") in ("Let it connect by itself", "Do not let it connect by itself") else "other")'; }
 bt_menu_pointer() { hypr -j cursorpos | py_reply 'import json,sys; p=json.load(sys.stdin); print(json.dumps([p["x"],p["y"]]))'; }
 
 bt_service() { ipc smoke readInstance service "${bt_id:-vgs.bluetooth}" "$1"; }
@@ -1367,7 +1367,7 @@ bt_main() {
   rest_pointer || fail "moving the pointer off the System window failed"
   type_keys -M logo -k comma -m logo || fail "typing SUPER+COMMA failed"
   expect_poll "SUPER+COMMA opens the System window" 1 window_count "System Settings"
-  expect_poll "the keyboard starts in the search field" "Search sections" bt_focus vgs.system
+  expect_poll "the keyboard starts in the search field" "Search pages" bt_focus vgs.system
   type_keys bluetooth || fail "typing the search failed"
   type_keys -k Return || fail "typing Return in the search failed"
   expect_poll "Return enters the Bluetooth section on its power switch" Bluetooth bt_focus

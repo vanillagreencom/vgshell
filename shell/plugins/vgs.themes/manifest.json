@@ -4,7 +4,7 @@
   "name": "Themes",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Apply themes and wallpapers.",
+  "description": "Change the colours and the wallpaper of VGS and your apps.",
   "license": "MIT",
   "icon": "palette",
   "kinds": [
@@ -37,23 +37,23 @@
   },
   "schema": {
     "placement": {"type": "enum", "label": "Panel position", "options": [{"value": "top-left", "label": "Top left"}, {"value": "top", "label": "Top"}, {"value": "top-right", "label": "Top right"}, {"value": "left", "label": "Left"}, {"value": "center", "label": "Center"}, {"value": "right", "label": "Right"}, {"value": "bottom-left", "label": "Bottom left"}, {"value": "bottom", "label": "Bottom"}, {"value": "bottom-right", "label": "Bottom right"}]},
-    "noWindowGaps": {"type": "boolean", "label": "No window gaps", "description": "Applies to tiled windows on every workspace", "group": "Hyprland"}
+    "noWindowGaps": {"type": "boolean", "label": "No window gaps", "group": "Windows"}
   },
   "status": {
-    "browserTheming": {"type": "state", "label": "Browser theming", "setup": "optional", "hint": "Applies to Chromium, Chrome, Edge and Brave", "action": {"label": "Install browser theming", "tui": "browser-policy"}},
-    "themeWiring": {"type": "presenceList", "label": "Theme files", "hint": "Open the file and line VGS added for each app", "info": "The list shows up to 32 rows.\nIts last row counts the files left out."}
+    "browserTheming": {"type": "state", "label": "Browser theme", "setup": "optional", "hint": "Applies to Chromium, Chrome, Edge and Brave", "action": {"label": "Turn on", "tui": "browser-policy"}},
+    "themeWiring": {"type": "presenceList", "label": "Changed files"}
   },
   "tui": {
     "browser-policy": {
       "script": "tui/browser-policy.sh",
-      "title": "Install browser theming"
+      "title": "Themes in your browser"
     }
   },
   "menu": {
     "style": { "label": "Style", "icon": "paintbrush" },
     "style.theme": { "label": "Theme", "icon": "palette", "aliases": ["theme", "themes"], "shortcut": "themes" },
     "style.wallpaper": { "label": "Wallpaper", "icon": "wallpaper", "aliases": ["wallpaper", "background"], "shortcut": "wallpapers" },
-    "style.gaps": { "label": "No window gaps", "icon": "maximize", "aliases": ["gaps"], "shortcut": "gaps", "toggle": { "setting": "noWindowGaps", "label": "Default window gaps", "icon": "layout-grid" } }
+    "style.gaps": { "label": "No window gaps", "icon": "maximize", "aliases": ["gaps"], "shortcut": "gaps", "toggle": { "setting": "noWindowGaps", "label": "Space between windows", "icon": "layout-grid" } }
   },
   "hyprland": {
     "appearance": {

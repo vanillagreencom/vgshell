@@ -57,12 +57,18 @@ nl_notice() { # INDEX DIR
        nl_plugin "Remote desktop" vgs.remote-desktop 1 info screen-share '[]' \
          "\"x-vgs-page\": <\"[$name](page:vgs.remote-desktop/$destination)\">" "Could not connect" \
          "px13 has no remote desktop server. On that computer, install gliff from $name." ;;
-    10) nl_plugin Themes vgs.themes 1 warning palette '[]' "" "Rose Pine Dawn is partly applied" \
-         "Some applications did not change. The Themes panel lists them." ;;
+    10) local partly="Rose Pine Dawn is partly applied" apps="Some applications did not change. The Themes panel lists them."
+        if tree_has shell/plugins/vgs.themes/BrowserLogic.js '"Some apps did not take "'; then
+          partly="Some apps did not take Rose Pine Dawn" apps="The Themes panel lists them."
+        fi
+        nl_plugin Themes vgs.themes 1 warning palette '[]' "" "$partly" "$apps" ;;
     11) nl_plugin Notifications vgs.notifications 1 danger square-terminal '[]' "" "The file did not open" \
          "VGS is missing its terminal launcher, xdg-terminal-exec. Reinstall VGS to restore it." ;;
-    12) nl_plugin Lock vgs.lock 2 danger lock-open '[]' "" "The session was not locked before sleep" \
-         "Another lock screen may be running. Stop it so that VGS can lock the session before sleep." ;;
+    12) local unlocked="The session was not locked before sleep" other_lock="Another lock screen may be running. Stop it so that VGS can lock the session before sleep."
+        if tree_has shell/plugins/vgs.lock/LockModel.js '"The screen was not locked before sleep"'; then
+          unlocked="The screen was not locked before sleep" other_lock="Another lock screen may be running. Stop it, so that VGS can lock."
+        fi
+        nl_plugin Lock vgs.lock 2 danger lock-open '[]' "" "$unlocked" "$other_lock" ;;
     13) nl_plugin "Web Apps" vgs.webapps 1 warning "" '[]' "" "Web app did not open" \
          "No browser here opens a site in its own window. Install Chromium, Google Chrome, Brave, Vivaldi or Microsoft Edge." ;;
     14) nl_plugin Clipboard vgs.clipboard 1 warning clipboard-list '[]' '"transient": <true>' "Copy failed" "Try again." ;;
@@ -70,7 +76,9 @@ nl_notice() { # INDEX DIR
          "python-pyqt6, qt6-webengine and wl-clipboard." ;;
     16) nl_plugin "Passwordless Sudo" vgs.sudo 1 warning circle-question-mark '[]' "" "Passwordless sudo may be on or off" \
          "VGS could not read it after this change." ;;
-    17) nl_plugin Power vgs.power 1 danger circle-alert '[]' "" "Could not switch user" "This action is not available on this computer now." ;;
+    17) local unavailable="This action is not available on this computer now." renamed="This computer cannot do that now."
+        ! tree_has shell/plugins/vgs.power/PowerLogic.js "$renamed" || unavailable="$renamed"
+        nl_plugin Power vgs.power 1 danger circle-alert '[]' "" "Could not switch user" "$unavailable" ;;
     18) nl_plugin Windows vgs.windows 1 "" lock-open '[]' '"transient": <true>' "Group unlocked" "" ;;
     19) nl_plugin VGS core 1 warning terminal '[]' "" "SSH session" \
          "The session opened in your existing terminal. VGS could not confirm keyboard focus there." ;;

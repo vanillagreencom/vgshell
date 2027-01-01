@@ -284,9 +284,9 @@ done
 expect_poll "the repeat slider holds keyboard focus" '["Slider",null]' ipc smoke activeFocusItem window vgs.keyboard
 keyboard_editor_keys -k End || { keyboard_restore; return 0; }
 expect_poll "repeat rate reaches Hyprland" 200 keyboard_option input:repeat_rate int
-keyboard_focus NavigationRow "Add input source" text || { keyboard_restore; return 0; }
+keyboard_focus NavigationRow "Add layout" text || { keyboard_restore; return 0; }
 keyboard_editor_keys -k space || { keyboard_restore; return 0; }
-expect_poll "Add input source opens the layout picker" true ipc smoke readMatchingDescendant window vgs.keyboard Select objectName layoutPicker visible
+expect_poll "Add layout opens the layout picker" true ipc smoke readMatchingDescendant window vgs.keyboard Select objectName layoutPicker visible
 keyboard_pick layoutPicker code de || { keyboard_restore; return 0; }
 keyboard_pick variantPicker code nodeadkeys || { keyboard_restore; return 0; }
 keyboard_focus Button addSource || { keyboard_restore; return 0; }

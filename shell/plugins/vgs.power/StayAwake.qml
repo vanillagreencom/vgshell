@@ -15,12 +15,12 @@ Field {
         objectName: "power-stay-awake"
         Accessible.name: root.label
         checked: root.active
-        disabledReason: root.shell === null ? "Wait for Power to start." : ""
+        disabledReason: root.shell === null ? "Power is still starting." : ""
         onToggled: {
             const reply = root.shell.ipc.call("stay-awake", checked ? "on" : "off");
             checked = Qt.binding(() => root.active);
             root.error = reply === "ok" ? "" : reply === "refused: stay-awake=battery-critical"
-                ? "Stay awake does not turn on while the battery is critically low." : "VGS could not change Stay awake.";
+                ? "The battery is too low for Stay awake." : "VGS could not change Stay awake.";
             if (reply !== "ok") console.warn("power: stay-awake " + reply);
         }
     }

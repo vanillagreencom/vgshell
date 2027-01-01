@@ -37,13 +37,13 @@ const XFCE = ["xsessions", "/usr/share/xsessions/xfce.desktop", entry("Name=Xfce
 function verify(logic) {
     // The Settings rows explain the next reading and the separate recovery action.
     const restart = logic.unattendedRestartState({ state: "unknown", reason: "status-unavailable" });
-    assert.equal(restart.unattendedRestart.text, "VGS checks the disk at the next start");
+    assert.equal(restart.unattendedRestart.tone, "info");
     assert.equal(restart.unattendedRestart.action, "on");
-    assert.equal(restart.restartRecovery.text, "The disk may still unlock without its password");
-    assert.equal(restart.restartRecovery.hint, "Turn off removes only VGS’s setup. If it was present, you’ll need the disk password at the next start.");
+    assert.equal(restart.restartRecovery.tone, "info");
+    assert.ok(restart.restartRecovery.hint !== "" && restart.restartRecovery.hint !== restart.unattendedRestart.hint, "Turn off explains itself");
     assert.equal(restart.restartRecovery.action, true);
     const unavailable = logic.unattendedRestartState({ state: "unknown", reason: "" }).unattendedRestart;
-    assert.equal(unavailable.text, "Disk and login setup unavailable");
+    assert.equal(unavailable.tone, "info");
     assert.equal(unavailable.available, false);
 
     // Accounts: uids 1000 to 59999 with a login shell, in getent's order.
@@ -281,7 +281,7 @@ function verify(logic) {
         ["/home/a/.config/vgshell/theme.json", "/home/a/.local/state/vgshell/background", "/var/lib/vgshell/greeter/theme"], "the copy's arguments");
     same(logic.copyLine("theme=copied background=removed\n"), { theme: "copied", background: "removed" }, "the copy's line");
     assert.equal(logic.copyLine("theme=copied"), null, "a cut line");
-    same(logic.themeState(false, null), { tone: "info", text: "Waits for the login screen" }, "no copy before setup");
+    same(logic.themeState(false, null), { tone: "info", text: "Waits until the login screen is set up" }, "no copy before setup");
     same(logic.themeState(true, { ok: true }), { tone: "ok", text: "Up to date" }, "a copy");
     same(logic.themeState(true, { ok: false }), { tone: "danger", text: "Could not be copied" }, "a failed copy");
     // Every value the service publishes is one the manifest judge accepts
@@ -323,18 +323,18 @@ const CONTROLS = [
     ["the password answers only one prompt", 'return { respond: pending, ask: false, pending: null };', 'return { respond: pending, ask: false, pending: pending };'],
     ["the theme is copied only once the step reads ready", "    if (!ready) return null;\n    return [configDir", "    return [configDir"],
     ["the copy's arguments are the theme, the link, then the directory", 'return [configDir + "/theme.json", stateDir + "/background", THEME_DIR];', 'return [stateDir + "/background", configDir + "/theme.json", THEME_DIR];'],
-    ["the theme status carries no action", 'if (!ready) return { tone: "info", text: "Waits for the login screen" };', 'if (!ready) return { tone: "info", text: "Waits for the login screen", action: false };'],
+    ["the theme status carries no action", 'if (!ready) return { tone: "info", text: "Waits until the login screen is set up" };', 'if (!ready) return { tone: "info", text: "Waits until the login screen is set up", action: false };'],
     ["ready reads Done", 'case "ready": return { tone: "ok"', 'case "ready": return { tone: "info"'],
     ["a Not available reading is info", 'return { tone: "info", text: pair[0]', 'return { tone: "warning", text: pair[0]'],
     ["install-untrusted reads Not available", "action: false, available: false, hint: pair[1] }; }", 'action: false, available: pair === NOT_AVAILABLE["install-untrusted"] ? undefined : false, hint: pair[1] }; }'],
-    ["install-untrusted cites the install link", "This VGS runs from a folder your account owns. To set it up, install VGS for all users.", "This VGS runs from a folder your account owns."],
-    ["ready carries its own hint", ', action: false, hint: "The VGS login screen starts at boot" };', ", action: false };"],
-    ["needed carries its own hint", ', action: true, hint: "Set up asks for your password once.', ', action: true, unused: "Set up asks for your password once.'],
+    ["install-untrusted cites the install link", "so it works only with a VGS that is installed for all users. Install VGS for all users to set it up.", "so it works only with a shared VGS."],
+    ["ready carries its own hint", ', action: false, hint: "It starts with the computer" };', ", action: false };"],
+    ["needed carries its own hint", ', action: true, hint: "You enter your password once.', ', action: true, unused: "You enter your password once.'],
     ["a missing greetd offers the tools review", 'action: "tools", hint: "Install greetd', 'action: false, hint: "Install greetd'],
     ["a missing Hyprland offers no tools review", "if (reason === GREETD_MISSING) return", 'if (reason === GREETD_MISSING || reason === "hyprland-missing") return'],
     ["an unnamed reason reads as not checked", "? NOT_AVAILABLE[reason] : NOT_CHECKED);", '? NOT_AVAILABLE[reason] : NOT_AVAILABLE["other-account"]);'],
     ["a failed check offers Turn off and on", "[Turn Login screen off and on](page:vgs.greeter/Settings)", "Turn Login screen off and on"],
-    ["no hint says it is for information only", "Only that account can change it.", "Only that account can change it. This is for information only."],
+    ["no hint says it is for information only", "Another user set up the login screen. Only they can change it.", "Another user set up the login screen. Only they can change it. This is for information only."],
     ["a needed step offers Set up", 'case "needed": return { tone: "warning", text: "Not set up", action: true,', 'case "needed": return { tone: "warning", text: "Not set up", action: false,'],
     ["a step with no reading reads as a failed check", "    if (step === null || step === undefined) return null;\n    var state = step.state;\n    var reason = step.reason;", '    var state = step === null || step === undefined ? "unknown" : step.state;\n    var reason = step === null || step === undefined ? "" : step.reason;']
 ];

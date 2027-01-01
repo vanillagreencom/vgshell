@@ -96,7 +96,7 @@ FocusScope {
         delete rest.pane;
         if (rowOf(payload.pane) === null) {
             showLast();
-            notice = "That section is not available.";
+            notice = "That page is not available.";
             console.warn("system: no section " + payload.pane);
             return;
         }
@@ -263,8 +263,8 @@ FocusScope {
                 width: page.contentWidth
                 visible: root.panes.length === 0
                 iconName: "sliders-horizontal"
-                text: "No section is enabled"
-                actionText: "Shell & Plugins"
+                text: "All pages are turned off"
+                actionText: "Plugins"
                 onActivated: root.openSettings()
             }
 

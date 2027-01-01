@@ -511,8 +511,8 @@ declare -A step_description=(
   [undo:airplay-send-ports]='Remove the AirPlay firewall rules that VGS added.'
   [apply:airplay-ports]='Let devices on private networks send AirPlay to this computer. These firewall rules stay after you turn off AirPlay.'
   [undo:airplay-ports]='Remove the firewall rules VGS added for receiving AirPlay.'
-  [apply:unattended-restart]='At every start, this computer can unlock the disk and sign you in. Anyone with the computer or access at boot can read your files. They can also start another system with the same firmware settings. Your disk passphrase keeps working.'
-  [undo:unattended-restart]='Turn off unattended restart. This removes the security chip key and the automatic sign-in VGS added, so the disk passphrase and login prompts return. Your disk passphrase keeps working.'
+  [apply:unattended-restart]='The computer then starts without the disk password and without your password. Anyone who has it can read your files, and can start another system on it. Your disk password still works.'
+  [undo:unattended-restart]='The computer then asks for the disk password and for your password again.'
   [apply:wifi-hotspot]='Set up a separate Wi-Fi interface for the hotspot. If UFW is active, allow hotspot clients to get an address, look up names and reach the network.'
   [undo:wifi-hotspot]='Remove the separate hotspot interface and the UFW rules VGS added for it. This stops the hotspot.'
 )
@@ -2328,7 +2328,7 @@ undo_greeter() {
   local rm rmdir systemctl file dir entry key keep="" reload="" text
   # The armed disk key also depends on this login screen.
   [[ ! -e $unattended_journal && ! -L $unattended_journal ]] ||
-    refuse 1 "dependent=unattended-restart step=greeter" "Turn off unattended restart first"
+    refuse 1 "dependent=unattended-restart step=greeter" "Turn off Start without passwords first"
   program rm rm
   program rmdir rmdir
   program systemctl systemctl
@@ -3203,10 +3203,10 @@ verb_unattended() { # apply|undo
   probe unattended-restart
   case "$1:$probe_state:$probe_reason" in
     *:denied:overlay-root)
-      refuse 1 "state=denied reason=overlay-root step=unattended-restart" "Start the normal system to turn this off." ;;
+      refuse 1 "state=denied reason=overlay-root step=unattended-restart" "You started the computer from a snapshot. Restart it without choosing a snapshot to change this." ;;
     apply:ready:armed|apply:ready:leftover)
       # A restored journal can outlive the key it recorded.
-      refuse 1 "state=ready reason=$probe_reason step=unattended-restart" "Turn off unattended restart first." ;;
+      refuse 1 "state=ready reason=$probe_reason step=unattended-restart" "Turn off Start without passwords first." ;;
     apply:needed:off|apply:unknown:status-unavailable|undo:ready:armed|undo:ready:leftover|undo:unknown:status-unavailable|undo:unknown:reconcile) ;;
     *) refuse 1 "state=$probe_state reason=$probe_reason step=unattended-restart" ;;
   esac
@@ -3217,7 +3217,7 @@ verb_unattended() { # apply|undo
       # The transaction verified the key and committed the journal before
       # publishing the advisory reading for Settings.
       printf 'ok system=unattended-restart state=unknown reason=status-unavailable enrollment=committed\n'
-      printf 'Unattended restart is on. VGS could not read its status for Settings.\n'
+      printf 'Start without passwords is on, but VGS could not check it for Settings.\n'
       return
     fi
     [[ $probe_state == ready && $probe_reason == armed ]] ||

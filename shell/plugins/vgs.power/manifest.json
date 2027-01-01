@@ -4,7 +4,7 @@
   "name": "Power",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Show battery, set the power profile and open the power menu.",
+  "description": "Choose when the screen locks and the computer sleeps, and see your battery.",
   "license": "MIT",
   "icon": "battery-medium",
   "kinds": [
@@ -71,7 +71,7 @@
       },
       "optional": true,
       "group": "Battery alerts",
-      "purpose": "Reads the battery and changes its charging limit"
+      "purpose": "Reads your battery and changes when it stops charging"
     },
     {
       "command": "hdparm",
@@ -82,7 +82,7 @@
         "nix": "hdparm"
       },
       "optional": true,
-      "purpose": "Lets idle hard disks stop spinning"
+      "purpose": "Stops hard disks that you do not use"
     },
     {
       "dbus": {
@@ -98,7 +98,7 @@
       },
       "optional": true,
       "group": "Power profiles",
-      "purpose": "The power profiles service, which switches the power profile"
+      "purpose": "Switches between power saver, balanced and performance"
     },
     {
       "dbus": {
@@ -125,7 +125,7 @@
         "nix": "glib"
       },
       "optional": false,
-      "purpose": "Reads battery history, and reads and sets power profiles, charging limits, sleep and Bluetooth wake permission"
+      "purpose": "Reads your battery and changes power settings"
     },
     {
       "command": "nmcli",
@@ -137,13 +137,13 @@
       },
       "optional": true,
       "group": "Network",
-      "purpose": "Sets Wake on LAN on the wired connections"
+      "purpose": "Changes Wake on LAN"
     },
     {
       "dbus": { "bus": "system", "name": "org.bluez", "label": "Bluetooth service" },
       "packages": { "pacman": "bluez", "apt": "bluez", "dnf": "bluez", "nix": "bluez" },
       "optional": true,
-      "purpose": "Limits Bluetooth wake to keyboards and pointing devices"
+      "purpose": "Lets only Bluetooth keyboards and mice wake the computer"
     }
   ],
   "settings": {
@@ -167,13 +167,13 @@
     "stayAwakeKeepDisplaysAwake": {
       "page": "vgs.power",
       "type": "boolean",
-      "label": "Keep displays awake",
+      "label": "Keep displays on",
       "group": "During Stay awake"
     },
     "stayAwakeKeepLockingOn": {
       "page": "vgs.power",
       "type": "boolean",
-      "label": "Keep locking on",
+      "label": "Still lock the screen",
       "group": "During Stay awake"
     },
     "powerKeyAction": {
@@ -181,16 +181,16 @@
       "type": "string",
       "label": "Power button",
       "optionsFrom": "keyActions",
-      "placeholder": "Choose action",
+      "placeholder": "Not set",
       "group": "Buttons and sleep"
     },
     "lidAction": {
       "page": "vgs.power",
       "type": "string",
-      "label": "Close the lid",
-      "info": "The login service handles the lid. A dock, an external display or an application can prevent the selected lid action.",
+      "label": "Closing the lid",
+      "info": "Nothing may happen while another display or a dock is connected, or while an app blocks it.",
       "optionsFrom": "lidActions",
-      "placeholder": "Choose action",
+      "placeholder": "Not set",
       "shownWhen": "lid",
       "group": "Buttons and sleep"
     },
@@ -198,7 +198,7 @@
       "page": "vgs.power",
       "type": "number",
       "label": "Turn displays off after",
-      "info": "While locked, displays turn off after 10 seconds without input. Never keeps them on.\nWhile the screensaver covers the lock, displays turn off at this setting instead.\nKey presses or pointer movement wake displays only if [your Hyprland config](file:hypr%2Fhyprland.lua) allows it.\nSome displays do not wake.",
+      "info": "On a locked screen, displays turn off after 10 seconds, or at the time set here while a screensaver runs. Some displays do not turn on again by themselves.",
       "unit": "seconds",
       "min": 0,
       "max": 7200,
@@ -239,10 +239,10 @@
     "sleepAction": {
       "page": "vgs.power",
       "type": "string",
-      "label": "Sleep action",
+      "label": "Sleep mode",
       "hideEmpty": true,
       "optionsFrom": "sleepActions",
-      "placeholder": "No action",
+      "placeholder": "Not set",
       "group": "Buttons and sleep",
       "shownWhen": "hibernate"
     },
@@ -293,7 +293,7 @@
     "chargerProfile": {
       "page": "vgs.power",
       "type": "enum",
-      "label": "When charging",
+      "label": "With charger",
       "options": [
         { "value": "power-saver", "label": "Power saver" },
         { "value": "balanced", "label": "Balanced" },
@@ -325,8 +325,8 @@
       "page": "vgs.power",
       "type": "boolean",
       "label": "Wake on LAN",
-      "description": "A connection in use gets the change the next time it connects",
-      "info": "Another device on the same wired network can wake this computer from sleep.",
+      "description": "Starts to work the next time the network connects",
+      "info": "Another computer on the same wired network can wake this one.",
       "group": "Wake",
       "shownWhen": "ethernet",
       "problem": "wakeOnLanProblem"
@@ -336,8 +336,7 @@
     "binds": [
       {
         "shortcut": "power-menu",
-        "key": "SUPER+CTRL+code:119",
-        "info": "Hold an action for 2 seconds with Space, Enter or the pointer to run it."
+        "key": "SUPER+CTRL+code:119"
       }
     ]
   },
@@ -345,7 +344,7 @@
     "system.power-menu": {
       "label": "Power menu",
       "icon": "power",
-      "description": "Hold an action to log out, suspend, reboot or shut down",
+      "description": "Log out, sleep, restart or shut down",
       "shortcut": "power-menu"
     },
     "system.sleep": {
@@ -361,19 +360,16 @@
     "power-profile.saver": {
       "label": "Use power saver",
       "icon": "leaf",
-      "description": "Switch to the power saver profile",
       "shortcut": "power-saver"
     },
     "power-profile.balanced": {
       "label": "Use balanced",
       "icon": "gauge",
-      "description": "Switch to the balanced profile",
       "shortcut": "balanced"
     },
     "power-profile.performance": {
       "label": "Use performance",
       "icon": "zap",
-      "description": "Switch to the performance profile",
       "shortcut": "performance"
     }
   },
@@ -393,17 +389,17 @@
     },
     "powerKeyApplied": {
       "type": "text",
-      "label": "Power button applied"
+      "label": "Power button now"
     },
     "lidApplied": {
       "type": "text",
-      "label": "Lid applied"
+      "label": "Lid now"
     },
     "powerKey": {
       "type": "state",
       "label": "Power button choice",
       "setup": true,
-      "hint": "Saving a choice does not change how the button acts",
+      "hint": "Choose Apply to make the button do this",
       "action": { "label": "Apply", "system": "power-key" }
     },
     "lidSwitch": {
@@ -411,7 +407,6 @@
       "label": "Lid choice",
       "setup": "optional",
       "setting": "lidAction",
-      "hint": "Docking and applications can still prevent the selected lid action",
       "action": { "label": "Apply", "system": "lid-switch" }
     },
     "actions": {
@@ -438,7 +433,7 @@
     },
     "diskSleepInstall": {
       "type": "presence",
-      "label": "Disk sleep install",
+      "label": "Setup for disk sleep",
       "hidden": true
     },
     "diskSleep": {
@@ -446,7 +441,7 @@
       "label": "Disk sleep",
       "setup": "optional",
       "hint": "Stop hard disks after 30 minutes without use",
-      "info": "Opening a file on a stopped disk takes longer while the disk starts again.",
+      "info": "A stopped disk needs some seconds before it opens a file.",
       "action": {
         "label": "Allow",
         "system": "disk-sleep"
@@ -454,10 +449,9 @@
     },
     "wakeSources": {
       "type": "state",
-      "label": "Wake sources",
+      "label": "Wake devices",
       "setup": true,
-      "hint": "Only keyboards and pointing devices can wake the computer through USB or Bluetooth",
-      "info": "The power button can also wake the computer.\nConnecting a USB device during sleep can wake it too.",
+      "info": "The power button always can. Connecting a USB device can wake it too.",
       "action": { "label": "Allow", "system": "wake-sources" }
     },
     "power": {

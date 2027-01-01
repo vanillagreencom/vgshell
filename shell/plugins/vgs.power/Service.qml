@@ -351,7 +351,7 @@ Item {
     function requestSleep(action) {
         const method = Logic.sleepMethod(action, allowed);
         if (method === "") {
-            report("sleepProblem", "This computer does not support that sleep action.");
+            report("sleepProblem", "This computer cannot do that kind of sleep.");
             return;
         }
         if (sleepRequest.running) return;
@@ -440,7 +440,7 @@ Item {
 
     function buttonLabel(value) {
         const labels = { poweroff: "Shut down", suspend: "Sleep", hibernate: "Hibernate", ignore: "Do nothing" };
-        return labels[value] || "Another system action";
+        return labels[value] || "Something else";
     }
 
     function publishButtons() {
@@ -465,15 +465,15 @@ Item {
             const supported = step.values && step.values.indexOf(item.saved) !== -1 && (item.saved !== "hibernate" || allowed.hibernate === true);
             if (!supported || ["unknown", "denied", "absent"].indexOf(step.state) !== -1) {
                 report(item.setup, { tone: "warning", text: "Not available", available: false, action: false,
-                    hint: step.state === "unknown" ? "VGS could not read the login service. Open the list of actions to check again."
+                    hint: step.state === "unknown" ? "VGS could not check what this computer can do. Open the list to check again."
                         : step.state === "denied"
-                        ? "Another file manages this choice. VGS leaves it unchanged."
-                        : "Choose an available action first." });
+                        ? "Another settings file on this computer decides this, so VGS does not change it."
+                        : "Choose what it does first." });
                 continue;
             }
             const matches = step.reason !== "reconcile" && step.value === item.saved;
             report(item.setup, matches ? { tone: "ok", text: "Applied", action: false }
-                : { tone: "warning", text: step.state === "nixos" ? "Needs your NixOS configuration" : "Saved choice not applied",
+                : { tone: "warning", text: step.state === "nixos" ? "Needs a change in your NixOS configuration" : "Saved, but not in use yet",
                     action: true, actionValue: item.saved });
         }
     }
@@ -578,11 +578,11 @@ Item {
         switch (diskSleepStep.state) {
         case "absent": return { hidden: true };
         case "ready": return { tone: "ok", text: "Allowed", action: false };
-        case "needed": return install ? { tone: "warning", text: "Not allowed", action: false, available: false, hint: "Disk sleep needs hdparm installed first" }
+        case "needed": return install ? { tone: "warning", text: "Not allowed", action: false, available: false, hint: "Install hdparm first" }
             : { tone: "warning", text: "Not allowed", action: true };
-        case "nixos": return { tone: "warning", text: "Needs your NixOS configuration", action: true };
-        case "denied": return { tone: "warning", text: "Managed elsewhere", action: false, available: false, hint: "Another disk sleep rule is already installed. Disk sleep stays as that rule sets it until it is removed." };
-        case "unknown": return { tone: "warning", text: "Could not check", action: false, available: false, hint: "VGS could not read the hard disk setup. VGS checks again each time you open Settings." };
+        case "nixos": return { tone: "warning", text: "Needs a change in your NixOS configuration", action: true };
+        case "denied": return { tone: "warning", text: "Set by another program", action: false, available: false, hint: "Another rule on this computer already decides when disks stop. VGS does not change it." };
+        case "unknown": return { tone: "warning", text: "Could not check", action: false, available: false, hint: "VGS could not check your hard disks. It checks again each time you open Settings." };
         }
         throw new Error("power: disk-sleep state=" + diskSleepStep.state);
     }

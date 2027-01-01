@@ -4,7 +4,7 @@
   "name": "Screensaver",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Show animated text art when the desktop is inactive.",
+  "description": "Moving text and pictures when you do not use the computer.",
   "license": "MIT",
   "icon": "monitor-play",
   "kinds": ["service", "cover"],
@@ -13,9 +13,9 @@
   "capabilityKinds": { "configure": ["service"], "cover": ["service"] },
   "idleStages": { "screensaver": { "seconds": "idleSeconds", "enabled": "idleEnabled" } },
   "requirements": [
-    { "command": "ttfx", "packages": { "aur": "ttfx" }, "optional": false, "install": "on-request", "purpose": "Animates the screensaver text art" },
-    { "command": "magick", "packages": { "pacman": "imagemagick", "apt": "imagemagick", "dnf": "ImageMagick", "nix": "imagemagick" }, "optional": false, "purpose": "Converts an image into screensaver text art" },
-    { "command": "awk", "packages": { "pacman": "gawk", "apt": "gawk", "dnf": "gawk", "nix": "gawk" }, "optional": false, "purpose": "Builds text art from converted image pixels" }
+    { "command": "ttfx", "packages": { "aur": "ttfx" }, "optional": false, "install": "on-request", "purpose": "Moves the text on the screen" },
+    { "command": "magick", "packages": { "pacman": "imagemagick", "apt": "imagemagick", "dnf": "ImageMagick", "nix": "imagemagick" }, "optional": false, "purpose": "Turns a picture into text" },
+    { "command": "awk", "packages": { "pacman": "gawk", "apt": "gawk", "dnf": "gawk", "nix": "gawk" }, "optional": false, "purpose": "Turns a picture into text" }
   ],
   "settings": {
     "idleEnabled": true,
@@ -49,8 +49,8 @@
     "effect": { "type": "string", "label": "Effect", "optionsFrom": "effects", "group": "Screensaver" },
     "art": {
       "type": "string",
-      "label": "Art",
-      "description": "Custom… takes the full path of a PNG or SVG image or a text file",
+      "label": "Picture or text",
+      "description": "Custom… takes the full path of a PNG or SVG picture or a text file",
       "presets": [{ "value": "", "label": "VGS logo" }],
       "allowCustom": true,
       "group": "Screensaver"
@@ -73,8 +73,8 @@
   },
   "status": {
     "state": { "type": "state", "label": "Screensaver" },
-    "art": { "type": "state", "label": "Art" },
-    "artFile": { "type": "data", "label": "Art in use" },
+    "art": { "type": "state", "label": "Picture or text" },
+    "artFile": { "type": "data", "label": "Shown now" },
     "effects": { "type": "choices", "label": "Effects", "hidden": true }
   },
   "hyprland": {

@@ -119,7 +119,7 @@ FocusScope {
                 id: windowsRow
                 width: parent.width
                 label: "Window animations"
-                info: "On applies these motion settings to your windows.\nOff keeps animations from " + PageReference.fileReference("your own Hyprland config", "hypr/hyprland.lua") + "."
+                info: "Turning this off does not stop window animations. They then follow " + PageReference.fileReference("your own Hyprland config", "hypr/hyprland.lua") + "."
                 onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                 source: root.appearance === null ? "hyprland" : root.sourceOf("windowAnimations")
                 userValue: true

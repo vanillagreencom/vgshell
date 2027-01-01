@@ -11,17 +11,17 @@ Power shows the battery level in the bar, or the power profile on a computer wit
 - A bar icon and flyout with the battery level, the charging state, the time left and the power profiles.
 - On a laptop with one battery, the flyout also shows the battery's health, its level over the last 24 hours, and how long the last sleep on battery was and how much it used. Point at an hour to read its level. A sleep shorter than five minutes, or one in which the battery charged, does not count.
 - Power saver, balanced and, where the hardware has it, performance profiles, also from the launcher.
-- A profile of your choice when you connect or disconnect power.
+- A profile of your choice when you connect or disconnect the charger.
 - A low battery alert and an urgent critical alert.
 - Stay awake prevents idle sleep. A cup in the bar shows when it is on.
 - An idle timeline in System Settings: dimming, the screensaver, the lock, the displays turning off and sleep, in order, each with its time. Lock after is changed in place.
 - Turns the displays off after you stop using the computer, and sooner while the screen is locked.
-- A power menu to log out, suspend, hibernate, reboot, shut down or switch user. Hold an action for 2 seconds to run it. Open the menu from the launcher's System menu, or choose its key under Keys in Power's Settings.
+- A power menu to log out, sleep, hibernate, restart, shut down or switch user. Hold an action for 2 seconds to run it. Open the menu from the launcher's System menu, or choose its key under Keys in Power's Settings.
 - Wake on LAN for a wired network device that NetworkManager manages.
 
 ## Setup
 
-Wake sources, under Needs attention on the plugin's Settings tab until you allow it, lets only keyboards and pointing devices wake the computer through USB or Bluetooth. The power button and a USB device you connect during sleep also wake it. Allow opens a terminal that asks for your password.
+Wake devices, under Needs attention on the plugin's Settings tab until you allow it, lets only keyboards and mice wake the computer through USB or Bluetooth. The power button and a USB device you connect during sleep also wake it. Allow opens a terminal that asks for your password.
 
 <details><summary>Show command</summary>
 

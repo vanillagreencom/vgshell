@@ -339,7 +339,7 @@ expect "screensaver stops by IPC after text art" ok ipc vgs.screensaver invoke s
 expect_poll "cover is gone after text art stop" 0 layer_count vgs:cover
 set_screensaver "$(art_patch "$sandbox/screensaver-missing.png")"
 expect "reload config for a missing art image" ok ipc shell reloadConfig
-expect_poll "a missing art image shows the art problem" "Cannot read the art image" art_status
+expect_poll "a missing art image shows the art problem" "VGS could not read the picture" art_status
 expect "a failed image keeps the text art in use" "$text_art" art_in_use
 : >"$ss_log"
 expect "starts after failed image art" ok ipc vgs.screensaver invoke start ''
@@ -350,18 +350,18 @@ jpeg_art="$sandbox/screensaver-art.jpg"
 magick "$fixture" "$jpeg_art"
 set_screensaver "$(art_patch "$jpeg_art")"
 expect "reload config for JPEG art" ok ipc shell reloadConfig
-expect_poll "JPEG art is refused as the wrong type" "Art must be a PNG or SVG image or a text file" art_status
+expect_poll "JPEG art is refused as the wrong type" "Choose a PNG or SVG picture, or a text file" art_status
 expect "refused JPEG art keeps the previous art in use" "$text_art" art_in_use
 set_screensaver "$(art_patch "$sandbox/screensaver-missing.txt")"
 expect "reload config for missing text art" ok ipc shell reloadConfig
-expect_poll "missing text art shows the art problem" "Cannot read the art file" art_status
+expect_poll "missing text art shows the art problem" "VGS could not read the file" art_status
 expect "unreadable text art keeps the previous art in use" "$text_art" art_in_use
 ss_begin_magick
 printf '#!/usr/bin/env bash\nexit 1\n' >"$shim/magick"
 chmod 755 "$shim/magick"
 set_screensaver "$(art_patch "$fixture")"
 expect "reload config for a failing image conversion" ok ipc shell reloadConfig
-expect_poll "a failed image conversion shows the art problem" "Cannot read the art image" art_status
+expect_poll "a failed image conversion shows the art problem" "VGS could not read the picture" art_status
 ss_remove_magick
 rescan "rescan after a failed conversion answers ok"
 expect_poll "a failed conversion retries after a rescan" absent art_status
@@ -385,7 +385,7 @@ expect_poll "disabling the plugin ends magick" no slow_magick_alive
 expect "enabling screensaver during conversion check is allowed" ok ipc shell setPluginEnabled vgs.screensaver true
 expect_poll "screensaver service is rebuilt after conversion disable" True record_exists vgs.screensaver
 expect_poll "the rebuilt service starts the pending conversion" yes slow_magick_alive
-expect_poll "a slow image conversion shows the timeout problem" "The art image took too long to convert" art_status
+expect_poll "a slow image conversion shows the timeout problem" "This picture takes too long to convert. Choose a simpler one" art_status
 expect_poll "the timeout ends magick" no slow_magick_alive
 expect "disabling screensaver for transcode process controls is allowed" ok ipc shell setPluginEnabled vgs.screensaver false
 transcode_control_dir="$sandbox/screensaver-transcode-control"

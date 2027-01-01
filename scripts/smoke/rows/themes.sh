@@ -569,13 +569,13 @@ fi
 expect_poll "the themes TUI launcher is present" '"present"' lent tui.launcher
 
 
-# Install browser theming, D061: the service publishes what `vgshell theme
+# Browser theme's Turn on, D061: the service publishes what `vgshell theme
 # setup` says of the Chromium-family writer. The sandbox tree ships no
 # target, so the row reads not shipped until the row copies the chromium
 # target in and the service starts again. qml-smoke.sh hides the host's
 # writer from every sandbox shell, and chromium resolves to the device
 # fakes' stand-in (scripts/smoke/devices.sh), so on any host the Settings page
-# then offers Install browser theming, whose button opens the plugin's
+# then offers Turn on, whose button opens the plugin's
 # browser-policy TUI. The stand-in terminal runs no plugin script
 # (scripts/test-themes-browser-policy-tui.sh runs this one), and the
 # sandbox tree's bin/vgshell-browser-policy stays the harness's sentinel. The
@@ -597,7 +597,7 @@ expected_errors+=('settings: vgs\.themes/browserTheming refused: action=browserT
 settings_page_open vgs.themes
 browser_theming_location() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; print(json.dumps([[row["key"], row["kind"], row["chips"], row["buttons"]] for row in json.load(sys.stdin) if row["key"]=="browserTheming"]))'; }
 expect_poll "browser theming with no target shipped is an extra with no tag and nothing to press" '[["browserTheming", "", [], []]]' browser_theming_location
-expect_poll "a tree that ships no target reads browser theming not shipped" '"This version of VGS does not support browser themes"' browser_text
+expect_poll "a tree that ships no target reads browser theming not shipped" '"This version of VGS cannot put themes in your browser"' browser_text
 expect "the manager refuses the install while no target ships" "refused: action=browserTheming reason=not-offered" settings_act vgs.themes browserTheming
 expect "chromium resolves to the device stand-in on the shell's PATH" "$shim/chromium" shell_resolves chromium
 expect "the browser-policy writer is absent from the shell's PATH" none shell_resolves vgshell-browser-policy
@@ -615,13 +615,13 @@ expect_poll "the service reads the shipped target's setup" '"Browser themes are 
 first_setup="$(browser_theming)" || first_setup=unreadable
 case $first_setup in
   '["reported", "info", true]')
-    expect_poll "the browser theming extra offers its enabled install button" '[["browserTheming", "", [], [{"text": "Install browser theming", "tui": "browser-policy", "tone": "", "enabled": true, "filled": false}]]]' browser_theming_location
+    expect_poll "the browser theming extra offers its enabled install button" '[["browserTheming", "", [], [{"text": "Turn on", "tui": "browser-policy", "tone": "", "enabled": true, "filled": false}]]]' browser_theming_location
     forget_record
     [[ ! -e $sandbox/run-hold && ! -L $sandbox/run-hold ]] || { fail "themes: a terminal run hold is already present"; return 1; }
     hold_runs
     theme_browser_run_held=true
-    settings_press --type StepButton "Install browser theming" || fail "the click on Install browser theming failed"
-    expect_poll "Install browser theming hands the terminal the browser-policy TUI" "$(words vgs.themes/browser-policy tui/browser-policy.sh)" recorded_tail
+    settings_press --type StepButton "Turn on" || fail "the click on Turn on failed"
+    expect_poll "Turn on hands the terminal the browser-policy TUI" "$(words vgs.themes/browser-policy tui/browser-policy.sh)" recorded_tail
     expect_poll "the browser-policy run is live under the hold" busy key_idle vgs.themes/browser-policy
     install_theme_browser_writer
     expect "the writer resolves to the row's stand-in on the shell's PATH" "$shim/vgshell-browser-policy" shell_resolves vgshell-browser-policy
@@ -719,7 +719,7 @@ case $first_setup in
     expect_poll "the bundled Settings reads the missing writer" '["reported", "info", true]' browser_theming
     ;;
   *)
-    fail "the browser theming row reads $first_setup, so Install browser theming was not pressed"
+    fail "the browser theming row reads $first_setup, so Turn on was not pressed"
     ;;
 esac
 restore_theme_browser_target
@@ -732,7 +732,7 @@ expect_poll "the panel list takes the keyboard" true ipc smoke activeFocusIn pan
 expect_poll "the panel starts on the displayed row" '"installed:shipped/vgs"' ipc smoke readInstance panel vgs.themes currentKey
 type_keys -k Up || fail "sending Up in the themes panel failed"
 expect_poll "Up moves the theme panel cursor to smoke" '"installed:installed/smoke"' ipc smoke readInstance panel vgs.themes currentKey
-expect_poll "the displayed badge stays on vgs while the cursor moves" '[["vgs", "shipped", "Displayed"]]' theme_row vgs
+expect_poll "the displayed badge stays on vgs while the cursor moves" '[["vgs", "shipped", "In use"]]' theme_row vgs
 type_keys -k Space || fail "sending Space on the selected theme row failed"
 expect_poll "Space applies the selected theme row" '"smoke"' lent theme.last.result.theme
 expect_poll "the shell displays the keyboard-applied theme" smoke ipc smoke themeName
@@ -795,9 +795,9 @@ plant_flexoki_light "$repo/themes" dawn || fail "the shipped dawn copy could not
 plant_flexoki_light "$installed" dawn || fail "the installed dawn copy could not be planted"
 expect "the shortcut opens the themes panel" ok hypr dispatch 'hl.dsp.global("vgs.themes:panel")'
 expect_poll "the shortcut opens the themes panel for its content checks" open panel_open
-expect_poll "the panel lists every package with its source and badges" '[["catalog-row-smoke", "light, no wallpapers", "Install"], ["catalog-smoke", "dark, wallpapers 13 MB", "Install"], ["dawn", "installed"], ["dawn", "shipped", "Hidden by another copy"], ["mismatch", "installed, The theme name does not match its folder. Choose another theme.", "Unavailable"], ["smoke", "installed"], ["vgs", "shipped", "Displayed"]]' theme_rows
+expect_poll "the panel lists every package with its source and badges" '[["catalog-row-smoke", "light, no wallpapers", "Install"], ["catalog-smoke", "dark, wallpapers 13 MB", "Install"], ["dawn", "installed"], ["dawn", "shipped", "Another copy is used"], ["mismatch", "installed, This theme is damaged: its name and its folder do not match. Choose another theme.", "Unavailable"], ["smoke", "installed"], ["vgs", "shipped", "In use"]]' theme_rows
 expect "an accepted package's row draws its palette" '[7, true]' theme_swatch smoke installed '#12ab34ff'
-expect "a refused package's row draws no swatch" '[0, false]' theme_swatch mismatch "installed, The theme name does not match its folder. Choose another theme." '#12ab34ff'
+expect "a refused package's row draws no swatch" '[0, false]' theme_swatch mismatch "installed, This theme is damaged: its name and its folder do not match. Choose another theme." '#12ab34ff'
 expect "a shadowed package's row draws no swatch" '[0, false]' theme_swatch dawn shipped '#12ab34ff'
 expect_poll "the panel lists a catalog row with its mode, wallpaper size and install action" '[["catalog-smoke", "dark, wallpapers 13 MB", "Install"]]' theme_row catalog-smoke
 expect "the catalog row draws its palette" '[7, true]' theme_swatch catalog-smoke "dark, wallpapers 13 MB" '#3366ffff'
@@ -885,7 +885,7 @@ fixture_target smoke-fails 'accent=@{palette.nope}'
 click_row smoke || fail "the click on the smoke row failed"
 expect_poll "a click on a row applies its package" '"smoke"' lent theme.last.result.theme
 expect_poll "the shell displays the package the row applied" smoke ipc smoke themeName
-expect_poll "the applied row is displayed and shows its failed target" '[["smoke", "installed", "Displayed", "smoke-fails: The theme action failed. Try again or choose another theme."]]' theme_row smoke
+expect_poll "the applied row is displayed and shows its failed target" '[["smoke", "installed", "In use", "smoke-fails: That did not work. Try again or choose another theme."]]' theme_row smoke
 # The panel's layout, one finding per broken rule, `[]` the pass: the
 # title, each section heading and each row's box start on one content
 # edge, as far in from the panel's left side as a row's box ends from its
@@ -928,7 +928,7 @@ if len(title) != 1 or len(heads) != 3 or len(smoke) != 1 or len(scroll) != 1 or 
     print(json.dumps(["rows title=%d heads=%d smoke=%d scroll=%d add=%d" % (len(title), len(heads), len(smoke), len(scroll), len(add))])); sys.exit()
 title, row = title[0], rows[smoke[0]]["box"][:]
 name = [rows[j]["box"][:] for j in range(len(rows)) if rows[j]["displayedOwner"] and rows[j]["words"] == "smoke" and inside(j, smoke[0])]
-line = [r["box"][:] for r in rows if r["displayedOwner"] and r["words"] == "smoke-fails: The theme action failed. Try again or choose another theme." and shown(r)]
+line = [r["box"][:] for r in rows if r["displayedOwner"] and r["words"] == "smoke-fails: That did not work. Try again or choose another theme." and shown(r)]
 if plant == "edge": row[2] -= 8
 if plant == "column" and line: line[0][0] += 8
 if plant == "footer": add[0][1] -= 40
@@ -956,7 +956,7 @@ expect "the previously displayed row loses its badge" '[["vgs", "shipped"]]' the
 rm -r -- "$fixture_targets/smoke-fails"
 click_row smoke || fail "the second click on the smoke row failed"
 expect "the second smoke apply ends" idle theme_idle
-expect_poll "a later apply of that package that succeeds clears its failed target" '[["smoke", "installed", "Displayed"]]' theme_row smoke
+expect_poll "a later apply of that package that succeeds clears its failed target" '[["smoke", "installed", "In use"]]' theme_row smoke
 
 # A control that moves after point_item first read its box, as a catalog
 # row does when the panel's list grows under a scroll position set before
@@ -1122,7 +1122,7 @@ mkdir -p -- "$installed/smoke/targets"
 printf 'accent=hand\n' >"$installed/smoke/targets/smoke-drop.conf"
 click_row smoke || fail "the click applying the smoke row with a dropped file failed"
 expect "the dropped-file smoke apply ends" idle theme_idle
-expect_poll "the row names the file its apply dropped" '[["smoke", "installed", "Displayed", "smoke-drop uses the VGS settings for smoke-drop.conf"]]' theme_row smoke
+expect_poll "the row names the file its apply dropped" '[["smoke", "installed", "In use", "smoke-drop does not use the file smoke-drop.conf of this theme. VGS made one from the colours of the theme."]]' theme_row smoke
 
 # Control: a sandbox copy of the panel that reads no `dropped` names no
 # file for the same result, which a panel built after the apply reads from
@@ -1167,7 +1167,7 @@ cp -p -- "$panel_qml" "$panel_checkpoint"
 if copy_tree themes-dropless && python3 -B "$repo/scripts/smoke/mutate.py" themes-dropless "$sandbox" &&
     themes_probe_catalog_open "$panel_mutant"; then
   panel_source "the dropless control" "$themes_bundled_dir" publish_theme_source "$panel_qml" "$panel_checkpoint" "$panel_mutant" || return 1
-  expect_poll "the dropless control names no dropped file" '[["smoke", "installed", "Displayed"]]' theme_row smoke
+  expect_poll "the dropless control names no dropped file" '[["smoke", "installed", "In use"]]' theme_row smoke
   expect_poll "the service has a catalog to lend at the next open" true ipc smoke readInstance panel vgs.themes catalogReady
   expect "the instrumented panel hides" ok ipc shell hide panel vgs.themes
   expect_poll "the instrumented panel is destroyed" 0 ipc smoke pluginInstances panel vgs.themes
@@ -1175,34 +1175,34 @@ if copy_tree themes-dropless && python3 -B "$repo/scripts/smoke/mutate.py" theme
   expect_poll "the reopened panel receives a newer copy of its retained catalog" true ipc smoke readInstance panel vgs.themes rereadOpeningCatalog
   expect "the reopened panel does not publish unchanged catalog entries" 0 ipc smoke readInstance panel vgs.themes repeatedCatalogWrites
   panel_source "the restored panel" "$themes_bundled_dir" restore_theme_source || return 1
-  expect_poll "the restored panel names the dropped file from last" '[["smoke", "installed", "Displayed", "smoke-drop uses the VGS settings for smoke-drop.conf"]]' theme_row smoke
+  expect_poll "the restored panel names the dropped file from last" '[["smoke", "installed", "In use", "smoke-drop does not use the file smoke-drop.conf of this theme. VGS made one from the colours of the theme."]]' theme_row smoke
 else
   fail "the dropless control could not be prepared"
 fi
 rm -r -- "$fixture_targets/smoke-drop" "$installed/smoke/targets"
 click_row smoke || fail "the click applying the smoke row with nothing dropped failed"
 expect "the no-drop smoke apply ends" idle theme_idle
-expect_poll "a later apply that drops nothing clears the line" '[["smoke", "installed", "Displayed"]]' theme_row smoke
-# A hand edit that keeps the package's name marks its row Modified while
+expect_poll "a later apply that drops nothing clears the line" '[["smoke", "installed", "In use"]]' theme_row smoke
+# A hand edit that keeps the package's name marks its row Changed by you while
 # the panel stays open, and a click on the row applies the package again
 # and clears the badge.
 write_theme '{ "schemaVersion": 1, "name": "smoke", "tokens": { "palette": { "accent": "#12ab36" } } }'
-expect_poll "a hand edit of the displayed package marks its row modified" '[["smoke", "installed", "Displayed", "Modified"]]' theme_row smoke
+expect_poll "a hand edit of the displayed package marks its row modified" '[["smoke", "installed", "In use", "Changed by you"]]' theme_row smoke
 click_row smoke || fail "the click reapplying the modified smoke row failed"
-expect_poll "reapplying the modified package clears its badge" '[["smoke", "installed", "Displayed"]]' theme_row smoke
+expect_poll "reapplying the modified package clears its badge" '[["smoke", "installed", "In use"]]' theme_row smoke
 
 # The gate holds every theme command, polling every 50 ms for at most
 # 10 s, so the panel closes while its apply runs.
 panel_gate="$sandbox/themes-panel-gate"
 stand_in_vgshell "for _ in \$(seq 1 200); do [[ -e $(printf %q "$panel_gate") ]] && break; sleep 0.05; done"
 click_row dawn || fail "the click on the installed dawn row failed"
-expect_poll "the row shows the apply running" '[["dawn", "installed", "Applying"], ["dawn", "shipped", "Hidden by another copy"]]' theme_row dawn
+expect_poll "the row shows the apply running" '[["dawn", "installed", "Applying"], ["dawn", "shipped", "Another copy is used"]]' theme_row dawn
 click_outside || fail "the click outside the themes panel failed"
 expect_poll "a click outside closes the panel during the apply" closed panel_open
 touch -- "$panel_gate"
 expect_poll "the apply completes with the panel closed" '[]' theme_jobs
 expect "the shortcut opens the themes panel" ok hypr dispatch 'hl.dsp.global("vgs.themes:panel")'
-expect_poll "the reopened panel shows the apply's result" '[["dawn", "installed", "Displayed"], ["dawn", "shipped", "Hidden by another copy"]]' theme_row dawn
+expect_poll "the reopened panel shows the apply's result" '[["dawn", "installed", "In use"], ["dawn", "shipped", "Another copy is used"]]' theme_row dawn
 expect "the theme changed while the panel was closed" dawn ipc smoke themeName
 
 # The panel can display the retained result before its opening read ends.
@@ -1245,12 +1245,12 @@ expect_poll "the panel closes during the vgs apply" closed panel_open
 expect "the shortcut opens the themes panel" ok hypr dispatch 'hl.dsp.global("vgs.themes:panel")'
 expect_poll "the panel reopened during the apply reads it from last" True panel_label "Applying vgs"
 touch -- "$novel_gate"
-expect_poll "the reopened panel shows a target state it names nowhere" '[["vgs", "shipped", "smoke-novel: The theme action failed. Try again or choose another theme."]]' theme_row vgs
+expect_poll "the reopened panel shows a target state it names nowhere" '[["vgs", "shipped", "smoke-novel: That did not work. Try again or choose another theme."]]' theme_row vgs
 expect "the panel drops the running apply once it ends" False panel_label "Applying vgs"
 
 restore_vgshell
 click_row vgs || fail "the click on the vgs row with the real runner failed"
-expect_poll "the vgs row applied by the real runner is displayed with no problem" '[["vgs", "shipped", "Displayed"]]' theme_row vgs
+expect_poll "the vgs row applied by the real runner is displayed with no problem" '[["vgs", "shipped", "In use"]]' theme_row vgs
 expect_poll "the vgs package is displayed again" vgs ipc smoke themeName
 rm -rf -- "${installed:?}/dawn" "${repo:?}/themes/dawn"
 click_outside || fail "the click closing the themes panel failed"
@@ -1662,7 +1662,7 @@ expect "the panel's step remembers its wallpaper for the package" '"b.png"' bg_r
 exec {wallpaper_lock}>>"$home/.config/vgshell/theme.lock"
 flock "$wallpaper_lock"
 click_wallpaper "Next wallpaper" || fail "the click on Next wallpaper under the held lock failed"
-expect_poll "a refused step shows its reason" True panel_label "The wallpaper could not be changed. Another theme action is running. Wait for it to finish."
+expect_poll "a refused step shows its reason" True panel_label "The wallpaper could not be changed. VGS is still changing a theme. Wait until it is finished."
 expect "a refused step leaves the wallpaper" "$scenic/backgrounds/b.png ready" background_image
 exec {wallpaper_lock}>&-
 click_outside || fail "the click closing the themes panel after the wallpaper rows failed"

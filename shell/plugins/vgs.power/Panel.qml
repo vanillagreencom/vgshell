@@ -120,7 +120,6 @@ FocusScope {
                     width: parent.width
                     inline: true
                     label: "Battery health"
-                    hint: "Of its capacity when new"
                     Label { role: "value"; text: root.health + "%" }
                 }
                 Column {
@@ -187,7 +186,7 @@ FocusScope {
                 width: parent.width
                 label: "Charge limit"
                 inline: true
-                info: "A lower charge limit can reduce battery wear. Turn this off to charge fully."
+                info: "Your battery lasts more years if it is not always full. Turn this off when you need a full charge."
                 hint: Logic.chargeLimitHint(root.chargeLimit)
                 error: root.chargeLimit.problem
 
@@ -195,7 +194,7 @@ FocusScope {
                     id: chargeControl
                     Accessible.name: "Charge limit"
                     checked: root.chargeLimit.enabled
-                    disabledReason: root.chargeLimit.pending ? "Wait for the charging limit to update." : ""
+                    disabledReason: root.chargeLimit.pending ? "Wait until the change is finished." : ""
                     onToggled: {
                         const reply = root.shell.ipc.call("charge-limit", checked ? "on" : "off");
                         checked = Qt.binding(() => root.chargeLimit.enabled);

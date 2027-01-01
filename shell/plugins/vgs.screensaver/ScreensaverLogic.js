@@ -7,12 +7,12 @@ var QUICK_EXIT_LIMIT = 3;
 var CONVERT_LIMIT_MS = 20000;
 
 var ART_PROBLEMS = {
-    image: "Cannot read the art image",
-    file: "Cannot read the art file",
-    type: "Art must be a PNG or SVG image or a text file",
-    slow: "The art image took too long to convert",
-    magick: "Image art needs ImageMagick",
-    awk: "Image art needs awk"
+    image: "VGS could not read the picture",
+    file: "VGS could not read the file",
+    type: "Choose a PNG or SVG picture, or a text file",
+    slow: "This picture takes too long to convert. Choose a simpler one",
+    magick: "To show a picture, install ImageMagick",
+    awk: "To show a picture, install awk"
 };
 
 function createState() {

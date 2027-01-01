@@ -7,7 +7,7 @@ Sounds sets the sound of each event a plugin has, such as a new notification or 
 ## Features
 
 - A Sounds section under Appearance in the System Settings window.
-- The section lists the events of every enabled plugin under the plugin's name.
+- The section lists the events of every plugin that is turned on, under the plugin's name.
 - Each event has a list of sounds. Off turns the event's sound off.
 - A sound plays when you choose it. Test plays it again.
 - Jarvis and dictation play their own tones, so each of those events offers Off and its own tones only.

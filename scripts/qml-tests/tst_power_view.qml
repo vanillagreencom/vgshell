@@ -129,11 +129,11 @@ Item {
         function test_wake_status_while_the_pane_survives(data) {
             const scope = shell(battery("discharging"));
             scope.status.setupLifecycle = { enabled: true, startState: data.startState, failureExplanation: data.cause };
-            scope.status.rows = [{ key: "wakeSources", label: "Wake sources", type: "state", placement: "setup", setup: "required",
+            scope.status.rows = [{ key: "wakeSources", label: "Wake devices", type: "state", placement: "setup", setup: "required",
                 report: data.value === null ? "unreported" : "reported", tone: "", value: data.value, info: "", hint: "" }];
             const view = createTemporaryObject(section, root, { shell: scope });
             verify(view !== null && renderedFrame(view));
-            const warning = descendants(view).find(item => item instanceof SetupWarning && item.label === "Wake sources" && item.setupBlock !== null);
+            const warning = descendants(view).find(item => item instanceof SetupWarning && item.label === "Wake devices" && item.setupBlock !== null);
             verify(warning !== undefined);
             compare(warning.setupBlock[0].state, data.reading);
             compare(warning.setupBlock[0].pageReference, null);
@@ -141,12 +141,12 @@ Item {
         }
         function test_absence_hides_only_the_wake_row() {
             const scope = shell(battery("discharging"));
-            scope.status.rows = [{ key: "wakeSources", label: "Wake sources", type: "state", placement: "setup", setup: "required",
+            scope.status.rows = [{ key: "wakeSources", label: "Wake devices", type: "state", placement: "setup", setup: "required",
                 report: "reported", tone: "success", value: { text: "No wake devices" }, info: "", hint: "" }];
             scope.status.values.power.wakeAbsent = true;
             const view = createTemporaryObject(section, root, { shell: scope });
             verify(view !== null && renderedFrame(view));
-            const wake = descendants(view).find(item => item instanceof Field && item.label === "Wake sources");
+            const wake = descendants(view).find(item => item instanceof Field && item.label === "Wake devices");
             verify(wake !== undefined && !wake.visible);
             scope.status.values.power.wakeAbsent = false;
             scope.status.rows[0] = Object.assign({}, scope.status.rows[0], { tone: "info", action: { offered: true } });
@@ -234,7 +234,7 @@ Item {
                     { name: "on", battery: "charging", active: true, reply: "ok", error: "" },
                     { name: "on battery", battery: "discharging", active: true, reply: "ok", error: "" },
                     { name: "battery critically low", battery: "discharging", active: false, reply: "refused: stay-awake=battery-critical",
-                        error: "Stay awake does not turn on while the battery is critically low." }
+                        error: "The battery is too low for Stay awake." }
                 ]) out.push(Object.assign({ tag: view.tag + " " + state.name, component: view.component }, state));
             return out;
         }

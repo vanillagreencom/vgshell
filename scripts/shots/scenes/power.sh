@@ -335,7 +335,10 @@ else:
 }
 
 power_shot_display_wake() { # MODE
-  local mode="$1" key pointer key_state pointer_state state
+  local mode="$1" key pointer key_state pointer_state state key_wake="Key press wake" pointer_wake="Pointer movement wake"
+  if tree_has shell/plugins/vgs.power/Pane.qml 'label: "Wake by key"'; then
+    key_wake="Wake by key" pointer_wake="Wake by mouse"
+  fi
   power_display_wake_begin || { fail "Power's display wake shot fixture could not start"; return; }
   while read -r key pointer key_state pointer_state state; do
     expect "the display wake $state shot loads later user values" ok power_display_wake_set "$key" "$pointer"
@@ -346,10 +349,10 @@ power_shot_display_wake() { # MODE
         echo "power: both enabled wake rows are hidden, framing their place below Sleep after"
         power_revealed "$(ipc smoke revealText window vgs.system Field "Sleep after")" || fail "Power's Sleep after anchor was not revealed"
       else
-        power_revealed "$(ipc smoke revealText window vgs.system ValueSourceRow "Pointer movement wake")" || fail "Power's pointer wake row was not revealed"
+        power_revealed "$(ipc smoke revealText window vgs.system ValueSourceRow "$pointer_wake")" || fail "Power's pointer wake row was not revealed"
       fi
     else
-      power_revealed "$(ipc smoke revealText window vgs.system ValueSourceRow "Key press wake")" || fail "Power's display wake prerequisites were not revealed"
+      power_revealed "$(ipc smoke revealText window vgs.system ValueSourceRow "$key_wake")" || fail "Power's display wake prerequisites were not revealed"
     fi
     park_pointer
     take "power-$mode-pane-display-wake-$state"
@@ -361,7 +364,7 @@ DISPLAY_WAKE_SHOTS
   power_display_wake_transport unreadable || fail "Power's unreadable display wake shot could not start"
   expect "the display wake unreadable shot reloads with the options refusal" ok hypr reload config-only
   expect_poll "Power draws unreadable prerequisites after the refused read" '["unreadable", "unreadable"]' power_display_wake_read
-  power_revealed "$(ipc smoke revealText window vgs.system ValueSourceRow "Key press wake")" || fail "Power's unreadable display wake prerequisites were not revealed"
+  power_revealed "$(ipc smoke revealText window vgs.system ValueSourceRow "$key_wake")" || fail "Power's unreadable display wake prerequisites were not revealed"
   park_pointer
   take "power-$mode-pane-display-wake-unreadable"
   expect "the display wake shots restore the private compositor configuration" ok power_display_wake_end
@@ -439,22 +442,24 @@ power_shot_pane() { # MODE [AWAKE_ON AWAKE_OFF AWAKE_TYPE AWAKE_TEXT]
   tree_rescan "a scan finds the profiles service again"
   expect_poll "Power's service reads the profiles service again" True power_shot_profiles
   power_shot_pages "$1" ""
+  local sleep_label="Sleep action"
+  ! tree_has shell/plugins/vgs.power/manifest.json '"label": "Sleep mode"' || sleep_label="Sleep mode"
   expect "Settings opens for the saved sleep choice" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
   expect "the shot saves a supported Hibernate choice" ok ipc smoke invokeInstanceArgs window vgs.settings writeSetting '{"args":["vgs.power","sleepAction","hibernate"]}'
   printf 'no\n' >"$power_sleep_replies/CanHibernate"
   printf 'no\n' >"$power_sleep_replies/CanSuspendThenHibernate"
   expect "the shot refreshes the lost hibernation capabilities" ok ipc smoke invokeInstanceArgs window vgs.settings refreshChoices '{"args":["vgs.power","sleepActions"]}'
   if grep -qF '"page": "vgs.power"' "$tree/shell/plugins/vgs.power/manifest.json"; then
-    echo "power: skipped page-sleep-unavailable because Power owns Sleep action"
+    echo "power: skipped page-sleep-unavailable because Power owns $sleep_label"
   else
     expect_poll "Settings preserves the unavailable saved sleep choice" '"Saved choice"' ipc smoke readMatchingDescendant window vgs.settings Select currentText "Saved choice" currentText
-    power_revealed "$(ipc smoke revealScopedText window vgs.settings Field "Sleep action" Select "Saved choice")" || fail "Settings does not reveal its sleep repair"
+    power_revealed "$(ipc smoke revealScopedText window vgs.settings Field "$sleep_label" Select "Saved choice")" || fail "Settings does not reveal its sleep repair"
     park_pointer
     take "power-$1-page-sleep-unavailable"
   fi
   expect "Power's pane opens for the saved sleep choice" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
   expect_poll "the pane preserves the unavailable saved sleep choice" '"Saved choice"' ipc smoke readMatchingDescendant window vgs.power Select currentText "Saved choice" currentText
-  power_revealed "$(ipc smoke revealScopedText window vgs.system Field "Sleep action" Select "Saved choice")" || fail "the pane does not reveal its sleep repair"
+  power_revealed "$(ipc smoke revealScopedText window vgs.system Field "$sleep_label" Select "Saved choice")" || fail "the pane does not reveal its sleep repair"
   park_pointer
   take "power-$1-pane-sleep-unavailable"
   expect "the pane hides after the saved sleep choice shot" ok ipc shell hide window vgs.system

@@ -4,7 +4,7 @@
   "name": "Fonts",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Set the font of the shell and of your terminals.",
+  "description": "Change the font of VGS and of your terminal.",
   "license": "MIT",
   "icon": "type",
   "kinds": ["pane"],
@@ -15,7 +15,7 @@
       "command": "fc-list",
       "packages": { "pacman": "fontconfig", "apt": "fontconfig", "dnf": "fontconfig", "nix": "fontconfig" },
       "optional": false,
-      "purpose": "Lists the installed fonts for the interface and terminal fonts"
+      "purpose": "Finds the fonts on your computer"
     }
   ],
   "pane": { "group": "Appearance", "order": 40 }

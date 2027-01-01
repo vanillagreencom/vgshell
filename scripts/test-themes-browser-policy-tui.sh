@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The vgs.themes `browser-policy` floating TUI,
 # shell/plugins/vgs.themes/tui/browser-policy.sh, the step the Settings
-# page's Install browser theming button opens. Against a stand-in VGS tree
+# page's Turn on button beside Browser theme opens. Against a stand-in VGS tree
 # whose bin/vgshell logs its argv and exits with a chosen status, it proves the
 # script runs `vgshell theme browser-policy install` of the tree its library
 # lies in, once, ends with its status, and refuses by key, running nothing,
@@ -63,7 +63,7 @@ ROWS=(
   "the install runs once|0|tree||0||theme browser-policy install"
   "a failed install ends with its status|3|tree||3||theme browser-policy install"
   "no presenter refuses|0|none||2|themes: refused: tui=missing|"
-  "an argument refuses|0|tree|now|2|This setup request is invalid. Open Themes and try again.|"
+  "an argument refuses|0|tree|now|2|This setup did not open correctly. Open it again from Themes.|"
 )
 
 verify() { # SCRIPT

@@ -461,12 +461,12 @@ var GREETD_MISSING = "greetd-missing";
 // [text, hint] per reason that reads Not available.
 var NOT_AVAILABLE = {
     "hyprland-missing": ["Needs Hyprland", "Install Hyprland to use the login screen"],
-    "greeter-user-missing": ["No login-screen account", "This computer has no login-screen account. Reinstalling greetd adds it."],
+    "greeter-user-missing": ["An account is missing", "The login screen needs an account of its own on this computer. Install greetd again to add it."],
     "other-display-manager": ["Another login screen is on", "Another login screen is turned on now. To use the VGS login screen, turn the other one off. Until then, choose Hyprland (uwsm-managed) on it."],
-    "install-untrusted": ["Runs from your own folder", "The login screen handles every password, so it runs only a VGS installed for all users. This VGS runs from a folder your account owns. To set it up, install VGS for all users."],
-    "install-path-unsupported": ["Folder name not supported", "VGS is in a folder whose name has a space or a sign the login screen cannot use. To set it up, install VGS for all users."],
-    "other-account": ["Set up by another account", "Another account set up the login screen. Only that account can change it."],
-    "unit-masked": ["Turned off by an administrator", "An administrator turned the login screen off on this computer. It stays off until they turn it back on."]
+    "install-untrusted": ["VGS is installed only for you", "The login screen sees every password, so it works only with a VGS that is installed for all users. Install VGS for all users to set it up."],
+    "install-path-unsupported": ["VGS cannot run from this folder", "The name of the VGS folder has a space or a sign that the login screen cannot use. Install VGS for all users to set it up."],
+    "other-account": ["Set up by another user", "Another user set up the login screen. Only they can change it."],
+    "unit-masked": ["Turned off by an administrator", "An administrator turned the login screen off. Only they can turn it on again."]
 };
 var NOT_CHECKED = ["Not checked", "VGS could not check the login screen. [Turn Login screen off and on](page:vgs.greeter/Settings) to check again."];
 function notAvailable(pair) { return { tone: "info", text: pair[0], action: false, available: false, hint: pair[1] }; }
@@ -475,9 +475,9 @@ function stepState(step) {
     var state = step.state;
     var reason = step.reason;
     switch (state) {
-    case "ready": return { tone: "ok", text: "Ready", action: false, hint: "The VGS login screen starts at boot" };
-    case "needed": return { tone: "warning", text: "Not set up", action: true, hint: "Set up asks for your password once. The login screen shows at the next boot." };
-    case "nixos": return { tone: "warning", text: "Needs your NixOS configuration", action: true };
+    case "ready": return { tone: "ok", text: "Ready", action: false, hint: "It starts with the computer" };
+    case "needed": return { tone: "warning", text: "Not set up", action: true, hint: "You enter your password once. You see the login screen at the next start." };
+    case "nixos": return { tone: "warning", text: "Needs a change in your NixOS configuration", action: true };
     case "absent":
     case "denied":
         if (reason === GREETD_MISSING) return { tone: "warning", text: "Needs greetd", action: "tools", hint: "Install greetd to use the login screen" };
@@ -487,7 +487,7 @@ function stepState(step) {
     throw new Error("greeter: step state " + JSON.stringify(state) + " is not one of " + STEP_STATES.join(", "));
 }
 
-var RESTART_RISK = "At every start, the computer can unlock the disk and sign you in. Anyone who takes the whole computer or stands at it during startup can read your files.";
+var RESTART_RISK = "When this is on, the computer starts without the disk password and without your password. Anyone who has the computer can then read your files.";
 
 // Without a boot reading, only the attended check can tell whether a
 // restored system still has the disk key. Settings allows one system
@@ -502,31 +502,31 @@ function unattendedRestartState(step) {
         break;
     case "ready:leftover":
         rows.unattendedRestart = { tone: "warning", text: "Still on", action: "off",
-            hint: "This computer still starts without the disk password." };
+            hint: "The computer still starts without the disk password." };
         break;
     case "unknown:status-unavailable":
-        rows.unattendedRestart = { tone: "info", text: "VGS checks the disk at the next start", hint: RESTART_RISK, action: "on" };
-        rows.restartRecovery = { tone: "info", text: "The disk may still unlock without its password", action: true,
-            hint: "Turn off removes only VGS’s setup. If it was present, you’ll need the disk password at the next start." };
+        rows.unattendedRestart = { tone: "info", text: "VGS checks this at the next start", hint: RESTART_RISK, action: "on" };
+        rows.restartRecovery = { tone: "info", text: "May still be on", action: true,
+            hint: "If VGS set this up, you need the disk password again at the next start." };
         break;
     case "ready:armed":
         rows.unattendedRestart = { tone: "ok", text: "On", hint: RESTART_RISK, action: "off" };
         break;
     case "unknown:reconcile":
-        rows.unattendedRestart = { tone: "warning", text: "Setup interrupted", action: "off",
-            hint: "The disk may still unlock on its own. Turn off checks the disk and restores both password prompts." };
+        rows.unattendedRestart = { tone: "warning", text: "The setup stopped before the end", action: "off",
+            hint: "The computer may still start without passwords. Choose Turn off to bring both passwords back." };
         break;
     case "denied:overlay-root":
-        unavailable = ["Unavailable", "Start the normal system to turn this off."];
+        unavailable = ["Not possible now", "You started the computer from a snapshot. Restart it without choosing a snapshot to change this."];
         break;
     case "denied:other-account":
-        unavailable = ["Set up by another account", "Sign in to that account to turn this off"];
+        unavailable = ["Set up by another user", "Only the user who set this up can turn it off"];
         break;
     case "absent:boot-setup-unsupported":
-        unavailable = ["Boot setup unsupported", "This needs a supported encrypted disk, security chip and VGS login screen"];
+        unavailable = ["Not possible on this computer", "Needs an encrypted disk, a security chip (TPM) and the VGS login screen"];
         break;
     default:
-        unavailable = ["Disk and login setup unavailable", "VGS could not check the disk and login setup"];
+        unavailable = ["VGS could not check this", "VGS checks again each time you open Settings"];
     }
     if (unavailable) rows.unattendedRestart = { tone: "info", text: unavailable[0], hint: unavailable[1], available: false };
     return rows;
@@ -553,7 +553,7 @@ function copyLine(text) {
 // last copy's result: null before one, { ok: true } or { ok: false }. The
 // entry offers no action, so the value carries none.
 function themeState(ready, copy) {
-    if (!ready) return { tone: "info", text: "Waits for the login screen" };
+    if (!ready) return { tone: "info", text: "Waits until the login screen is set up" };
     if (copy === null) return { tone: "info", text: "Copying" };
     if (copy.ok) return { tone: "ok", text: "Up to date" };
     return { tone: "danger", text: "Could not be copied" };

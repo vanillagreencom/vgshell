@@ -218,7 +218,7 @@ Item {
     }
 
     function publishState() {
-        publish("state", effectFailed ? { tone: "warning", text: "Effect failed" } : running ? { tone: "info", text: "Running" } : { tone: "ok", text: "Off" });
+        publish("state", effectFailed ? { tone: "warning", text: "This effect does not work" } : running ? { tone: "info", text: "Running" } : { tone: "ok", text: "Off" });
     }
 
     function publishArt() {

@@ -30,7 +30,7 @@ UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 NAME = re.compile(r"[a-zA-Z0-9_-]+")
 NUMBER = re.compile(r"[0-9]{1,2}")
 HASH = re.compile(r"[0-9a-f]{64}")
-OVERLAY_TEXT = "Start the normal system to turn this off."
+OVERLAY_TEXT = "You started the computer from a snapshot. Restart it without choosing a snapshot to change this."
 REPAIR_TEXT = "The disk key needs repair. Check the disk before you restart."
 
 
@@ -608,10 +608,10 @@ def main():
 
 def report_refusal(problem):
     messages = {
-        "account-locked": "This account cannot sign in with a password; restore that access before trying again.",
-        "account-unsupported": "This account cannot use Unattended restart; sign in with a local user account.",
+        "account-locked": "Your account cannot sign in with a password now. Correct that first.",
+        "account-unsupported": "Your account cannot use Start without passwords. It works only with an account of this computer.",
         "boot-arguments-unsupported": "VGS does not recognize this disk's startup settings; ask your administrator to check them.",
-        "boot-setup-unsupported": "This computer's startup setup does not support Unattended restart; leave it off.",
+        "boot-setup-unsupported": "This computer cannot use Start without passwords.",
         "enrollment-commit-unverified": REPAIR_TEXT,
         "enrollment-failed": "VGS could not add the disk key; check your disk passphrase before trying again.",
         "enrollment-ownership-uncertain": REPAIR_TEXT,
@@ -619,22 +619,22 @@ def report_refusal(problem):
         "file-not-regular": "A required settings file is not a regular file; ask your administrator to check it.",
         "foreign-unlock-policy": "VGS found another disk unlock setting; ask your administrator to check it before trying again.",
         "greeter-foreign": "VGS could not verify the sign-in setup; ask your administrator to check it.",
-        "greeter-unsupported": "Unattended restart requires the VGS sign-in screen; set it up before trying again.",
-        "header-read-timeout": "The disk did not respond in time; check the disk before trying again.",
+        "greeter-unsupported": "Set up the VGS login screen first.",
+        "header-read-timeout": "The disk did not answer in time. Check it, then try again.",
         "incomplete-operation": REPAIR_TEXT,
         "journal-invalid": REPAIR_TEXT,
         "luks-header-changed": REPAIR_TEXT,
         "luks2-header-unreadable": "VGS could not read the disk's encryption settings; check the disk before trying again.",
-        "other-account": "Another account turned on Unattended restart; use that account to turn it off.",
+        "other-account": "Another user turned this on. Only they can turn it off.",
         "overlay-root": OVERLAY_TEXT,
         "recovery-check-failed": "VGS left the disk key unchanged because it could not verify the passphrase; try again with the passphrase you use at startup.",
         "recovery-slot-unverified": "VGS could not verify the disk's passphrase key; check the disk before trying again.",
         "root-mapping-unsupported": "VGS could not verify the system disk; ask your administrator to check the disk setup.",
-        "terminal-required": "This change needs an interactive terminal; open Unattended restart from Settings.",
-        "turn-off-before-rearming": "An earlier setup still needs attention; turn off Unattended restart before trying again.",
+        "terminal-required": "Open this again from Settings.",
+        "turn-off-before-rearming": "Turn off Start without passwords first. An earlier setup is not finished.",
         "unmarked-key": REPAIR_TEXT,
         "untrusted-file": "VGS could not trust a required settings file; ask your administrator to check its permissions.",
-        "wrong-disk": "The disk does not match the startup settings; ask your administrator to check the system disk.",
+        "wrong-disk": "The disk is not the one this computer starts from. Ask the person who manages this computer.",
     }
     code = str(problem).partition(" ")[0]
     text = messages.get(code, "VGS could not finish the change; ask your administrator to check the details below.")

@@ -4,7 +4,7 @@
   "name": "Packages",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Manage package updates and AI review before installation.",
+  "description": "Choose how packages are updated and when an AI checks them first.",
   "license": "MIT",
   "icon": "package",
   "kinds": ["pane"],

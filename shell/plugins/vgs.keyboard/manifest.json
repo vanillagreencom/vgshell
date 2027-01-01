@@ -44,7 +44,7 @@
     "layouts": {
       "page": "vgs.keyboard",
       "type": "string",
-      "label": "Input sources",
+      "label": "Keyboard layouts",
       "presets": [
         {
           "label": "System layout",
@@ -52,7 +52,7 @@
         }
       ],
       "allowCustom": true,
-      "group": "Input sources"
+      "group": "Keyboard layouts"
     },
     "variants": {
       "page": "vgs.keyboard",
@@ -65,7 +65,7 @@
         }
       ],
       "allowCustom": true,
-      "group": "Input sources"
+      "group": "Keyboard layouts"
     },
     "options": {
       "page": "vgs.keyboard",
@@ -94,12 +94,12 @@
         }
       ],
       "allowCustom": true,
-      "group": "Modifier options"
+      "group": "Modifier keys"
     },
     "repeatRate": {
       "page": "vgs.keyboard",
       "type": "number",
-      "label": "Repeat rate",
+      "label": "Speed",
       "min": 0,
       "max": 200,
       "step": 1,
@@ -109,7 +109,7 @@
     "repeatDelay": {
       "page": "vgs.keyboard",
       "type": "number",
-      "label": "Repeat delay",
+      "label": "Delay",
       "min": 0,
       "max": 2000,
       "step": 1,
@@ -120,7 +120,7 @@
       "page": "vgs.keyboard",
       "type": "boolean",
       "label": "Num Lock at startup",
-      "group": "Modifier options"
+      "group": "Modifier keys"
     }
   },
   "hyprland": {
@@ -140,7 +140,7 @@
     },
     "active": {
       "type": "data",
-      "label": "Active layout"
+      "label": "Layout in use"
     }
   }
 }

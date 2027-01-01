@@ -34,15 +34,15 @@
     ]},
     "shadowEnabled": {"type": "boolean", "label": "Enable shadows", "group": "Shadows", "page": "vgs.windows", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
     "shadowTiled": {"type": "boolean", "label": "Tiled windows", "group": "Shadows", "page": "vgs.windows", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
-    "shadowFloating": {"type": "boolean", "label": "Floating windows", "group": "Shadows", "page": "vgs.windows", "description": "Both window types share the same shadow style", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
-    "shadowRange": {"type": "number", "label": "Range (px)", "group": "Shadows", "page": "vgs.windows", "min": 0, "max": 100, "step": 1, "info": "A larger range lets the shadow extend farther from the window.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
-    "shadowPower": {"type": "number", "label": "Falloff", "group": "Shadows", "page": "vgs.windows", "min": 1, "max": 4, "step": 1, "info": "A higher value makes the shadow fade more quickly at its edge.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
-    "shadowSharp": {"type": "boolean", "label": "Sharp edges", "group": "Shadows", "page": "vgs.windows", "info": "A sharp edge replaces the gradual fade.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
-    "shadowOffsetX": {"type": "number", "label": "Horizontal offset (px)", "group": "Shadows", "page": "vgs.windows", "min": -250, "max": 250, "step": 1, "info": "Negative values move the shadow left. Positive values move it right.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
-    "shadowOffsetY": {"type": "number", "label": "Vertical offset (px)", "group": "Shadows", "page": "vgs.windows", "min": -250, "max": 250, "step": 1, "info": "Negative values move the shadow up. Positive values move it down.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
-    "shadowScale": {"type": "number", "label": "Scale", "group": "Shadows", "page": "vgs.windows", "min": 0.05, "max": 2, "step": 0.05, "unit": "×", "info": "Values below 1 shrink the shadow. Hyprland draws values above 1 at the same size as 1.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
-    "shadowColor": {"type": "string", "label": "Active colour", "group": "Shadows", "page": "vgs.windows", "presets": [{"value": "", "label": "Theme colour"}], "allowCustom": true, "info": "A hex colour can include opacity in its last two digits, for example #00000080.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
-    "shadowInactiveColor": {"type": "string", "label": "Inactive colour", "group": "Shadows", "page": "vgs.windows", "presets": [{"value": "", "label": "Same as active"}], "allowCustom": true, "info": "A hex colour can include opacity in its last two digits, for example #00000080.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}}
+    "shadowFloating": {"type": "boolean", "label": "Floating windows", "group": "Shadows", "page": "vgs.windows", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowRange": {"type": "number", "label": "Size (px)", "group": "Shadows", "page": "vgs.windows", "min": 0, "max": 100, "step": 1, "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowPower": {"type": "number", "label": "Fade speed", "group": "Shadows", "page": "vgs.windows", "min": 1, "max": 4, "step": 1, "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowSharp": {"type": "boolean", "label": "Sharp edges", "group": "Shadows", "page": "vgs.windows", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowOffsetX": {"type": "number", "label": "Move sideways (px)", "group": "Shadows", "page": "vgs.windows", "min": -250, "max": 250, "step": 1, "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowOffsetY": {"type": "number", "label": "Move up or down (px)", "group": "Shadows", "page": "vgs.windows", "min": -250, "max": 250, "step": 1, "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowScale": {"type": "number", "label": "Scale", "group": "Shadows", "page": "vgs.windows", "min": 0.05, "max": 2, "step": 0.05, "unit": "×", "info": "Values above 1 look the same as 1.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowColor": {"type": "string", "label": "Colour, window in use", "group": "Shadows", "page": "vgs.windows", "presets": [{"value": "", "label": "Theme colour"}], "allowCustom": true, "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowInactiveColor": {"type": "string", "label": "Colour, other windows", "group": "Shadows", "page": "vgs.windows", "presets": [{"value": "", "label": "Same as the window in use"}], "allowCustom": true, "shownWhen": {"setting": "shadowMode", "in": ["custom"]}}
   },
   "hyprland": {
     "shadows": {
@@ -60,7 +60,7 @@
       "color_inactive": "shadowInactiveColor"
     },
     "binds": [
-      { "shortcut": "group-lock", "key": "SUPER+CTRL+G", "info": "A window outside a group stays unchanged.\nA notification confirms whether the group is locked or unlocked." }
+      { "shortcut": "group-lock", "key": "SUPER+CTRL+G" }
     ]
   }
 }

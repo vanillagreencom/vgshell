@@ -19,7 +19,7 @@ Column {
     property var held: null
     readonly property var sources: held !== null ? held : shell === null ? [] : Logic.sources(layoutSource.shownValue || "", variantSource.shownValue || "", shell.hyprland.devices)
     readonly property var variants: catalog.length === 0 ? [] : [{ code: "", name: "Default" }].concat(catalog[Math.min(layoutChoice, catalog.length - 1)].variants)
-    // Start at the first source or at Add input source if the list is empty.
+    // Start at the first source or at Add layout if the list is empty.
     readonly property Item firstFocus: sourceList.firstControl !== null ? sourceList.firstControl : addRow.focusItem
     // The question a source's Remove asks, shown until it is answered.
     property var question: null
@@ -56,7 +56,7 @@ Column {
 
     function addSource() {
         const result = Logic.addSource(sources, catalog[layoutChoice].code, variants[variantChoice].code);
-        if (!result.ok) { problem = "Use up to four input sources."; return; }
+        if (!result.ok) { problem = "You can use up to four layouts."; return; }
         saveSources(result.rows);
         if (problem === "") {
             addRow.expanded = false;
@@ -117,8 +117,7 @@ Column {
 
     Section {
         width: parent.width
-        title: "Input sources"
-        info: "Switch in this order."
+        title: "Keyboard layouts"
         KeyboardRow {
             id: layoutSource
             setting: "layouts"
@@ -148,7 +147,7 @@ Column {
             visible: root.catalogStatus.state !== "ready"
             width: parent.width
             role: "hint"
-            text: root.catalogStatus.state === "failed" ? "The system layout list could not be read." : "Reading the system layout list…"
+            text: root.catalogStatus.state === "failed" ? "VGS could not read the list of keyboard layouts." : "Loading the keyboard layouts…"
             wrapMode: Text.Wrap
         }
         Disclosure {
@@ -157,7 +156,7 @@ Column {
             width: parent.width
             flush: true
             iconName: "plus"
-            text: "Add input source"
+            text: "Add layout"
             GroupList {
                 rowStyle: "settings"
                 FormRow {
@@ -215,7 +214,7 @@ Column {
         GroupList {
             rowStyle: "settings"
             Repeater {
-                model: [{ key: "repeatRate", label: "Repeat rate", maximum: 200, unit: "/s" }, { key: "repeatDelay", label: "Repeat delay", maximum: 2000, unit: "ms" }]
+                model: [{ key: "repeatRate", label: "Speed", maximum: 200, unit: "/s" }, { key: "repeatDelay", label: "Delay", maximum: 2000, unit: "ms" }]
                 KeyboardRow {
                     id: repeatRow
                     required property var modelData
@@ -239,15 +238,15 @@ Column {
             }
             FormRow {
                 width: parent.width
-                label: "Try repeat"
-                TextField { objectName: "repeatTest"; placeholderText: "Hold a key here to try repeat"; Accessible.name: "Test key repeat" }
+                label: "Try it"
+                TextField { objectName: "repeatTest"; placeholderText: "Hold a key here"; Accessible.name: "Test key repeat" }
             }
         }
     }
 
     Section {
         width: parent.width
-        title: "Modifier options"
+        title: "Modifier keys"
         GroupList {
             rowStyle: "settings"
             KeyboardRow {
@@ -269,7 +268,7 @@ Column {
                 width: parent.width
                 visible: modifierEditor.customVisible
                 role: "hint"
-                text: "Separate XKB option names with commas."
+                text: "For other options, type their XKB names with commas between them."
                 wrapMode: Text.Wrap
             }
             KeyboardRow {

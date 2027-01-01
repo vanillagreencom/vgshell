@@ -12,7 +12,7 @@ var HINT_MAX = 200;
 
 // The text of the `browserTheming` value for a report that failed or does
 // not parse, which the service reads to log the report's stderr.
-var UNKNOWN_TEXT = "Browser theme setup could not be checked. Open Plugins to check Themes.";
+var UNKNOWN_TEXT = "VGS could not check the themes for your browser.";
 // A browser theming state the user cannot act on offers no action, its
 // hint saying why and what changes that
 // (PluginLogic.statusDeclarationFits). Each Settings open asks for a scan,
@@ -22,7 +22,7 @@ var RECHECK_HINT = "VGS checks again each time you open Settings";
 // The `browserTheming` status value, a `state`, for TEXT, the setup
 // report's stdout, and CODE, its exit code, null for a report that did not
 // start: Installed once the writer is on
-// PATH; Not installed with the manifest's Install browser theming action
+// PATH; Not installed with the manifest's Turn on action
 // offered while a Chromium-family browser is and the writer is not, in the
 // info tone of an optional step; No
 // browser found while none is; not shipped for a tree whose targets hold
@@ -47,11 +47,11 @@ function browserTheming(text, code) {
     var row = null;
     for (var i = 0; i < rows.length; i++)
         if (rows[i] !== null && typeof rows[i] === "object" && rows[i].name === TARGET) row = rows[i];
-    if (row === null) return { tone: "info", text: "This version of VGS does not support browser themes", available: false, hint: "A VGS update that ships browser themes adds this step" };
+    if (row === null) return { tone: "info", text: "This version of VGS cannot put themes in your browser", available: false, hint: "A later version may add it" };
     switch (row.state) {
     case "done": return { tone: "ok", text: "Installed" };
     case "absent": return { tone: "info", text: "Browser themes are not installed", action: true };
-    case "not-detected": return { tone: "info", text: "No Chromium-family browser found", available: false, hint: "Install Chromium, Chrome, Edge or Brave, then open Settings again" };
+    case "not-detected": return { tone: "info", text: "No browser found that can use themes", available: false, hint: "Install Chromium, Chrome, Edge or Brave, then open Settings again" };
     }
     return unknown("named the state " + JSON.stringify(row.state) + ", not one of " + STATES.join(", "));
 }
@@ -89,7 +89,7 @@ function wiring(text, code) {
         if (row.line !== null && typeof row.line !== "string") return unknown("printed a malformed line");
         if (row.state === "not-wired" && (typeof row.reason !== "string" || row.reason.trim() === "")) return unknown("printed a malformed reason");
         var file = displayFile(row.file, home);
-        var detail = row.state === "not-wired" ? "not wired: " + row.reason : row.line;
+        var detail = row.state === "not-wired" ? "VGS did not change this file: " + row.reason : row.line;
         var hint = detail === null ? file : file + ": " + detail;
         // Clip the visible words before adding the encoded target, so a
         // long path cannot cut the reference in half.

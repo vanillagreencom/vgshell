@@ -63,7 +63,7 @@ Column {
         width: root.width
         visible: root.audio !== null && !root.audio.available
         iconName: "volume-off"
-        text: "Sound is not available. VGS connects again when PipeWire starts."
+        text: "Sound is not working, because PipeWire, the sound service, is not running. VGS connects when it starts."
     }
 
     Section {
@@ -113,8 +113,8 @@ Column {
                 label: "Device"
                 warningTone: "muted"
                 warning: root.audio === null || !Logic.showInputAvailabilityHint(root.audio.currentInput.availability) ? ""
-                    : root.audio.currentInput.availability === "pending" ? "Checking input availability…"
-                    : root.audio.inputs.length > 0 ? "" : "Could not check which inputs are available."
+                    : root.audio.currentInput.availability === "pending" ? "Looking for microphones…"
+                    : root.audio.inputs.length > 0 ? "" : "VGS could not check which microphones are connected. You can still choose one."
                 Select {
                     objectName: "soundInputSelect"
                     readonly property int chosen: root.audio.inputs.findIndex(r => r.name === root.audio.sourceName)
@@ -134,7 +134,7 @@ Column {
             }
             FormRow {
                 width: parent.width
-                label: "Level"
+                label: "Microphone level"
                 visible: root.meter
                 ProgressBar {
                     width: parent.width

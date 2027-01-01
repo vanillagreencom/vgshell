@@ -6,7 +6,7 @@ import "BrowserLogic.js" as BrowserLogic
 
 // Keep the keyboard on the view's dedicated item so Tab reaches the
 // view's handler before focus can leave it. Each new view starts with
-// All monitors; follow that scope's image until the user moves selection.
+// All displays; follow that scope's image until the user moves selection.
 FocusScope {
     id: root
 
@@ -545,8 +545,8 @@ FocusScope {
         Repeater {
             model: [
                 root.problem,
-                root.imagesReason === "" ? "" : "The image list is unavailable. " + BrowserLogic.reasonText(root.imagesReason),
-                root.catalogReason === "" ? "" : "The catalog is unavailable. " + BrowserLogic.reasonText(root.catalogReason)
+                root.imagesReason === "" ? "" : "VGS could not load the wallpapers. " + BrowserLogic.reasonText(root.imagesReason),
+                root.catalogReason === "" ? "" : "VGS could not load the list of new themes. " + BrowserLogic.reasonText(root.catalogReason)
             ].filter(line => line !== "")
             // A failure reads by its mark, not by its colour, on a solid
             // plate of the theme's surface that no wallpaper reaches, so

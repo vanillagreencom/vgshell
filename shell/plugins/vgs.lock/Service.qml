@@ -117,7 +117,7 @@ Item {
         if (shell === null) return;
         if (registeredWith === null) {
             registeredWith = shell;
-            shell.shortcut.register("lock", "Lock the session", () => root.lock("manual"));
+            shell.shortcut.register("lock", "Lock the screen", () => root.lock("manual"));
             shell.ipc.handle("lock", () => root.lock("manual"));
             shell.ipc.handle("status", () => root.statusJson());
             shell.ipc.handle("delegate-unlock", arg => root.delegateAccess(arg, false));
@@ -212,7 +212,7 @@ Item {
     }
 
     function temporaryNotice() {
-        const notice = shell.notify.send({ title: "Temporary desktop access", message: "The desktop will lock again after this step or when its time limit ends.", tone: "info", icon: "lock-open", urgency: "normal", transient: true });
+        const notice = shell.notify.send({ title: "The screen is open for a short time", message: "It locks again after this task, or when the time is over.", tone: "info", icon: "lock-open", urgency: "normal", transient: true });
         if (notice !== "ok") console.warn("lock: delegate-notice=refused reply=" + notice);
     }
 

@@ -39,7 +39,7 @@ function verify(model) {
         ["raw PAM diagnostic", 2, "pam: result=failed", policy, "Could not unlock the screen. Check your password and try again."],
         ["the first failure", 1, "", null, "Wrong password"],
         ["later failures count", 3, "", policy, "Wrong password (3)"],
-        ["PAM's message wins before the pause", 2, "Authentication token is no longer valid.", policy, "Your password has expired. Contact your system administrator."],
+        ["PAM's message wins before the pause", 2, "Authentication token is no longer valid.", policy, "Your password has expired. Ask the person who manages this computer."],
         ["a blank message is none", 1, "  ", policy, "Wrong password"],
         ["the deny-th failure tells the pause", 10, "", policy, "Too many wrong passwords. Wait 2 minutes before you try again."],
         ["the pause wins over PAM's message", 11, "Authentication failure", policy, "Too many wrong passwords. Wait 2 minutes before you try again."],
@@ -113,8 +113,8 @@ function verify(model) {
     assert.equal(typeof model.sleepStatus("unconfirmed", 0).hint, "string", "the unconfirmed hook explains the wait under its chip");
     assert.equal(model.sleepStatus("held", 0).hint, undefined, "a working hook carries no hint");
     assert.doesNotMatch(model.sleepStatus("failed", 7).text, /exit|7|=/, "the sleep status hides exit codes");
-    assert.match(model.sleepStatus("failed", "not-started").text, /Lock the screen before sleep/, "a hook failure names the safe action");
-    assert.match(model.sleepStatus("missing", ["systemd-inhibit", "busctl"]).text, /Install them from the notice/, "missing tools name the install action");
+    assert.match(model.sleepStatus("failed", "not-started").text, /Lock the screen yourself/, "a hook failure names the safe action");
+    assert.match(model.sleepStatus("missing", ["systemd-inhibit", "busctl"]).text, /Install them in Needs attention/, "missing tools name the install action");
     same(model.SLEEP_COMMANDS, ["systemd-inhibit", "dbus-monitor", "busctl"], "the hook's commands");
 
     assert.equal(model.lastSleep("secure").status.tone, "ok", "a confirmed lock is ok");
@@ -128,12 +128,12 @@ function verify(model) {
         assert.equal(value.notice.urgency, "critical", `${reason}: the notice stays until dismissed`);
         assert.ok(value.notice.message.length > 0, `${reason}: the user is told why`);
     }
-    assert.match(model.lastSleep("timeout").status.text, /before VGS confirmed the lock/, "a timeout says the lock was not confirmed");
+    assert.match(model.lastSleep("timeout").status.text, /before the lock was sure/, "a timeout says the lock was not confirmed");
     assert.throws(() => model.lastSleep("other"), /lastSleep: reason "other"/, "an unknown reason throws");
 
     same(model.lockStatus(false), { tone: "ok", text: "Ready" }, "no refusal is ready");
     assert.equal(model.lockStatus(true).tone, "warning", "a refusal warns");
-    assert.match(model.lockStatus(true).text, /refused or ended/, "a refusal says so");
+    assert.match(model.lockStatus(true).text, /did not hold/, "a refusal says so");
     assert.throws(() => model.sleepStatus("sleeping", 0), /sleepStatus: state "sleeping"/, "an unknown state throws");
 }
 
@@ -162,7 +162,7 @@ const CONTROLS = [
     ["a refused release is read", "released reason=(secure|refused|timeout|closed)$", "released reason=(secure|timeout|closed)$"],
     ["the budget is whole digits", "budget_ms=([0-9]+)$", "budget_ms=([0-9]*)$"],
     ["a timeout is danger", 'case "timeout": return { status: { tone: "danger"', 'case "timeout": return { status: { tone: "ok"'],
-    ["a timeout tells the user", 'case "timeout": return { status: { tone: "danger", text: "The computer slept before VGS confirmed the lock" }, notice: warn(', 'case "timeout": return { status: { tone: "danger", text: "The computer slept before VGS confirmed the lock" }, notice: null, w: warn('],
+    ["a timeout tells the user", 'case "timeout": return { status: { tone: "danger", text: "The computer slept before the lock was sure" }, notice: warn(', 'case "timeout": return { status: { tone: "danger", text: "The computer slept before the lock was sure" }, notice: null, w: warn('],
     ["a confirmed lock sends no notice", 'last sleep" }, notice: null };', 'last sleep" }, notice: warn("x") };'],
     ["the notice stays until dismissed", 'icon: "lock-open", urgency: "critical" });', 'icon: "lock-open" });'],
     ["an unknown reason throws", '    throw new Error("lastSleep: reason "', '    return null;\n    throw new Error("lastSleep: reason "'],

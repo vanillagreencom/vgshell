@@ -2,7 +2,7 @@
 
 # The entry-lists scenes' lists that a plugin publishes, and the keyboard's
 # (entry-lists.sh, whose helpers take their frames): folder pairs, muted
-# programs, Slack workspaces and Input sources; and AI Usage's page at its
+# programs, Slack workspaces and Keyboard layouts; and AI Usage's page at its
 # top, with its hidden accounts and with that list empty.
 
 scene_entry-lists-published_ships() { scene_ships entry-lists && ships_plugin vgs.ai-usage vgs.google-drive vgs.agent-debug vgs.notifications vgs.keyboard vgs.system; }

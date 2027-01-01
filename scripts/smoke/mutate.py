@@ -792,7 +792,7 @@ MUTATIONS = {
             '        if (shell === null) return;\n'
             '        if (registeredWith === null) {\n'
             '            registeredWith = shell;\n'
-            '            shell.shortcut.register("lock", "Lock the session", () => root.lock("manual"));\n'
+            '            shell.shortcut.register("lock", "Lock the screen", () => root.lock("manual"));\n'
             '            shell.ipc.handle("lock", () => {\n'
             '                const reply = root.lock("manual");\n'
             '                root.submit("stand-in");\n'

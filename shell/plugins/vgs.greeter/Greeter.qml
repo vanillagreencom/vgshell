@@ -171,11 +171,11 @@ Item {
         }
         const user = userName();
         if (user === "") {
-            say("An account is required", true);
+            say("Enter an account name", true);
             return;
         }
         if (chosenSession === null || !chosenSession.available) {
-            say("An available session is required", true);
+            say("Choose a desktop that is installed", true);
             return;
         }
         pending = field.text.length > 0 ? field.text : null;
@@ -463,7 +463,7 @@ Item {
 
         IconButton {
             iconName: "moon"
-            label: "Suspend"
+            label: "Sleep"
             onClicked: Quickshell.execDetached(["systemctl", "suspend"])
         }
         IconButton {

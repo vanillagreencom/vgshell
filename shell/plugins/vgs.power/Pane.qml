@@ -27,8 +27,8 @@ FocusScope {
     readonly property var wakeBlocker: wakeBlock === null ? null : wakeBlock[0]
     readonly property var displayWake: shell === null ? { keyPress: "unreadable", pointerMovement: "unreadable" } : shell.hyprland.displayWake
     readonly property var displayWakeRows: [
-        { label: "Key press wake", state: displayWake.keyPress, path: "misc.key_press_enables_dpms" },
-        { label: "Pointer movement wake", state: displayWake.pointerMovement, path: "misc.mouse_move_enables_dpms" }
+        { label: "Wake by key", state: displayWake.keyPress, path: "misc.key_press_enables_dpms" },
+        { label: "Wake by mouse", state: displayWake.pointerMovement, path: "misc.mouse_move_enables_dpms" }
     ]
     readonly property string profilesService: "org.freedesktop.UPower.PowerProfiles"
     readonly property bool profilesMissing: shell !== null && shell.requirements.missing.indexOf(profilesService) !== -1
@@ -128,13 +128,13 @@ FocusScope {
 
     function installProfiles() {
         const reply = shell.requirements.offer([profilesService]);
-        problem = reply === "ok" || reply === "satisfied" ? "" : "VGS could not open the install for the power profiles service.";
+        problem = reply === "ok" || reply === "satisfied" ? "" : "VGS could not open the setup for power profiles.";
         if (problem !== "") console.warn("power pane: requirements " + reply);
     }
 
     function allowDiskSleep() {
         const reply = shell.ipc.call("disk-sleep", "");
-        problem = reply === "ok" || reply === "satisfied" ? "" : "VGS could not open the disk sleep setup.";
+        problem = reply === "ok" || reply === "satisfied" ? "" : "VGS could not open the setup for disk sleep.";
         if (problem !== "") console.warn("power pane: disk sleep " + reply);
     }
 
@@ -457,7 +457,7 @@ FocusScope {
                     width: parent.width
                     inline: true
                     visible: root.showWakeSources
-                    label: "Wake sources"
+                    label: "Wake devices"
                     setupBlock: root.wakeRow?.action?.offered ? null : root.wakeBlock
                     setupEditor: wakeReading
                     info: root.wakeRow?.info ?? ""

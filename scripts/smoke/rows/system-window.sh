@@ -15,7 +15,7 @@
 # one and a group with no section left losing its heading; the window read
 # as every application window is (app_window_rows,
 # scripts/smoke/app-window.sh); its edges within one pixel; and a keyboard
-# path from SUPER+COMMA to every step and back out. Shell & Plugins hands
+# path from SUPER+COMMA to every step and back out. Plugins hands
 # the Settings summon command to a
 # stand-in vgshell in the shell's own PATH directory, which records its argv
 # and runs nothing.
@@ -259,10 +259,10 @@ expect_poll "the Hyprland layer binds SUPER+COMMA to the System shortcut" '[[64,
 # `{}` with nothing remembered opens the first section, with the keyboard
 # in the sidebar's search field.
 expect "the IPC opens the System window" ok ipc shell summon window vgs.system '{}'
-expect_poll "the sidebar lists exactly the enabled sections under their groups in order" '[["Connectivity","Fixtures"],["Pane Net","Pane Alt","Pane","Shell & Plugins"]]' sys_sidebar
+expect_poll "the sidebar lists exactly the enabled sections under their groups in order" '[["Connectivity","Fixtures"],["Pane Net","Pane Alt","Pane","Plugins"]]' sys_sidebar
 expect_poll "{} with nothing remembered mounts the first section" '["acme.pane-net"]' window_panes
 expect "the first section receives an empty payload" '"{}"' sys_payload acme.pane-net
-expect_poll "{} opens with the keyboard in the search field" "Search sections" sys_focus
+expect_poll "{} opens with the keyboard in the search field" "Search pages" sys_focus
 expect "a section with no bar widget offers no Show in bar" false sys_switch
 geometry expect_poll "a section taller than the room grows the page, which scrolls it" fits sys_pane_fits acme.pane-net
 app_window_rows "System Settings" vgs.system
@@ -276,7 +276,7 @@ expect "the deep-linked section receives the payload without pane" '"{\"from\":\
 expect_poll "the deep link puts the keyboard in the section" "Pane edit" sys_focus
 expect "the sidebar selects the deep-linked section" 1 sys_current
 expect "an unknown id answers ok" ok ipc shell summon window vgs.system '{"pane":"acme.nope"}'
-expect_poll "an unknown id shows a plain notice" '"That section is not available."' sys_read notice
+expect_poll "an unknown id shows a plain notice" '"That page is not available."' sys_read notice
 expect "an unknown id keeps the section shown last" '["acme.pane-alt"]' window_panes
 
 # The plugin's own IPC: open shows a section and keeps an open window
@@ -360,7 +360,7 @@ import json, sys
 def norm(c):
     c = str(c).strip("\"").lower()
     return "#" + c[3:] if len(c) == 9 and c.startswith("#ff") else c
-names = {"Pane Net", "Pane Alt", "Pane", "Shell & Plugins"}
+names = {"Pane Net", "Pane Alt", "Pane", "Plugins"}
 want = norm(sys.argv[1])
 print(json.dumps(sorted(r["text"] for r in json.load(sys.stdin) if r["role"] == "item" and r["text"] in names and norm(r["color"]) == want)))' "$accent"
 }
@@ -386,7 +386,7 @@ fi
 # stays on Pane.
 expect "Pane is selected before another section joins" 2 sys_current
 expect "enabling Pane Off while the window is open is allowed" ok ipc shell setPluginEnabled acme.pane-off true
-expect_poll "Pane Off joins the sidebar before Pane Alt" '[["Connectivity","Fixtures"],["Pane Net","Pane Off","Pane Alt","Pane","Shell & Plugins"]]' sys_sidebar
+expect_poll "Pane Off joins the sidebar before Pane Alt" '[["Connectivity","Fixtures"],["Pane Net","Pane Off","Pane Alt","Pane","Plugins"]]' sys_sidebar
 expect_poll "the selection stays on Pane as Pane Off joins" 3 sys_current
 expect "disabling Pane Off again is allowed" ok ipc shell setPluginEnabled acme.pane-off false
 expect_poll "the selection stays on Pane as Pane Off leaves" 2 sys_current
@@ -481,16 +481,16 @@ geometry expect_poll "the sidebar, the rule and the detail share their edges wit
 expect "showing Pane Alt before it is disabled is allowed" ok ipc smoke invokeInstance window vgs.system enterPane acme.pane-alt
 expect_poll "Pane Alt is mounted before it is disabled" '["acme.pane-alt"]' window_panes
 expect "disabling the shown section is allowed" ok ipc shell setPluginEnabled acme.pane-alt false
-expect_poll "the sidebar lists exactly the sections still enabled" '[["Connectivity","Fixtures"],["Pane Net","Pane","Shell & Plugins"]]' sys_sidebar
+expect_poll "the sidebar lists exactly the sections still enabled" '[["Connectivity","Fixtures"],["Pane Net","Pane","Plugins"]]' sys_sidebar
 expect_poll "disabling the shown section mounts the first section left in its place" '["acme.pane-net"]' window_panes
 expect_poll "the window shows the first section left" '"acme.pane-net"' sys_read paneId
 expect_poll "the window names the section that left" '"Pane Alt is no longer enabled."' sys_read notice
 expect "disabling Pane Net, the last of its group, is allowed" ok ipc shell setPluginEnabled acme.pane-net false
-expect_poll "an emptied group leaves the sidebar" '[["Fixtures"],["Pane","Shell & Plugins"]]' sys_sidebar
+expect_poll "an emptied group leaves the sidebar" '[["Fixtures"],["Pane","Plugins"]]' sys_sidebar
 expect_poll "the window shows the first section left again" '["acme.pane"]' window_panes
 expect "enabling Pane Alt again is allowed" ok ipc shell setPluginEnabled acme.pane-alt true
 expect "enabling Pane Net again is allowed" ok ipc shell setPluginEnabled acme.pane-net true
-expect_poll "Pane Alt and Pane Net return to the sidebar" '[["Connectivity","Fixtures"],["Pane Net","Pane Alt","Pane","Shell & Plugins"]]' sys_sidebar
+expect_poll "Pane Alt and Pane Net return to the sidebar" '[["Connectivity","Fixtures"],["Pane Net","Pane Alt","Pane","Plugins"]]' sys_sidebar
 expect "the returning sections leave the shown section mounted" '["acme.pane"]' window_panes
 
 # A payload open() refuses closes the window.
@@ -512,7 +512,7 @@ expect_poll "hiding the System window drops the mounted section" '[]' window_pan
 # Return enters and mounts; Escape leaves the section for the search
 # field; typed text filters, and Down from its reset selects a middle
 # match; Right at the end of the query enters; Ctrl+End and Return on
-# Shell & Plugins open Settings, which Right never does; Escape clears a
+# Plugins open Settings, which Right never does; Escape clears a
 # query, then closes the window.
 # wtype types with keycodes of its own, which a bind resolves only by
 # keysym, so the row turns that on
@@ -524,7 +524,7 @@ rest_pointer || fail "moving the pointer off the System window failed"
 press_system || fail "typing SUPER+COMMA failed"
 expect_poll "SUPER+COMMA opens the System window" 1 window_count "System Settings"
 expect_poll "SUPER+COMMA opens the section shown last" '["acme.pane"]' window_panes
-expect_poll "the keyboard starts in the search field" "Search sections" sys_focus
+expect_poll "the keyboard starts in the search field" "Search pages" sys_focus
 expect "the selection starts on the shown section" 2 sys_current
 type_keys -k Up || fail "typing Up in the System search failed"
 expect_poll "Up moves the selection to Pane Alt" 1 sys_current
@@ -533,12 +533,12 @@ type_keys -k Return || fail "typing Return in the System search failed"
 expect_poll "Return mounts the selected section in place of the shown one" '["acme.pane-alt"]' window_panes
 expect_poll "Return puts the keyboard in the section" "Pane edit" sys_focus
 type_keys -k Escape || fail "typing Escape in the section failed"
-expect_poll "Escape in the section returns the keyboard to the search field" "Search sections" sys_focus
+expect_poll "Escape in the section returns the keyboard to the search field" "Search pages" sys_focus
 expect "Escape in the section keeps it mounted" '["acme.pane-alt"]' window_panes
 type_keys net || fail "typing a query into the System search failed"
-expect_poll "typing filters the sections" '[["Connectivity"],["Pane Net","Shell & Plugins"]]' sys_sidebar
+expect_poll "typing filters the sections" '[["Connectivity"],["Pane Net","Plugins"]]' sys_sidebar
 type_keys -k BackSpace -k BackSpace -k BackSpace pane || fail "typing a wider query failed"
-expect_poll "a query every section matches lists them all" '[["Connectivity","Fixtures"],["Pane Net","Pane Alt","Pane","Shell & Plugins"]]' sys_sidebar
+expect_poll "a query every section matches lists them all" '[["Connectivity","Fixtures"],["Pane Net","Pane Alt","Pane","Plugins"]]' sys_sidebar
 expect_poll "a new query selects its first match" 0 sys_current
 type_keys -k Down -k Down || fail "typing Down in the System search failed"
 expect_poll "Down from the first match selects a middle row" 2 sys_current
@@ -555,11 +555,11 @@ expect_poll "Right at the end of the query enters the selected section" '["acme.
 type_keys -k Escape || fail "typing Escape in the right-entered section failed"
 expect_poll "Escape returns the keyboard to the search field again" "pane" sys_focus
 type_keys -M ctrl -k End -m ctrl || fail "typing Ctrl+End in the System search failed"
-expect_poll "Ctrl+End selects Shell & Plugins" 3 sys_current
-type_keys -k Right -k Return || fail "typing Right and Return on Shell & Plugins failed"
-expect_poll "Return on Shell & Plugins alone hands vgshell the Settings summon, Right before it none" '[["ipc", "call", "shell", "summon", "window", "vgs.settings", "{}"]]' sys_calls_all
+expect_poll "Ctrl+End selects Plugins" 3 sys_current
+type_keys -k Right -k Return || fail "typing Right and Return on Plugins failed"
+expect_poll "Return on Plugins alone hands vgshell the Settings summon, Right before it none" '[["ipc", "call", "shell", "summon", "window", "vgs.settings", "{}"]]' sys_calls_all
 type_keys zz || fail "typing into the System search failed"
-expect_poll "typing filters every section out" '[[],["Shell & Plugins"]]' sys_sidebar
+expect_poll "typing filters every section out" '[[],["Plugins"]]' sys_sidebar
 type_keys -k Escape || fail "typing Escape in the System search failed"
 expect_poll "Escape with a query clears it" '""' sys_search
 expect "Escape with a query keeps the window open" 1 window_count "System Settings"
@@ -602,11 +602,11 @@ rescan "rescan after adding the stale-list copy answers ok"
 expect_poll "the stale-list copy is discovered" False plugin_enabled acme.system-stale
 expect "enabling the stale-list copy is allowed" ok ipc shell setPluginEnabled acme.system-stale true
 expect "the stale-list copy opens" ok ipc shell summon window acme.system-stale '{}'
-expect_poll "the stale-list copy lists the enabled sections when it opens" '[["Connectivity","Fixtures"],["Pane Net","Pane Alt","Pane","Shell & Plugins"]]' sys_sidebar acme.system-stale
+expect_poll "the stale-list copy lists the enabled sections when it opens" '[["Connectivity","Fixtures"],["Pane Net","Pane Alt","Pane","Plugins"]]' sys_sidebar acme.system-stale
 expect_poll "control: the copy's window is titled with its own name" 1 window_count "System Copy"
 expect "control: no window titled System Settings is open beside the copy" 0 window_count "System Settings"
 expect "disabling Pane Alt under the stale-list copy is allowed" ok ipc shell setPluginEnabled acme.pane-alt false
-expect_poll "control: a sidebar that keeps its first list still lists the disabled section" '[["Connectivity","Fixtures"],["Pane Net","Pane Alt","Pane","Shell & Plugins"]]' sys_sidebar acme.system-stale
+expect_poll "control: a sidebar that keeps its first list still lists the disabled section" '[["Connectivity","Fixtures"],["Pane Net","Pane Alt","Pane","Plugins"]]' sys_sidebar acme.system-stale
 expect "hiding the stale-list copy is allowed" ok ipc shell hide window acme.system-stale
 expect "disabling the stale-list copy is allowed" ok ipc shell setPluginEnabled acme.system-stale false
 sys_release_window_control || { fail "the stale-list control cannot be released"; return 1; }

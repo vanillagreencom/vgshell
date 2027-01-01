@@ -39,8 +39,8 @@ GroupList {
     }
 
     SourceSwitch {
-        label: "Override Hyprland shadows"
-        info: "Off keeps the shadows from your Hyprland config, even when VGlass is on."
+        label: "Set shadows here"
+        info: "When off, shadows follow your Hyprland config."
         visible: root.mode === "custom" || root.mode === "hyprland"
         onMode: "custom"
         offMode: "hyprland"

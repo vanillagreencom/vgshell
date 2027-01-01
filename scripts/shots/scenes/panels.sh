@@ -96,23 +96,28 @@ themes_listed_file() { ipc smoke readInstance service vgs.themes listing | py_re
 
 themes_catalog_installed() { ipc smoke readInstance service vgs.themes catalog | py_reply 'import json,sys; e=json.load(sys.stdin)["entries"] or []; print(any(x["name"] == sys.argv[1] and x["installed"] for x in e))' "$themes_installed"; }
 
-# The panel's digest: each ThemeRow's visible texts, its name, secondary
-# line, badges, action and lines, in tree order, Displayed dropped.
-themes_panel_state() { ipc smoke itemTexts panel vgs.themes ThemeRow | py_reply 'import json,sys; print(json.dumps([[t for t in row if t != "Displayed"] for row in json.load(sys.stdin)], ensure_ascii=False))'; }
+# The badge of the displayed theme's rows in the captured tree.
+themes_panel_badge() {
+  if tree_has shell/plugins/vgs.themes/ThemeRow.qml 'text: "In use"'; then echo "In use"; else echo Displayed; fi
+}
 
-# `ok` when the rows that draw Displayed are exactly the rows named after
+# The panel's digest: each ThemeRow's visible texts, its name, secondary
+# line, badges, action and lines, in tree order, themes_panel_badge dropped.
+themes_panel_state() { ipc smoke itemTexts panel vgs.themes ThemeRow | py_reply 'import json,sys; print(json.dumps([[t for t in row if t != sys.argv[1]] for row in json.load(sys.stdin)], ensure_ascii=False))' "$(themes_panel_badge)"; }
+
+# `ok` when the rows that draw themes_panel_badge are exactly the rows named after
 # the published theme, at least one; else the names of the rows that do.
 themes_panel_displayed() {
   local name
   name="$(ipc smoke themeName)" || return 1
   ipc smoke itemTexts panel vgs.themes ThemeRow | py_reply 'import json,sys
 rows = [r for r in json.load(sys.stdin) if r]
-shown = [r[0] for r in rows if "Displayed" in r]
-print("ok" if shown and shown == [r[0] for r in rows if r[0] == sys.argv[1]] else "displayed=" + json.dumps(shown))' "$name"
+shown = [r[0] for r in rows if sys.argv[2] in r]
+print("ok" if shown and shown == [r[0] for r in rows if r[0] == sys.argv[1]] else "displayed=" + json.dumps(shown))' "$name" "$(themes_panel_badge)"
 }
 
 # `ok` once the panel lists its catalog, reads the theme file unmodified
-# and marks the published theme's rows Displayed; else what it lacks.
+# and marks the published theme's rows with themes_panel_badge; else what it lacks.
 themes_panel_settled() {
   local listed file
   listed="$(themes_panel_listed)" || return 1
@@ -138,7 +143,7 @@ themes_panel_compare() {
     fi
   else
     expect_poll "the themes panel shows the same rows, badges and messages as the ${themes_panel_first[$2]} pass at its $2 ($1)" "${themes_panel_reference[$2]}" themes_panel_state
-    expect "the themes panel marks the published theme's rows Displayed at its $2 ($1)" ok themes_panel_displayed
+    expect "the themes panel marks the published theme's rows in use at its $2 ($1)" ok themes_panel_displayed
   fi
 }
 

@@ -121,7 +121,7 @@ FocusScope {
         if (busy || offer !== null || card === null) return;
         problem = "";
         if (card.state !== "ok") {
-            problem = card.label + " is unavailable. " + BrowserLogic.reasonText(card.reason);
+            problem = card.label + " cannot be used. " + BrowserLogic.reasonText(card.reason);
             return;
         }
 
@@ -430,9 +430,9 @@ FocusScope {
         Repeater {
             model: [
                 root.problem,
-                root.listReason === "" ? "" : "The theme list is unavailable. " + BrowserLogic.reasonText(root.listReason),
-                root.catalogReason === "" ? "" : "The catalog is unavailable. " + BrowserLogic.reasonText(root.catalogReason),
-                root.imagesReason === "" ? "" : "The image list is unavailable. " + BrowserLogic.reasonText(root.imagesReason)
+                root.listReason === "" ? "" : "VGS could not load your themes. " + BrowserLogic.reasonText(root.listReason),
+                root.catalogReason === "" ? "" : "VGS could not load the list of new themes. " + BrowserLogic.reasonText(root.catalogReason),
+                root.imagesReason === "" ? "" : "VGS could not load the wallpapers. " + BrowserLogic.reasonText(root.imagesReason)
             ].filter(line => line !== "")
             // A failure reads by its mark, not by its colour, on a solid
             // plate of the theme's surface that no wallpaper reaches, so
@@ -499,7 +499,7 @@ FocusScope {
         visible: root.offer !== null
         busy: root.job !== null && root.job.step === "download"
         title: root.offer === null ? "" : "Download wallpapers for " + root.offer.label + " (" + BrowserLogic.sizeText(root.offer.imagery.size) + ")?"
-        message: root.offer === null ? "" : root.offer.label + " is applied without its wallpapers."
+        message: root.offer === null ? "" : root.offer.label + " is on, without its wallpapers."
         actions: [
             { label: "Download", role: "accept" },
             { label: "Not now", role: "cancel" }

@@ -320,15 +320,15 @@ disp_scrim_matches() {
 # even when the viewport clips it, so reveal it before sampling its point.
 disp_sidebar_point() {
   local scroll box
-  scroll="$(ipc smoke revealText window vgs.system ContentRow 'Shell & Plugins')" || return 1
+  scroll="$(ipc smoke revealText window vgs.system ContentRow 'Plugins')" || return 1
   [[ $scroll =~ ^[0-9.]+$ ]] || { printf 'displays: cannot reveal sidebar footer: %s\n' "$scroll" >&2; return 1; }
-  box="$(ipc smoke windowGeometry window vgs.system ContentRow 'Shell & Plugins')" || return 1
+  box="$(ipc smoke windowGeometry window vgs.system ContentRow 'Plugins')" || return 1
   at_centre "window:System Settings" "$box"
 }
 disp_sidebar_hover() {
   hover "$((disp_bg_x+1))" "$disp_bg_y" >/dev/null &&
     hover "$disp_bg_x" "$disp_bg_y" >/dev/null &&
-    control_hovered window vgs.system ContentRow 'Shell & Plugins'
+    control_hovered window vgs.system ContentRow 'Plugins'
 }
 read -r disp_bg_x disp_bg_y < <(disp_sidebar_point) || { fail "the sidebar footer has no point before the trial"; return 1; }
 disp_sidebar_before="$failures"
@@ -350,7 +350,7 @@ for disp_layout in PaneLayout PaneNotModal PaneNotCentered PaneVrrOutside PaneNo
     hover "$disp_bg_x" "$disp_bg_y" || fail "hovering behind the trial failed"
     disp_scrim_hovered() { disp_modal_read PaneLayout | py_reply 'import json,sys; print(json.load(sys.stdin).get("scrimHovered") is True)'; }
     expect_poll "the scrim takes background hover" True disp_scrim_hovered
-    expect "the Settings sidebar does not take hover through the scrim" false control_hovered window vgs.system ContentRow 'Shell & Plugins'
+    expect "the Settings sidebar does not take hover through the scrim" false control_hovered window vgs.system ContentRow 'Plugins'
     click "$disp_bg_x" "$disp_bg_y" || fail "clicking the trial scrim failed"
     expect "clicking the trial scrim does not activate the sidebar" 0 window_count Plugins
     expect "clicking the trial scrim calls neither Keep nor Revert" 0 ipc smoke popupRead displays-layout-PaneLayout trialActionCalls

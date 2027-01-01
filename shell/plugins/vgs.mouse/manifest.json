@@ -4,7 +4,7 @@
   "name": "Mouse",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Set pointer and touchpad behavior.",
+  "description": "Change how your mouse and touchpad work.",
   "license": "MIT",
   "icon": "mouse-pointer",
   "kinds": ["service", "bar-widget", "panel", "pane"],
@@ -26,10 +26,10 @@
     "touchpadEnabled": true
   },
   "schema": {
-    "sensitivity": { "page": "vgs.mouse", "type": "number", "label": "Pointer speed", "info": "0 keeps the default speed.", "min": -1, "max": 1, "step": 0.05, "group": "Pointer" },
+    "sensitivity": { "page": "vgs.mouse", "type": "number", "label": "Pointer speed", "min": -1, "max": 1, "step": 0.05, "group": "Pointer" },
     "accelProfile": { "page": "vgs.mouse", "type": "enum", "label": "Acceleration", "info": "Adaptive increases pointer speed when you move it faster.\nFlat keeps the same speed.", "options": [{ "value": "adaptive", "label": "Adaptive" }, { "value": "flat", "label": "Flat" }], "group": "Pointer" },
     "naturalScroll": { "page": "vgs.mouse", "type": "boolean", "label": "Natural scroll", "group": "Pointer" },
-    "leftHanded": { "page": "vgs.mouse", "type": "boolean", "label": "Left-handed", "info": "Swaps the left and right buttons.", "group": "Pointer" },
+    "leftHanded": { "page": "vgs.mouse", "type": "boolean", "label": "Left-handed", "group": "Pointer" },
     "scrollFactor": { "page": "vgs.mouse", "type": "number", "label": "Scroll speed", "min": 0, "max": 2, "step": 0.05, "unit": "×", "group": "Pointer" },
     "tapToClick": { "page": "vgs.mouse", "type": "boolean", "label": "Tap to click", "group": "Touchpad" },
     "touchpadNaturalScroll": { "page": "vgs.mouse", "type": "boolean", "label": "Natural scroll", "group": "Touchpad" },

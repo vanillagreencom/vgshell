@@ -30,7 +30,7 @@ Item {
         for (const view of BrowserLogic.VIEWS)
             shell.shortcut.register(view.name, view.description, () => root.summon(view.name));
         shell.shortcut.register("panel", "Themes panel", () => root.togglePanel());
-        shell.shortcut.register("gaps", "Window gaps on or off", () => root.toggleGaps());
+        shell.shortcut.register("gaps", "Space between windows on or off", () => root.toggleGaps());
         shell.ipc.handle("gaps", () => root.toggleGaps());
         shell.ipc.handle("browser-data", revision => revision === String(root.dataRevision) ? "" : root.dataText);
         shell.ipc.handle("open-browser-view", key => { root.openView(key); return "ok"; });

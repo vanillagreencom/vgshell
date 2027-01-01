@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The Browser theming row of vgs.themes, shell/plugins/vgs.themes/SetupLogic.js,
+// The Browser theme row of vgs.themes, shell/plugins/vgs.themes/SetupLogic.js,
 // under node: each state `vgshell theme setup --json` reports for the chromium
 // target reads as its row, only a missing writer offers the Install browser
 // theming action, a tree that ships no chromium setup reads as not
@@ -36,15 +36,15 @@ const wiringReport = rows => JSON.stringify({ home: "/home/alice", setups: [], w
 const ROWS = [
     ["the writer installed", report("done"), 0, { tone: "ok", text: "Installed" }],
     ["a browser without the writer", report("absent"), 0, { tone: "info", text: "Browser themes are not installed", action: true }],
-    ["no browser", report("not-detected"), 0, { tone: "info", text: "No Chromium-family browser found", available: false, hint: true }],
-    ["a failed report", report("done"), 1, { tone: "info", text: "Browser theme setup could not be checked. Open Plugins to check Themes.", available: false, hint: true }],
-    ["a report that did not start", report("done"), null, { tone: "info", text: "Browser theme setup could not be checked. Open Plugins to check Themes.", available: false, hint: true }],
-    ["a report killed by a signal, whose code is no exit code", "", -1, { tone: "info", text: "Browser theme setup could not be checked. Open Plugins to check Themes.", available: false, hint: true }],
-    ["no JSON", "setup=chromium\n", 0, { tone: "info", text: "Browser theme setup could not be checked. Open Plugins to check Themes.", available: false, hint: true }],
-    ["no setups list", "{}\n", 0, { tone: "info", text: "Browser theme setup could not be checked. Open Plugins to check Themes.", available: false, hint: true }],
-    ["no chromium row", JSON.stringify({ setups: [{ name: "other", app: "Other", setup: "other-writer", state: "done" }] }), 0, { tone: "info", text: "This version of VGS does not support browser themes", available: false, hint: true }],
+    ["no browser", report("not-detected"), 0, { tone: "info", text: "No browser found that can use themes", available: false, hint: true }],
+    ["a failed report", report("done"), 1, { tone: "info", text: "VGS could not check the themes for your browser.", available: false, hint: true }],
+    ["a report that did not start", report("done"), null, { tone: "info", text: "VGS could not check the themes for your browser.", available: false, hint: true }],
+    ["a report killed by a signal, whose code is no exit code", "", -1, { tone: "info", text: "VGS could not check the themes for your browser.", available: false, hint: true }],
+    ["no JSON", "setup=chromium\n", 0, { tone: "info", text: "VGS could not check the themes for your browser.", available: false, hint: true }],
+    ["no setups list", "{}\n", 0, { tone: "info", text: "VGS could not check the themes for your browser.", available: false, hint: true }],
+    ["no chromium row", JSON.stringify({ setups: [{ name: "other", app: "Other", setup: "other-writer", state: "done" }] }), 0, { tone: "info", text: "This version of VGS cannot put themes in your browser", available: false, hint: true }],
     ["another target's row after chromium's", JSON.stringify({ setups: [{ name: "chromium", app: "C", setup: "vgshell-browser-policy", state: "done" }, { name: "other", app: "Other", setup: "other-writer", state: "absent" }] }), 0, { tone: "ok", text: "Installed" }],
-    ["an unknown state", report("maybe"), 0, { tone: "info", text: "Browser theme setup could not be checked. Open Plugins to check Themes.", available: false, hint: true }]
+    ["an unknown state", report("maybe"), 0, { tone: "info", text: "VGS could not check the themes for your browser.", available: false, hint: true }]
 ];
 
 // VALUE with its hint read as whether it carries one.
@@ -58,7 +58,7 @@ verify(load(file));
 const WIRING_ROWS = [
     ...["no Oh My Posh init line", "dynamic Oh My Posh init form", "complex Oh My Posh init form"].map(reason => [
         "a disconnected prompt names its cause", wiringReport([{ name: "oh-my-posh", app: "Oh My Posh", file: "/home/alice/.bashrc", line: null, state: "not-wired", reason }]), 0,
-        [{ label: "Oh My Posh", value: "absent", hint: "~/.bashrc: not wired: " + reason }]
+        [{ label: "Oh My Posh", value: "absent", hint: "~/.bashrc: VGS did not change this file: " + reason }]
     ]),
     ...[undefined, null, "", 1].map(reason => ["a disconnected row needs a reason", wiringReport([
         { name: "oh-my-posh", app: "Oh My Posh", file: "/home/alice/.bashrc", line: null, state: "not-wired", reason }
@@ -389,7 +389,7 @@ for (const [label, text, code, want] of ROWS) {
     const value = JSON.parse(JSON.stringify(logic.browserTheming(text, code)));
     assert.equal(pluginLogic.statusWrite(judged.manifest, {}, "browserTheming", value).ok, true, "the core publishes the row of " + label);
     const row = pluginLogic.statusRows(judged.manifest, { browserTheming: value })[0];
-    same(row.action, { label: "Install browser theming", icon: "", tone: "", offered: want.action === true, tui: want.action === true ? "browser-policy" : "" }, "the action of " + label);
+    same(row.action, { label: "Turn on", icon: "", tone: "", offered: want.action === true, tui: want.action === true ? "browser-policy" : "" }, "the action of " + label);
 }
 for (const [label, text, code, want] of WIRING_ROWS) {
     if (want === null) continue;

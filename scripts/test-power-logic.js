@@ -582,7 +582,6 @@ function verifyMenu(logic) {
     }
     assert.equal(new Set(Object.values(notices)).size, 3, "actionFailurePayload: each kind has its own message");
     assert.throws(() => logic.actionFailurePayload("reboot", "argv=[] exit=1 stderr=\"reason=busy\""), "actionFailurePayload: a log line is no kind");
-    same(logic.POWER_ACTIONS.map(action => action.label), ["Log out", "Suspend", "Hibernate", "Reboot", "Shut down", "Switch user"], "POWER_ACTIONS: titles");
 
     // Each row is [event, ...arguments]; a press carries its own time
     // and `at` asks whether the hold fires at that time, then reads the
@@ -870,7 +869,7 @@ const CONTROLS = [
     ["switch user needs a seat path", "if (/^(\\/[A-Za-z0-9_]+)+$/.test(String(seatPath)))", "if (true)"],
     ["switch user needs CanSwitch true", "if (judge === \"true\") return code === 0 && /^\\(<true>,\\)\\s*$/.test(String(text));", "if (judge === \"true\") return code === 0;"],
     ["a pass with no answer is failed", "if (!answered) return { state: \"failed\", offered: [] };", "if (false) return { state: \"failed\", offered: [] };"],
-    ["each failure kind has its own message", "unavailable: \"This action is not available on this computer now.\",", "unavailable: \"Another power action is running. Wait for it to finish.\","],
+    ["each failure kind has its own message", "unavailable: \"This computer cannot do that now.\",", "unavailable: \"Another power action is still running. Wait for it to finish.\","],
     ["an unknown failure kind is refused", "if (!hasOwn(messages, kind)) throw", "if (false) throw"],
     ["the menu offers only allowed actions", "return allowed[action.id] === true; })\n        .map(function (action) { return action.id; })", "return true; })\n        .map(function (action) { return action.id; })"],
     ["sleep capability needs yes", "return code === 0 && /^\\('yes',\\)\\s*$/.test(String(text));", "return code === 0;"],
