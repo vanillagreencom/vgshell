@@ -752,6 +752,106 @@ function verifyWindowMapping(compositorSource, verbose) {
 const compositorSource = fs.readFileSync(path.join(__dirname, "..", "shell", "Core", "Compositor.qml"), "utf8");
 verifyWindowMapping(compositorSource, true);
 {
+    const entries = [
+        { id: "btop", runInTerminal: true, command: ["btop"] },
+        { id: "files", runInTerminal: false, command: ["kitten"] },
+        { id: "monitor", runInTerminal: true, command: ["/opt/monitor"] }
+    ];
+    const rows = [
+        ["early empty sample", [], entries, ""],
+        ["program with terminal helpers", ["/usr/bin/kitten", "/usr/bin/btop", "/usr/bin/kitten"], entries, "btop"],
+        ["a program started inside a shell is below the direct child", ["/usr/bin/bash"], entries, ""],
+        ["two matching children with the same executable", ["/usr/bin/btop", "/usr/bin/btop"], entries, ""],
+        ["two different programs", ["/usr/bin/btop", "/opt/monitor"], entries, ""],
+        ["an absolute desktop command matches its path", ["/opt/monitor"], entries, "monitor"],
+        ["an absolute desktop command elsewhere does not match", ["/usr/bin/monitor"], entries, ""],
+        ["one executable claimed by two desktop entries", ["/usr/bin/btop"], entries.concat({ id: "alternate", runInTerminal: true, command: ["btop"] }), ""],
+        ["one of the child executables was unreadable", ["/usr/bin/btop", null], entries, ""],
+        ["the terminal owner could not be read", null, entries, ""]
+    ];
+    for (const [name, children, apps, want] of rows)
+        check("terminal program: " + name, ctx.terminalProgram?.(children, apps), want);
+    const parents = [{ pid: 41 }, { pid: 42 }];
+    for (const [name, result, want] of [
+        ["separate parent groups and spaces in paths", "  42 /usr/bin/kitten\n 41 /opt/App Tools/monitor\n 42 /usr/bin/btop\n",
+            [[41, ["/opt/App Tools/monitor"]], [42, ["/usr/bin/kitten", "/usr/bin/btop"]]]],
+        ["a child has no readable executable", "  41 -\n", [[41, ["-"]], [42, []]]],
+        ["an unrelated parent cannot enter a batch", "  43 /usr/bin/btop\n", []],
+        ["truncated data cannot establish uniqueness", "  41 /usr/bin/btop\n  41", []]
+    ]) check("terminal child read: " + name, Array.from(ctx.terminalChildPaths(parents, result)), want);
+}
+
+function verifyTerminalBatch(source) {
+    const requests = [], draws = [];
+    let starts = 0;
+    const normal = { id: "btop", runInTerminal: true, command: ["btop"] };
+    const saved = { id: "inspect", noDisplay: true, runInTerminal: true, command: ["inspect"] };
+    const owner = {
+        Dispatch: ctx, terminalObserver: null, terminalWindows: new Map(), terminalSharedOwners: new Set(),
+        terminalReading: false, inputExecutables: [{ address: "0xa", pid: 41, class: "kitty" }],
+        desktopApplications: { values: [normal] },
+        DesktopEntries: {
+            heuristicLookup: name => name === "kitty" ? { categories: ["TerminalEmulator"] } : null,
+            byId: id => id === saved.id ? saved : null
+        },
+        terminalSettle: {
+            running: false,
+            start() { starts++; this.running = true; },
+            stop() { this.running = false; }
+        },
+        terminalReader: { item: { read(argv, action) { requests.push({ argv, action }); } } },
+        deliver: (callback, value) => callback(value)
+    };
+    vm.runInNewContext(qmlMethods(source, ["watchTerminalPrograms", "trackTerminalWindows", "readTerminalPrograms",
+        "finishTerminalPrograms", "terminalProgramEntries", "forgetTerminalWindow", "publishTerminalPrograms"]), owner);
+    const watch = () => owner.watchTerminalPrograms(value => draws.push(value), () => [saved.id]);
+    const tick = () => { owner.terminalSettle.running = false; owner.readTerminalPrograms(); };
+    const startup = owner.inputExecutables[0];
+    const later = { address: "0xb", pid: 42, class: "kitty" };
+    const duplicate = { address: "0xc", pid: 42, class: "kitty" };
+    const release = watch();
+    owner.trackTerminalWindows([startup, later, duplicate]);
+    check("terminal opens and startup share one settling timer", starts, 1);
+    tick();
+    const first = requests.shift();
+    check("terminal batch asks ps once and leaves shared owners alone", first?.argv, ["ps", "-ww", "--ppid", "41", "-o", "ppid=,exe="]);
+    owner.finishTerminalPrograms(first.action, "41 /usr/bin/kitten\n41 /usr/bin/btop\n");
+    check("one startup result and two conservative no-matches are published", draws.at(-1),
+        [{ address: "0xa", pid: 41, entry: "btop" }, { address: "0xb", pid: 42, entry: "" }, { address: "0xc", pid: 42, entry: "" }]);
+    owner.trackTerminalWindows([startup, later, duplicate]);
+    tick();
+    check("a snapshot of the same windows does not retry them", requests.length, 0);
+
+    const replaced = { address: "0xd", pid: 43, class: "kitty" };
+    owner.trackTerminalWindows([startup, later, duplicate, replaced]);
+    tick();
+    const old = requests.shift();
+    owner.forgetTerminalWindow(replaced.address);
+    owner.trackTerminalWindows([startup, later, duplicate, replaced]);
+    owner.finishTerminalPrograms(old.action, "43 /usr/bin/btop\n");
+    check("a closed and reopened address rejects its prior result even with the same PID",
+        draws.at(-1).some(window => window.address === replaced.address), false);
+    tick();
+    const current = requests.shift();
+    release();
+    owner.trackTerminalWindows([startup, later, duplicate]);
+    tick();
+    check("release cancels pending reads and closes the observer", [owner.terminalWindows.size, requests.length], [0, 0]);
+
+    const releaseNext = watch();
+    tick();
+    const next = requests.shift();
+    const count = draws.length;
+    owner.finishTerminalPrograms(current.action, "43 /usr/bin/inspect\n");
+    check("a disposed observer's callback cannot finish the next observer's batch", [owner.terminalReading, draws.length], [true, count]);
+    owner.finishTerminalPrograms(next.action, "41 /usr/bin/inspect\n");
+    check("a kept NoDisplay entry can be the uniquely identified child", draws.at(-1), [{ address: "0xa", pid: 41, entry: "inspect" }]);
+    owner.forgetTerminalWindow(startup.address);
+    check("closing a published window drops the mapping", draws.at(-1), []);
+    releaseNext();
+}
+verifyTerminalBatch(compositorSource);
+{
     const pending = [], warnings = [];
     const owner = { Dispatch: ctx, Hyprland: { usingLua: true }, captureState: null, captureReset: { running: false, stop() {} },
         queue: [], windowsWaiting: [], windowsReader: { read() {} }, console: { warn: key => warnings.push(key) },

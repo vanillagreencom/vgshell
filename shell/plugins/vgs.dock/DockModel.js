@@ -1,4 +1,5 @@
 .pragma library
+.import qs.Commons 1.0 as Commons
 
 // What the dock shows and does, from plain data: which app a window belongs
 // to, the items in their order, the clicks and the menus, the list of kept
@@ -122,7 +123,9 @@ function items(state, before) {
     state.clients.forEach(client => {
         const place = client.workspace.name;
         if (!client.mapped || place.indexOf(SCRATCHPAD) === 0) return;
-        const entry = entryOf(state.index, client.class);
+        const terminal = state.terminals.get(client.address);
+        const app = terminal !== undefined && terminal.pid === client.pid ? state.index.ids.get(terminal.entry.toLowerCase()) : undefined;
+        const entry = app || entryOf(state.index, client.class);
         const key = entry === null ? "class:" + client.class.toLowerCase() : "app:" + entry.id;
         if (!groups.has(key)) groups.set(key, emptyGroup(entry, client.class));
         const group = groups.get(key);
@@ -202,8 +205,41 @@ function keptRows(list) {
     return list.filter(row => row !== null && typeof row === "object" && typeof row.name === "string" && typeof row.app === "string");
 }
 
+// Settings shows each saved slot, including an app whose desktop entry
+// has gone. Its stored name stays fixed when the user moves or renames an app.
+function keptSettingsRows(list, index) {
+    const rows = new Map();
+    const controls = new RegExp(Commons.SettingValues.CONTROL_OR_SEPARATOR.source, "g");
+    for (const row of list) {
+        const id = row.name;
+        if (rows.has(id) || !Commons.TuiArguments.valid([id])) continue;
+        const entry = index.ids.get(row.app.toLowerCase());
+        const saved = row.app.replace(controls, " ").trim() || "Unavailable app";
+        const label = entry === undefined ? saved : entry.name.replace(controls, " ").trim() || saved;
+        // PluginLogic.STATUS_LABEL_MAX bounds every Settings row label.
+        rows.set(id, { id: id, label: label.slice(0, 60), actions: ["remove"] });
+    }
+    return Array.from(rows.values());
+}
+
+function availableApps(applications, kept) {
+    const ids = new Set(kept.map(row => row.app.toLowerCase()));
+    return applications.filter(app => !ids.has(app.id.toLowerCase()));
+}
+
+// Settings draws one status row per pin (PluginLogic.STATUS_LIST_MAX).
+var KEPT_MAX = 64;
+
+function keptFull(list) {
+    return list.length >= KEPT_MAX;
+}
+
+// An existing pin needs no room. null refuses an insertion when all the
+// slots are taken, so the caller can tell the user why no write happened.
 function keep(list, app, before) {
-    if (remove(list, app).length < list.length) return list;
+    const id = app.toLowerCase();
+    if (list.some(row => row.app.toLowerCase() === id)) return list;
+    if (keptFull(list)) return null;
     let number = 1;
     while (list.some(row => row.name === "app-" + number)) number += 1;
     const row = { name: "app-" + number, app: app };

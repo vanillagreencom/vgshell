@@ -137,6 +137,7 @@ FIELDS = (
     ("schema", "*", "items", "*", "label"), ("schema", "*", "items", "*", "description"), ("schema", "*", "items", "*", "tooltip"), ("schema", "*", "items", "*", "placeholder"), ("schema", "*", "items", "*", "group"),
     ("schema", "*", "items", "*", "options", "*", "label"), ("schema", "*", "items", "*", "presets", "*", "label"),
     ("status", "*", "label"), ("status", "*", "group"), ("status", "*", "hint"), ("status", "*", "info"), ("status", "*", "link", "text"), ("status", "*", "action", "label"), ("status", "*", "actions", "*", "label"), ("status", "*", "aside", "label"), ("status", "*", "rowActions", "*", "label"), ("status", "*", "sourceAction", "label"),
+    ("status", "*", "limit", "hint"),
     ("status", "*", "editor", "choice"), ("status", "*", "editor", "name"), ("status", "*", "editor", "secret"),
     ("requirements", "*", "purpose"), ("requirements", "*", "dbus", "label"), ("requirements", "*", "nmVpn", "label"), ("requirements", "*", "group"),
     ("pane", "group"),
@@ -156,6 +157,7 @@ EXEMPT = (
     ("schema", "*", "searchable"),  # A choice field's search flag.
     ("schema", "*", "summary"),  # Names of item fields, never prose.
     ("status", "*", "folderProperty"),  # A row property identifier, never prose.
+    ("status", "*", "limit", "setting"),  # The backing list's setting key.
     ("glassMaterial",),  # A boolean compositor layer flag, not prose.
     ("windowMode",),  # Window placement enum: tiled or floating.
     ("schemaVersion",), ("id",), ("version",), ("license",), ("icon",), ("kinds",), ("entryPoints",),

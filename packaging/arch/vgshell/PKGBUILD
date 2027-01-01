@@ -51,6 +51,7 @@ depends=(
   'pipewire'
   'pipewire-audio'
   'playerctl'
+  'procps-ng'
   'qrencode'
   'rclone'
   'sed'

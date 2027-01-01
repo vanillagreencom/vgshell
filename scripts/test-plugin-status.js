@@ -1454,7 +1454,7 @@ for (const [label, needle, replacement] of [
 // around it; the suite must fail on every copy.
 const CONTROLS = [
     ["required steps cannot hide", 'if (entry.setup === true && statusStateHidden(value)) return false;', 'if (false) return false;'],
-    ["a status row drops its link", "link: entry.link === undefined ? null : { text: entry.link.text, url: entry.link.url },", "link: null,"],
+    ["a status row drops its link", "link: full || entry.link === undefined ? null : { text: entry.link.text, url: entry.link.url },", "link: null,"],
     ["a status row drops its declared TUI names", "declaredTuis: statusDeclaredTuis(entry),", "declaredTuis: [],"],
     ["a system step's entry is not marked", "return declared.action.system !== undefined || declared.action.undo !== undefined; }),", "return false; }),"],
     ["an undo step's entry is not marked", "return declared.action.system !== undefined || declared.action.undo !== undefined; }),", "return declared.action.system !== undefined; }),"],

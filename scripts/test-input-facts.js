@@ -354,8 +354,9 @@ function executableOwnerChecks(source) {
     const handlers = [...source.matchAll(/^        id: executable(?:Clients|Paths)\n[\s\S]*?        onReadDone: \([^\n]+\) => \{\n([\s\S]*?)^        \}/gm)];
     assert.equal(method.length, 1, "one production cache invalidator");
     assert.equal(handlers.length, 2, "both production cache readers are exercised");
-    const reads = [], paths = [];
-    const root = { inputExecutableEpoch: 1, inputExecutables: ["old"], minimizeStarted: true };
+    const reads = [], paths = [], terminalSnapshots = [];
+    const root = { inputExecutableEpoch: 1, inputExecutables: ["old"], minimizeStarted: true,
+        trackTerminalWindows: clients => terminalSnapshots.push(clients) };
     const scope = vm.createContext({ root, inputExecutableEpoch: 1, inputExecutables: root.inputExecutables,
         Dispatch: load(dispatchFile), executableClients: { read: (...args) => reads.push(args) },
         executablePaths: { read: (...args) => paths.push(args) } });
@@ -388,6 +389,8 @@ function executableOwnerChecks(source) {
     same(root.inputExecutables, [], "a client that exits or denies executable access remains unknown");
     pathsDone({ ...request, epoch: 3 }, "/usr/bin/ghostty\n", "");
     assert.equal(root.inputExecutables[0].executable, "/usr/bin/ghostty", "only the current completed batch is published");
+    same(terminalSnapshots, [[], [{ address: client.address, pid: client.pid, class: client.class, executable: "/usr/bin/ghostty" }]],
+        "terminal tracking receives only current resolved clients");
 }
 
 stateChecks(load(stateFile));

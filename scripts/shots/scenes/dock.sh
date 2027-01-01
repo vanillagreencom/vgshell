@@ -1,6 +1,7 @@
 # Sourced by scripts/sandbox-shots.sh. The dock with five kept apps and
 # two more running, as in the dock trace's dark-windows shot. The grid
 # shows the sandbox's applications without a second copy of each fixture.
+# The Dock settings use those same five kept apps.
 scene_dock_ships() { ships_plugin vgs.dock; }
 
 scene_dock_launch() {
@@ -62,6 +63,53 @@ rows = json.load(sys.stdin)
 print(bool(rows and rows[0]["appId"] == json.loads(sys.argv[1]) and rows[0]["label"].lower().startswith("fi")))' "$selected"
 }
 
+dock_settings_kept() {
+  status_row vgs.dock keptApps | py_reply '
+import json, sys
+raw = sys.stdin.read().strip()
+entry = None if raw == "absent" else json.loads(raw)
+print(" ".join(row["label"] for row in entry["value"]) if entry and entry["report"] == "reported" else "unreported")'
+}
+
+dock_settings_frame() { # MODE NAME
+  local box before="$failures"
+  take "$2" || return 1
+  [[ $failures == "$before" ]] || return 1
+  box="$(surface_box "$settings_surface")" || return 1
+  record_item "$2" "$box"
+  page_state_record "$2" "$1" vgs.dock
+}
+
+dock_shot_settings() { # MODE
+  local shot="dock-$1-settings" span top bottom scroll height before="$failures"
+  expect "Dock Settings opens" ok ipc shell summon "$settings_kind" vgs.settings '{"plugin":"vgs.dock","tab":"Settings"}'
+  expect_poll "the Dock Settings tab is shown" '"vgs.dock/Settings"' ipc smoke readInstance "$settings_kind" vgs.settings shownPage
+  expect "the page uses the default reveal mode" ok ipc smoke invokeInstance "$settings_kind" vgs.settings applySetting \
+    '{"id":"vgs.dock","key":"when","value":"until-window"}'
+  # The same scene takes the older page too, from before it had this list.
+  if tree_has shell/plugins/vgs.dock/manifest.json '"keptApps"'; then
+    expect_poll "Settings lists the five kept apps in order" "Firefox Files Ghostty Spotify VSCodium" dock_settings_kept
+  fi
+  expect_poll "the Keys section is drawn" ready dock_settings_keys
+  [[ $failures == "$before" ]] || return 1
+  span="$(ipc smoke sectionSpan "$settings_kind" vgs.settings Keys)" || return 1
+  read -r top bottom scroll height < <(py_reply 'import json, math, sys
+top, bottom, scroll, height = json.load(sys.stdin)
+print(math.floor(top), math.ceil(bottom), math.floor(scroll), math.floor(height))' <<<"$span") || return 1
+  dock_settings_frame "$1" "$shot" || return 1
+  if (( bottom > scroll + height )); then
+    span="$(ipc smoke scrollTo "$settings_kind" vgs.settings "$top")" || return 1
+    [[ $span == \[* ]] || return 1
+    dock_settings_frame "$1" "$shot-keys" || return 1
+  fi
+}
+
+dock_settings_keys() {
+  local span
+  span="$(ipc smoke sectionSpan "$settings_kind" vgs.settings Keys)" || return 1
+  if [[ $span == \[* ]]; then echo ready; else echo "$span"; fi
+}
+
 scene_dock() { # MODE
   local saved="$sandbox/dock-shot-$1.json" shot="dock-$1-windows" app pid x y pids=()
   cp -- "$home/.config/vgshell/shell.json" "$saved"
@@ -118,6 +166,8 @@ PY
     expect_poll "the grid window is gone" 0 layer_count vgs:overlay
     expect_poll "the grid glass window is gone" 0 layer_count vgs:overlay-glass
   fi
+  dock_shot_settings "$1" || fail "the Dock Settings capture failed"
+  settings_close
   for pid in "${pids[@]}"; do close_toplevel "$pid" "the dock shot releases its window" cleanup; done
   expect "the dock shot restores the user file" "" user_config_restore "$saved"
   expect "the restored configuration reloads" ok ipc shell reloadConfig

@@ -31,16 +31,21 @@ Item {
     // The last reading of Hyprland's windows and monitors.
     property var clients: []
     property var monitors: []
+    property var terminalPrograms: []
+    // A focus or title change can redraw items without a new program reading.
+    readonly property var terminals: new Map(terminalPrograms.map(window => [window.address, window]))
     // The address of the window with the focus, "" for none, and null until
     // an event or the first reading tells it.
     property var active: null
     property var items: []
     property string gridScreen: ""
+    property bool gridPicking: false
     signal gridDrop(string output, string app, real x, real y, var reserved)
     signal starting(string app)
 
     readonly property var facts: shell === null ? null : ({
-        kept: kept, clients: clients, active: active || "", index: index, isMinimized: shell.minimize.isMinimized
+        kept: kept, clients: clients, active: active || "", index: index, isMinimized: shell.minimize.isMinimized,
+        terminals: terminals
     })
     onFactsChanged: if (facts !== null) items = Model.items(facts, items)
 
@@ -57,6 +62,15 @@ Item {
         return Model.index(Array.from(new Set(applications.concat(found.filter(entry => entry !== null)))).map(entry => ({
             id: entry.id, name: entry.name, startupClass: entry.startupClass, comment: entry.comment, icon: entry.icon, command: Array.from(entry.command)
         })));
+    }
+
+    // Publish the settings list only while it is in use. Window and focus
+    // events leave the existing dock update path alone.
+    readonly property var keptSettings: shell !== null && shell.status.viewedTab === "Settings" ? Model.keptSettingsRows(kept, index) : null
+    onKeptSettingsChanged: {
+        if (keptSettings === null) return;
+        const reply = shell.status.set("keptApps", keptSettings);
+        if (!shell.status.isOk(reply)) console.warn("dock: " + reply);
     }
 
     function iconOf(id) {
@@ -116,11 +130,28 @@ Item {
     }
 
     function save(next) {
+        if (next === null) return refuseFull();
         return next === kept ? "ok" : shell.configure.set("kept", next);
+    }
+
+    function refuseFull() {
+        const entry = shell.manifest.status.keptApps;
+        const reply = shell.notify.send({ title: entry.label, message: entry.limit.hint, icon: "pin", tone: "warning", transient: true });
+        if (reply !== "ok") console.warn("dock: " + reply);
+        return "refused: kept=full";
     }
 
     function toggleGrid() {
         return shell.surfaces.toggle("overlay", "{}");
+    }
+
+    function settingsAction(press) {
+        if (press.key !== "keptApps") return "refused: action=" + press.key;
+        if (press.action === "" && press.row === "")
+            return Model.keptFull(kept) ? refuseFull() : shell.surfaces.summon("overlay", '{"pick":true}');
+        if (press.action === "remove")
+            return save(kept.filter(row => row.name !== press.row));
+        return "refused: action=keptApps";
     }
 
     // The overlay owns the pointer. The edge copy alone knows the live
@@ -129,14 +160,17 @@ Item {
         const action = JSON.parse(text);
         if (!action || typeof action !== "object") return "refused: grid action";
         if (action.id === "show" && typeof action.output === "string") {
-            gridScreen = action.output;
+            gridPicking = action.pick === true;
+            gridScreen = gridPicking ? "" : action.output;
             return "ok";
         }
         if (action.id === "hide") {
             gridScreen = "";
+            gridPicking = false;
             return "ok";
         }
-        if (gridScreen === "") return "refused: grid closed";
+        if (gridPicking && action.id !== "keep") return "refused: grid action not offered";
+        if (!gridPicking && gridScreen === "") return "refused: grid closed";
         if (typeof action.entry !== "string" || DesktopEntries.byId(action.entry) === null)
             return "refused: entry=gone";
         if (action.id === "open" || action.id === "keep") return perform({ id: action.id, entry: action.entry });
@@ -166,6 +200,9 @@ Item {
         shell.shortcut.register("all-apps", "All apps", root.toggleGrid);
         shell.shortcut.register("minimize", "Minimize window", () => root.run({ id: "minimize" }));
         shell.ipc.handle("grid", root.gridAction);
+        const reply = shell.status.handleActions(root.settingsAction);
+        if (!shell.status.isOk(reply)) console.warn("dock: " + reply);
+        shell.compositor.watchTerminalPrograms(windows => root.terminalPrograms = windows, () => root.kept.map(row => row.app));
         read();
     }
 

@@ -27,8 +27,12 @@ Choose when the dock shows. **Until a window opens** is the default. **Always** 
 
 Turn off **All apps button** to hide the button and keep the shortcut.
 
-Change the icon size or turn off the background. To change the glass style, open [Appearance > Glass](../vgs.glass/README.md).
+Set the icon size from 32 to 80 pixels or turn off the background. To change the glass style, open [Appearance > Glass](../vgs.glass/README.md).
 
 Under **Motion**, turn on **Icons grow under the pointer** to enlarge the icon and its neighbours. Set **Grown size** from 110% to 200% of the usual size. The default is 120%.
 
-**Icons bounce while an app starts** makes the icon bounce until a new window appears or the animation ends. Reduced motion turns off both effects.
+**Bounce while apps start** makes the icon bounce until a new window appears or the animation ends. Reduced motion turns off both effects.
+
+Under **Kept apps**, choose **Add app** and pick an app to keep it without opening it. Remove an app with the control on its row.
+
+Change **All apps** and **Minimize window** shortcuts under **Keys**.

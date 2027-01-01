@@ -50,6 +50,7 @@ Requires:       libsecret
 Requires:       pipewire-alsa
 Requires:       pipewire-utils
 Requires:       playerctl
+Requires:       procps-ng
 Requires:       pulseaudio-utils
 Requires:       qrencode
 Requires:       rclone

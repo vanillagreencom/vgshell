@@ -16,17 +16,34 @@
 # off the dock brings back its hidden window and releases the shortcut.
 # On the other three edges a pointer reaches the actual icons, and the
 # grid and the dock both drop apps into the correct slot.
+# The Settings page keeps and removes apps through the shared list. Its
+# position and size changes reach the mapped dock on all four edges.
+# A direct terminal program takes its desktop entry's dock item without
+# changing the native window. A program below a shell leaves the terminal.
 # While the dock is hidden the strip draws no frame, and a focus change asks Hyprland for no
 # reading. State polls run every 200 ms and the idle window lasts 5 s; frames
 # and readings are counted, never a time.
 # loads: shell/Hosts/EdgeHost.qml -- a startup file the row observes
 set -euo pipefail
+dock_ghostty="$shell_host_path/ghostty"
+if [[ ! -x $dock_ghostty || ! -r /usr/share/applications/com.mitchellh.ghostty.desktop ]]; then
+  printf 'qml-smoke: status=not-measured missing=ghostty-terminal-fixture\n'
+  return 77
+fi
 cp -- "$home/.config/vgshell/shell.json" "$sandbox/dock-user-config.json"
 mkdir -p -- "$home/.local/share/applications"
 for dock_app in one two zz; do
   printf '[Desktop Entry]\nType=Application\nName=Zx Dock %s\nIcon=firefox\nExec=touch %s\n' "$dock_app" "$sandbox/dock-started-$dock_app" \
     >"$home/.local/share/applications/smoke.dock-$dock_app.desktop"
 done
+cat >"$home/.local/share/applications/smoke.dock-sleep.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Terminal Dock Sleep
+Exec=/usr/bin/sleep 60
+Icon=firefox
+Terminal=true
+DESKTOP
 dock_observer="$sandbox/DockObserver.qml"
 cat >"$dock_observer" <<'QML'
 import QtQuick
@@ -44,6 +61,8 @@ QtObject {
         .map(child => child.parent.modelData)
     readonly property bool atEdge: dock !== null && dock.atEdge
     readonly property string edge: dock === null ? "" : dock.edge
+    readonly property int iconSize: dock === null ? 0 : dock.iconSize
+    readonly property bool background: dock !== null && reader.descendants(dock).some(child => child.surface === "dock" && child.span !== undefined && child.visible)
     readonly property var settings: [service.settings.when, service.settings.grow]
     readonly property var entries: menu === null ? [] : menu.items().filter(entry => entry.visible).map(entry => entry.text)
     readonly property string items: service.items.map(item => item.kind === "separator" ? "|" : item.kind === "window" ? item.key : item.key + "=" + item.mark).join(" ")
@@ -435,6 +454,161 @@ addresses = sorted(c["address"] for c in json.load(sys.stdin) if c["class"] == "
 print(" ".join(addresses))'
 }
 
+dock_terminal_window() { # OWNED PID
+  hypr -j clients | py_reply '
+import json, sys
+rows = [row for row in json.load(sys.stdin) if row["mapped"] and row["pid"] == int(sys.argv[1])]
+print(json.dumps([rows[0]["class"], rows[0]["title"]]) if len(rows) == 1 else "clients=%d" % len(rows))' "$1"
+}
+dock_terminal_sample() { # ADDRESS
+  ipc smoke readInstance service vgs.dock terminalPrograms | py_reply '
+import json, sys
+sample = next((row for row in json.load(sys.stdin) if row["address"] == sys.argv[1]), None)
+print("pending" if sample is None else json.dumps(sample["entry"]))' "$1"
+}
+dock_terminal_item() { # ADDRESS
+  ipc smoke readInstance service vgs.dock items | py_reply '
+import json, sys
+hits = [row for row in json.load(sys.stdin) if sys.argv[1] in row.get("windows", [])]
+print(json.dumps([[row["entry"], row["name"], row["kept"]] for row in hits]))' "$1"
+}
+dock_terminal_icon() {
+  ipc smoke layerItems vgs.dock DockItem modelData,source | py_reply '
+import json, sys
+print(any(row["modelData"] == "app:smoke.dock-sleep" and "firefox" in row["source"]
+          for _, _, row in json.load(sys.stdin)))'
+}
+dock_terminal_shell_ready() {
+  if [[ -f $sandbox/dock-terminal-shell.ready ]]; then cat -- "$sandbox/dock-terminal-shell.ready"; else echo waiting; fi
+}
+dock_terminal_launch() { # CASE TITLE PROGRAM...
+  local title="$2" log="$sandbox/dock-terminal-$1.log"
+  shift 2
+  spawn_display "$log" "${shell_env[@]}" PATH="$shell_host_path" GDK_BACKEND=wayland TERM=xterm-256color -- \
+    "$dock_ghostty" --gtk-single-instance=false --shell-integration=none --confirm-close-surface=false --title="$title" -e "$@" || return 1
+  dock_terminal_pid="$spawn_pid"
+  acquire_toplevel "$dock_terminal_pid" "$log"
+}
+dock_terminal_cases() {
+  local mode title window address dock_terminal_pid
+  for mode in direct shell; do
+    title="Dock $mode fixture"
+    window="[\"com.mitchellh.ghostty\", \"$title\"]"
+    if [[ $mode == direct ]]; then
+      dock_terminal_launch "$mode" "$title" /usr/bin/sleep 60 || { fail "the direct terminal fixture starts"; return 1; }
+    else
+      dock_terminal_launch "$mode" "$title" /usr/bin/bash --noprofile --norc -c '/usr/bin/sleep 60 & printf ready >"$1"; wait' _ "$sandbox/dock-terminal-shell.ready" ||
+        { fail "the shell terminal fixture starts"; return 1; }
+    fi
+    expect_poll "the $mode fixture has Ghostty's class and its original title" "$window" dock_terminal_window "$dock_terminal_pid"
+    address="$(toplevel_address "$dock_terminal_pid")" || address=""
+    if [[ $address =~ ^0x[0-9a-f]+$ ]]; then
+      if [[ $mode == direct ]]; then
+        expect_poll "the direct program receives its desktop entry" '"smoke.dock-sleep"' dock_terminal_sample "$address"
+        expect_poll "the running terminal window stands under the program" '[["smoke.dock-sleep", "Terminal Dock Sleep", false]]' dock_terminal_item "$address"
+        expect_poll "the item draws the terminal program's desktop icon" True dock_terminal_icon
+        expect "the running program can be kept" "" dock_set kept '[{"name":"app-1","app":"smoke.dock-one"},{"name":"app-2","app":"smoke.dock-sleep"}]'
+        expect_poll "the same window moves into its kept app item" '[["smoke.dock-sleep", "Terminal Dock Sleep", true]]' dock_terminal_item "$address"
+      else
+        expect_poll "the shell starts the nested program" ready dock_terminal_shell_ready
+        expect_poll "the shell window was checked without matching the nested program" '""' dock_terminal_sample "$address"
+        expect_poll "the shell window stays under Ghostty even with a pin for its program" '[["com.mitchellh.ghostty", "Ghostty", false]]' dock_terminal_item "$address"
+      fi
+      expect "the dock reading leaves the $mode window class and title alone" "$window" dock_terminal_window "$dock_terminal_pid"
+    else
+      fail "the owned $mode terminal has no window address: ${address:-unreadable}"
+    fi
+    close_toplevel "$dock_terminal_pid" "the owned $mode terminal exits" cleanup || return 1
+    expect_poll "the $mode terminal window closes" clients=0 toplevel_address "$dock_terminal_pid"
+    if [[ $address =~ ^0x[0-9a-f]+$ ]]; then
+      expect_poll "closing the $mode terminal drops its identity reading" pending dock_terminal_sample "$address"
+    fi
+  done
+}
+
+dock_page_control() { # FIELD PROBE [INDEX]
+  ipc smoke invokeInstance window vgs.settings "$2" "{\"id\":\"vgs.dock\",\"key\":\"$1\",\"index\":${3:-0}}"
+}
+dock_page_choices() {
+  dock_page_control "$1" fieldChoice | py_reply 'import json,sys; print(" ".join(row["value"] for row in json.load(sys.stdin)["model"]))'
+}
+dock_page_apply() { # FIELD JSON
+  ipc smoke invokeInstance window vgs.settings applySetting "{\"id\":\"vgs.dock\",\"key\":\"$1\",\"value\":$2}"
+}
+dock_page_pin() {
+  dock_read items | py_reply 'import sys; print(any(item == "app:smoke.dock-one=none" for item in sys.stdin.read().split()))'
+}
+dock_page_labels() {
+  status_row vgs.dock keptApps | py_reply 'import json,sys
+raw = sys.stdin.read().strip()
+entry = None if raw == "absent" else json.loads(raw)
+print(json.dumps([row["label"] for row in entry["value"]]) if entry and entry["report"] == "reported" else "unreported")'
+}
+dock_saved_apps() {
+  python3 -c 'import json,sys
+row = next(row for row in json.load(open(sys.argv[1]))["plugins"] if row["id"] == "vgs.dock")
+print(json.dumps(row.get("kept", [])))' "$home/.config/vgshell/shell.json"
+}
+dock_page() {
+  local index size edge
+  local -a positions=(bottom left right top)
+  expect "Dock's Settings page opens" ok ipc shell summon window vgs.settings '{"plugin":"vgs.dock","tab":"Settings"}'
+  expect_poll "When it shows offers three live modes" 'always until-window edge' dock_page_choices when
+  expect "the selected mode switches to Always" chosen dock_page_control when chooseField 0
+  expect_poll "Always brings out the dock beside the Settings window" out dock_box
+  expect_poll "Position offers the four edges" 'bottom left right top' dock_page_choices position
+  expect_poll "Size is shown as a slider" 48 ipc smoke scopedItemRead window vgs.settings NumberSettingField "Size (px)" Slider value
+  geometry read_bar_settled "the bar is settled before moving the dock through Settings"
+  for index in 1 2 3 0; do
+    edge="${positions[index]}"
+    expect "select $edge on the Settings page" chosen dock_page_control position chooseField "$index"
+    if [[ $edge == bottom ]]; then
+      geometry expect_poll "the dock returns to the bottom through Settings" out dock_box
+    else
+      geometry expect_poll "the dock reaches $edge through Settings" out dock_edge_box "$edge"
+    fi
+    expect "observe the dock at $edge" ok ipc smoke popupCallWith dock watch vgs.dock
+    expect "the live dock uses the new edge" "$edge" dock_read edge
+    for size in 32 80; do
+      expect "write size $size on the Settings page at $edge" ok dock_page_apply size "$size"
+      expect_poll "the live icon becomes size $size at $edge" "$size" dock_read iconSize
+    done
+  done
+  expect "the Settings background switch turns off" ok dock_page_apply background false
+  expect_poll "the dock plate goes away at once" false dock_read background
+  expect "the Settings background switch turns on" ok dock_page_apply background true
+  expect_poll "the dock plate returns at once" true dock_read background
+  expect "restore the usual icon size" ok dock_page_apply size 48
+
+  expect "hide the All apps button before adding from Settings" ok dock_page_apply allApps false
+  settings_press --type NavigationRow "Add app" || { fail "the kept apps list has no Add app control"; return 1; }
+  dock_ready "Add app opens a picker from Settings" || return 1
+  dock_search
+  type_keys -k Return || fail "choosing an app to keep failed"
+  dock_grid_closed "the app was chosen" || return 1
+  expect "the picker did not start the app" absent dock_started one
+  expect_poll "the chosen app is kept in the running dock" True dock_page_pin
+  expect_poll "the Settings page keeps the keyboard once the picker closes" true ipc smoke activeFocusIn window vgs.settings
+  expect_poll "the kept list shows the chosen app" '["Zx Dock one"]' dock_page_labels
+  expect_poll "the app is saved before the click" '[{"name": "app-1", "app": "smoke.dock-one"}]' dock_saved_apps
+  # EntryList uses ContentRow for these rows. Its remove action is an IconButton.
+  settings_press --type IconButton "Remove Zx Dock one" || { fail "the app's Remove control did not respond"; return 1; }
+  expect_poll "one click removes the app from the list" '[]' dock_page_labels
+  expect_poll "the running dock removes the app at once" False dock_page_pin
+  expect_poll "the removal clears the saved pin" '[]' dock_saved_apps
+  expect "restore the All apps button" ok dock_page_apply allApps true
+  expect "Only at the edge can be selected in Settings" chosen dock_page_control when chooseField 2
+  expect "hide the Settings window to empty the workspace" ok ipc shell hide window vgs.settings
+  hover "$((mon_w / 2))" "$((mon_h / 2))" || fail "moving away from the dock failed"
+  geometry expect_poll "Only at the edge hides the dock on an empty workspace" strip dock_box
+  expect "the Dock page can be opened again" ok ipc shell summon window vgs.settings '{"plugin":"vgs.dock","tab":"Settings"}'
+  expect_poll "the reopened page has the When it shows control" 'always until-window edge' dock_page_choices when
+  expect "the original mode is selected in Settings" chosen dock_page_control when chooseField 1
+  expect "hide the Settings window after the page checks" ok ipc shell hide window vgs.settings
+  geometry expect_poll "the default mode brings the dock out on an empty workspace" out dock_box
+  expect "the observer finds the dock after closing Settings" ok ipc smoke popupCallWith dock watch vgs.dock
+}
+
 expect "the dock is off in a new world" False plugin_enabled vgs.dock
 expect "no dock is built while it is off" False record_exists vgs.dock
 expect "no window stands at an edge while the dock is off" 0 layer_count vgs:edge
@@ -446,6 +620,7 @@ expect "the observer finds the dock" ok ipc smoke popupCallWith dock watch vgs.d
 expect "the first dock has the default edge" bottom dock_read edge
 expect "nothing kept and nothing open gives no item" "" dock_read items
 geometry expect_poll "the button alone brings out the dock" out dock_box
+dock_page || return 1
 dock_press click apps
 dock_ready "the All apps button opens the grid" || return 1
 dock_field="$(dock_search_box)" || return 1
@@ -663,6 +838,7 @@ dock_other_edges || return 1
 
 for dock_pid in "$dock_one_pid" "$dock_two_pid" "$dock_more_pid"; do close_toplevel "$dock_pid" "a dock client is released" cleanup; done
 expect_poll "a kept app stays once its window closed" "app:smoke.dock-one=none" dock_read items
+dock_terminal_cases || fail "the terminal fixtures did not complete"
 expect "the observer detaches" ok ipc smoke popupDrop dock
 expect "turning the dock off is allowed" ok ipc shell setPluginEnabled vgs.dock false
 expect_poll "a dock that is off maps no window" 0 layer_count vgs:edge

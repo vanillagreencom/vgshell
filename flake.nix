@@ -86,6 +86,7 @@
         pkgs.nodejs
         pkgs.pipewire
         pkgs.playerctl
+        pkgs.procps
         pkgs.pulseaudio
         pkgs.python3
         pkgs.qrencode

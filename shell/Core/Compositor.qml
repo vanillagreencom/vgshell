@@ -57,6 +57,10 @@ Singleton {
 
     property var inputExecutables: []
     property int inputExecutableEpoch: 0
+    property var terminalObserver: null
+    property var terminalWindows: new Map()
+    property var terminalSharedOwners: new Set()
+    property bool terminalReading: false
 
     // The registry and the startup clients reply can arrive in either order.
     // Keep only the one bit needed before the executable index is truncated.
@@ -83,6 +87,97 @@ Singleton {
         ++inputExecutableEpoch;
         inputExecutables = [];
         executableClients.read(["hyprctl", "-j", "clients"], inputExecutableEpoch);
+    }
+
+    function watchTerminalPrograms(done, keptIds) {
+        if (terminalObserver !== null) return null;
+        terminalObserver = { done: done, keptIds: keptIds };
+        trackTerminalWindows(inputExecutables);
+        return () => {
+            terminalObserver = null;
+            terminalSettle.stop();
+            terminalReading = false;
+            terminalWindows.clear();
+            terminalSharedOwners.clear();
+        };
+    }
+
+    function trackTerminalWindows(clients) {
+        if (terminalObserver === null) return;
+        const seen = new Set();
+        const shared = new Set();
+        for (const client of clients) {
+            if (seen.has(client.pid)) shared.add(client.pid);
+            seen.add(client.pid);
+            if (terminalWindows.has(client.address) || terminalWindows.size >= Dispatch.INPUT_EXECUTABLE_LIMIT) continue;
+            const entry = DesktopEntries.heuristicLookup(client.class);
+            if (entry === null || entry.categories.indexOf("TerminalEmulator") === -1) continue;
+            terminalWindows.set(client.address, { address: client.address, pid: client.pid, sampled: false });
+            if (!terminalSettle.running) terminalSettle.start();
+        }
+        terminalSharedOwners = shared;
+    }
+
+    // One fixed settling interval groups opens without postponing an older
+    // window whenever a new one appears. The observer owns the timer and
+    // process. REVISIT(D172): terminal windows that share one owner PID.
+    Timer { id: terminalSettle; interval: 1000; onTriggered: root.readTerminalPrograms() }
+    Loader {
+        id: terminalReader
+        active: root.terminalObserver !== null
+        sourceComponent: HyprctlReader {
+            label: "terminal-children"
+            onReadDone: (request, text, failure) => root.finishTerminalPrograms(request, failure === "" ? text : "")
+        }
+    }
+
+    function readTerminalPrograms() {
+        if (terminalObserver === null || terminalReading) return;
+        const batch = Array.from(terminalWindows.values()).filter(window => !window.sampled);
+        if (batch.length === 0) return;
+        for (const window of batch) window.sampled = true;
+        const candidates = batch.filter(window => !terminalSharedOwners.has(window.pid));
+        terminalReading = true;
+        const request = { batch: batch, candidates: candidates, observer: terminalObserver };
+        if (candidates.length === 0) finishTerminalPrograms(request, "");
+        else terminalReader.item.read(["ps", "-ww", "--ppid", candidates.map(window => window.pid).join(","), "-o", "ppid=,exe="], request);
+    }
+
+    function finishTerminalPrograms(request, text) {
+        if (terminalObserver !== request.observer) return;
+        // ps also exits 1 for an empty selection. Any failed read, including
+        // that one, completes the batch without a program for its windows.
+        const paths = text === "" ? new Map() : Dispatch.terminalChildPaths(request.candidates, text);
+        const apps = paths.size === 0 ? [] : terminalProgramEntries();
+        for (const window of request.batch) {
+            if (terminalWindows.get(window.address) !== window) continue;
+            window.entry = terminalSharedOwners.has(window.pid) ? "" : Dispatch.terminalProgram(paths.get(window.pid), apps);
+        }
+        terminalReading = false;
+        publishTerminalPrograms();
+        if (!terminalSettle.running) readTerminalPrograms();
+    }
+
+    // applications excludes NoDisplay. A kept ID is explicitly known.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell/DesktopEntries/
+    function terminalProgramEntries() {
+        const apps = desktopApplications.values.filter(entry => entry.runInTerminal);
+        for (const id of new Set(terminalObserver.keptIds())) {
+            const entry = DesktopEntries.byId(id);
+            if (entry !== null && entry.noDisplay && entry.runInTerminal) apps.push(entry);
+        }
+        return apps;
+    }
+
+    function forgetTerminalWindow(address) {
+        const terminal = terminalWindows.get(address);
+        if (terminalWindows.delete(address) && terminal.entry !== undefined) publishTerminalPrograms();
+    }
+
+    function publishTerminalPrograms() {
+        if (terminalObserver === null) return;
+        const windows = Array.from(terminalWindows.values()).filter(window => window.entry !== undefined);
+        deliver(terminalObserver.done, windows.map(window => ({ address: window.address, pid: window.pid, entry: window.entry })), "terminal-programs");
     }
 
     Component.onCompleted: Qt.callLater(root.refreshInputExecutables)
@@ -158,7 +253,10 @@ Singleton {
         onReadDone: (request, text, failure) => {
             if (request.epoch !== root.inputExecutableEpoch || failure !== "") return;
             const read = Dispatch.inputExecutableReply(request.clients, text);
-            if (read.ok) root.inputExecutables = read.clients.filter(client => client.executable !== "/proc/" + client.pid + "/exe");
+            if (read.ok) {
+                root.inputExecutables = read.clients.filter(client => client.executable !== "/proc/" + client.pid + "/exe");
+                root.trackTerminalWindows(root.inputExecutables);
+            }
         }
     }
 
@@ -803,6 +901,7 @@ Singleton {
             }
             if (event.name === "closewindow") {
                 const address = "0x" + event.data.toLowerCase();
+                root.forgetTerminalWindow(address);
                 for (const record of root.appWindows.slice()) {
                     if (record.state.phase === "bound" && record.state.address === address) root.forgetAppWindow(record);
                     else if (record.state.phase === "mapping") {

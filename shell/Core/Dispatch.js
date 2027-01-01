@@ -648,6 +648,34 @@ function inputExecutableReply(clients, text) {
     }).filter(function (client) { return client !== null; }) };
 }
 
+// procps-ng ps --ppid prints only direct children. Treat an unreadable
+// executable as unknown for its parent, rather than proving uniqueness.
+function terminalChildPaths(clients, text) {
+    var children = new Map(clients.map(function (client) { return [client.pid, []]; }));
+    for (var line of text.split("\n")) {
+        if (line === "") continue;
+        var row = /^[ \t]*([0-9]+)[ \t]+(.*)$/.exec(line);
+        if (row === null || !children.has(Number(row[1]))) return new Map();
+        children.get(Number(row[1])).push(row[2]);
+    }
+    return children;
+}
+
+function terminalProgram(children, entries) {
+    if (!Array.isArray(children)) return "";
+    var matched = "";
+    for (var executable of children) {
+        if (typeof executable !== "string" || executable[0] !== "/") return "";
+        var basename = executable.slice(executable.lastIndexOf("/") + 1);
+        for (var entry of entries) {
+            if (!entry.runInTerminal || (entry.command[0] !== executable && entry.command[0] !== basename)) continue;
+            if (matched !== "") return "";
+            matched = entry.id;
+        }
+    }
+    return matched;
+}
+
 // A shell window's target. A floating TUI's window carries `terminal`: a
 // caller that sends it a key must know that it reads Ctrl+C as an interrupt.
 function shellWindowTarget(windowClass) {

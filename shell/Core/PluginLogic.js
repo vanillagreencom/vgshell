@@ -185,7 +185,7 @@ var DBUS_NAME_PART = /^[A-Za-z_-][A-Za-z0-9_-]*$/;
 // list a page draws full width under its label, each row with its own
 // actions.
 var STATUS_TYPES = ["presence", "presenceList", "state", "text", "count", "time", "data", "choices", "launcherRows", "rows"];
-var STATUS_ENTRY_KEYS = ["folderProperty", "type", "label", "group", "hint", "info", "link", "hidden", "action", "actions", "aside", "setup", "setting", "settings", "icon", "rowActions", "plain", "sourceAction", "editor"];
+var STATUS_ENTRY_KEYS = ["folderProperty", "type", "label", "group", "hint", "info", "link", "hidden", "action", "actions", "aside", "setup", "setting", "settings", "limit", "icon", "rowActions", "plain", "sourceAction", "editor"];
 // A status key names a value in `shell.status.values`, so it is a plain
 // identifier.
 var STATUS_KEY_PATTERN = /^[a-z][A-Za-z0-9]*$/;
@@ -995,6 +995,32 @@ function statusRowsEntryError(entry, at, tui, system, capabilities) {
             return actionAt + " must name a tui or handler; a row action opens its script with the row's id or hands its row to the plugin";
         if (isPlainObject(tui[entry.rowActions[names[i]].tui].entry))
             return actionAt + ".tui must name a script with no entry; a listed screen opens with no row id";
+    }
+    return "";
+}
+
+// An editable rows entry can bind its backing setting to the same limit
+// as the displayed rows. The hint replaces Add while the list is full.
+function statusRowsLimitError(status, settings, schema) {
+    var keys = Object.keys(status);
+    for (var i = 0; i < keys.length; i++) {
+        var entry = status[keys[i]];
+        var limit = entry.limit;
+        if (limit === undefined) continue;
+        var at = "status." + keys[i] + ".limit";
+        if (entry.type !== "rows" || entry.action === undefined)
+            return at + " needs rows with an action";
+        if (!isPlainObject(limit) || Object.keys(limit).some(function (key) { return key !== "setting" && key !== "hint"; }))
+            return at + " takes setting and hint";
+        var setting = limit.setting;
+        if (typeof setting !== "string" || !hasOwn(settings, setting) || hasOwn(schema, setting) || !Array.isArray(settings[setting]))
+            return at + ".setting must name a stored list without a schema field";
+        if (settings[setting].length > STATUS_LIST_MAX)
+            return at + ".setting default exceeds " + STATUS_LIST_MAX + " rows";
+        if (!isPrintableLine(limit.hint, STATUS_HINT_MAX))
+            return at + ".hint must be a printable line of 1 to " + STATUS_HINT_MAX + " characters";
+        if (!hintFits(limit.hint))
+            return at + ".hint" + HINT_RULE;
     }
     return "";
 }
@@ -1944,13 +1970,17 @@ function statusRowValue(entry, value) {
     });
 }
 
+function statusRowsFull(entry, value) {
+    return entry.limit !== undefined && value !== null && value.length >= STATUS_LIST_MAX;
+}
+
 // The action of status entry ENTRY that applies to its published VALUE, or
 // null: its declared `action` for a `presence` while nothing is there,
 // `absent`, and for a `state` while its writer says so, `action: true`; the
 // one of its declared `actions` a `state` value names (D061), none for
 // STATUS_TOOLS_ACTION, whose Install opens the requirement notice and no
 // declared action; and for a `rows` entry, its `action` on the whole list,
-// such as Add, whenever the list is reported.
+// such as Add, whenever the list is reported and has room.
 function statusActionOffered(entry, value) {
     switch (entry.type) {
     case "presence": return value === "absent" ? entry.action : null;
@@ -1958,7 +1988,7 @@ function statusActionOffered(entry, value) {
         if (value.action === STATUS_TOOLS_ACTION) return null;
         if (entry.actions !== undefined) return typeof value.action === "string" ? entry.actions[value.action] : null;
         return value.action === true ? entry.action : null;
-    case "rows": return entry.action;
+    case "rows": return statusRowsFull(entry, value) ? null : entry.action;
     }
     throw new Error("statusActionOffered: status type " + JSON.stringify(entry.type) + " takes no action");
 }
@@ -2059,7 +2089,8 @@ function statusRows(manifest, values) {
         var entry = manifest.status[key];
         var reported = hasOwn(values, key);
         var value = reported ? values[key] : null;
-        var hint = entry.type === "state" && value !== null && value.hint !== undefined
+        var full = statusRowsFull(entry, value);
+        var hint = full ? entry.limit.hint : entry.type === "state" && value !== null && value.hint !== undefined
             ? value.hint : entry.hint === undefined ? "" : entry.hint;
         var info = entry.type === "state" && value !== null && value.info !== undefined
             ? value.info : entry.info === undefined ? "" : entry.info;
@@ -2078,7 +2109,7 @@ function statusRows(manifest, values) {
             icon: entry.icon === undefined ? "" : entry.icon,
             hint: hint,
             info: info,
-            link: entry.link === undefined ? null : { text: entry.link.text, url: entry.link.url },
+            link: full || entry.link === undefined ? null : { text: entry.link.text, url: entry.link.url },
             secrets: entry.type === "presenceList" && manifest.secrets !== undefined,
             sourceAction: entry.sourceAction === undefined ? null : { label: entry.sourceAction.label, tui: entry.sourceAction.tui },
             declaredTuis: statusDeclaredTuis(entry),
@@ -5709,6 +5740,9 @@ function validateManifest(raw, sourceDir) {
     var badSchema = schemaError(schema, settings, raw.status === undefined ? {} : raw.status, requirements);
     if (badSchema !== "")
         return { ok: false, error: badSchema };
+    var badRowsLimit = statusRowsLimitError(raw.status || {}, settings, schema);
+    if (badRowsLimit !== "")
+        return { ok: false, error: badRowsLimit };
     if (capabilities.indexOf("configure") !== -1 && Object.keys(schema).length === 0)
         return { ok: false, error: "capability configure needs a schema" };
     if (raw.idleStages !== undefined) {
@@ -6557,7 +6591,8 @@ function withFirstPresence(user, manifests, effective) {
 // A key the manifest's schema declares takes a value of its type. A key
 // `settings` declares with no schema entry is a choice the plugin keeps
 // from one of its own surfaces, which the Settings page draws no field
-// for: it takes a value of its default's type. No other key is writable.
+// for: it takes a value of its default's type, within any rows limit it
+// backs. No other key is writable.
 // The reply is one keyed line.
 function settingRefusal(manifest, key, value) {
     value = controlValue(value);
@@ -6568,6 +6603,11 @@ function settingRefusal(manifest, key, value) {
     if (!hasOwn(manifest.schema, key)) {
         if (!hasOwn(manifest.settings, key))
             return "refused: setting=" + key + " undeclared";
+        var status = manifest.status || {};
+        if (Array.isArray(value) && value.length > STATUS_LIST_MAX && Object.keys(status).some(function (name) {
+            var limit = status[name].limit;
+            return limit !== undefined && limit.setting === key;
+        })) return "refused: setting=" + key + " want=at-most:" + STATUS_LIST_MAX;
         var want = keptType(manifest.settings[key]);
         return keptType(value) === want ? "" : "refused: setting=" + key + " want=" + want;
     }

@@ -44,6 +44,7 @@ pkgbase = vgshell
 	depends = pipewire
 	depends = pipewire-audio
 	depends = playerctl
+	depends = procps-ng
 	depends = qrencode
 	depends = rclone
 	depends = sed

@@ -1087,6 +1087,43 @@ function suite(ctx, configLogic, check) {
         ["a row action before the list is reported", true, {}, "b", "remove", { ok: false, answer: "refused: action=pairs reason=row-changed" }]
     ])
         check("rows act: " + name, ctx.statusActionRequest(rowsManifest, "acme.rows", enabled, values, "pairs", row, rowAction), want);
+    const limitedRows = () => {
+        const manifest = rowsRaw();
+        manifest.schema = {};
+        manifest.settings.kept = [];
+        manifest.status.pairs.limit = { setting: "kept", hint: "Remove a pair before adding another" };
+        return manifest;
+    };
+    for (const [name, change, want] of [
+        ["a list that backs a rows entry", () => {}, ""],
+        ["the setting does not exist", m => { delete m.settings.kept; }, "status.pairs.limit.setting must name a stored list"],
+        ["a default above the rows limit", m => { m.settings.kept = Array(65).fill({}); }, "status.pairs.limit.setting default exceeds 64 rows"],
+        ["the entry cannot add a row", m => { delete m.status.pairs.action; }, "status.pairs.limit needs rows with an action"],
+        ["the limit includes an unknown key", m => { m.status.pairs.limit.maximum = 2; }, "status.pairs.limit takes setting and hint"],
+        ["the limit does not explain how to add again", m => { delete m.status.pairs.limit.hint; }, "status.pairs.limit.hint must be a printable line"]
+    ]) {
+        const manifest = limitedRows();
+        change(manifest);
+        const judged = ctx.validateManifest(manifest, "/p");
+        check("rows limit: " + name, judged.ok ? "" : judged.error.slice(0, want.length || judged.error.length), want);
+    }
+    const capped = limitedRows();
+    const full = Array.from({ length: 64 }, (_, n) => pair("p" + n));
+    const almost = ctx.statusRows(capped, { pairs: full.slice(1) })[0];
+    const atLimit = ctx.statusRows(capped, { pairs: full })[0];
+    check("rows limit: 64 saved rows still fit", ctx.settingRefusal(capped, "kept", full), "");
+    check("rows limit: only removing a row makes room for Add again",
+        [atLimit.action.offered, atLimit.hint, almost.action.offered, almost.hint],
+        [false, capped.status.pairs.limit.hint, true, capped.status.pairs.hint]);
+    check("rows limit: a press on a stale Add button is refused", ctx.statusActionRequest(capped, capped.id, true, { pairs: full }, "pairs"),
+        { ok: false, answer: "refused: action=pairs reason=not-offered" });
+    check("rows limit: Remove stays offered at capacity", ctx.statusActionRequest(capped, capped.id, true, { pairs: full }, "pairs", "p0", "remove"),
+        { ok: true, kind: "tui", name: "remove", args: ["p0"] });
+    const over = full.concat([pair("extra")]);
+    const tooMany = "want=at-most:64";
+    check("rows limit: 65 rows are refused by the writer", ctx.settingRefusal(capped, "kept", over), "refused: setting=kept " + tooMany);
+    const handed = ctx.deliveredSettings({ plugins: [{ id: capped.id, kept: over }] }, capped);
+    check("rows limit: a hand-written overfull list is withheld", handed, { settings: { kept: [] }, withheld: ["settings: kept of acme.rows withheld: " + tooMany] });
     // A `plain` state and a `setupGuide`: the acme.rows fixture with a
     // Setup step and an account beside its list, then one defect planted.
     const guidedRaw = () => {

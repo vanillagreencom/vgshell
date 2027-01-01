@@ -223,6 +223,11 @@ Singleton {
             out.padWorkspace = name => Dispatch.padWorkspace(name);
             out.onScreen = (window, monitors) => Dispatch.onScreen(window, monitors);
             if (ctx.kind === "service") {
+                out.watchTerminalPrograms = (done, keptIds) => {
+                    if (!ctx.active || typeof done !== "function" || typeof keptIds !== "function") return;
+                    const release = Compositor.watchTerminalPrograms(windows => { if (ctx.active) done(windows); }, () => ctx.active ? keptIds() : []);
+                    if (release !== null) ctx.onDispose(release);
+                };
                 let release = null;
                 out.captureRules = (patterns, done) => {
                     if (!ctx.active || typeof done !== "function") return "refused: capture-rules=caller";

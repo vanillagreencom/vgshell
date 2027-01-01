@@ -15,8 +15,10 @@ Item {
         id: entry.id, name: entry.name, genericName: entry.genericName, comment: entry.comment,
         keywords: entry.keywords, icon: entry.icon
     }))
-    readonly property var results: AppSearch.results(apps, search.text)
+    readonly property var offers: picking ? Model.availableApps(apps, Model.keptRows(shell.settings.kept)) : apps
+    readonly property var results: AppSearch.results(offers, search.text)
     property bool opened: false
+    property bool picking: false
     readonly property var selected: results[grid.currentIndex] || null
     readonly property string selectedId: selected ? selected.appId : ""
     property var dragged: null
@@ -34,11 +36,15 @@ Item {
     }
 
     function open(payloadJson) {
+        const payload = JSON.parse(payloadJson || "{}");
+        picking = payload !== null && payload.pick === true;
         opened = true;
+        dragged = null;
+        menu.close();
         search.clear();
         grid.currentIndex = -1;
         const screen = shell.screens.current;
-        if (screen !== null) send({ id: "show", output: screen.name });
+        if (screen !== null) send({ id: "show", output: screen.name, pick: picking });
     }
     function close() {
         opened = false;
@@ -56,14 +62,14 @@ Item {
         if (opened) select(search.text.trim() && results.length ? 0 : -1);
     }
     function activate(keep) {
-        if (selected && send({ id: keep ? "keep" : "open", entry: selectedId }) && !keep) dismiss();
+        if (selected && send({ id: picking || keep ? "keep" : "open", entry: selectedId }) && (picking || !keep)) dismiss();
     }
     function handleKey(event) {
         if (event.key === Qt.Key_Escape) dismiss();
         else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
             activate(event.modifiers === Qt.ControlModifier);
         else if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && event.modifiers === Qt.ShiftModifier)) {
-            if (selected) menu.open("key");
+            if (selected && !picking) menu.open("key");
         } else {
             const step = event.key === Qt.Key_Left ? -1 : event.key === Qt.Key_Right ? 1
                 : event.key === Qt.Key_Up ? -columns : event.key === Qt.Key_Down ? columns : 0;
@@ -120,8 +126,8 @@ Item {
             width: root.cellWidth * root.columns
             // The full app list sets the room so the search field stays
             // under the user's eyes as the results narrow to none.
-            height: root.cellHeight * Math.min(root.rows, Math.max(1, Math.ceil(root.apps.length / root.columns)))
-                + (root.apps.length > root.rows * root.columns ? Theme.space.xxxl : 0)
+            height: root.cellHeight * Math.min(root.rows, Math.max(1, Math.ceil(root.offers.length / root.columns)))
+                + (root.offers.length > root.rows * root.columns ? Theme.space.xxxl : 0)
             cellWidth: root.cellWidth
             cellHeight: root.cellHeight
             clip: true
@@ -187,7 +193,7 @@ Item {
                 // keyboard-path: arrows select the tile, Enter starts it and Menu opens its actions
                 MouseArea {
                     anchors.fill: parent
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    acceptedButtons: root.picking ? Qt.LeftButton : Qt.LeftButton | Qt.RightButton
                     preventStealing: true
                     property point start
                     property string pressedId: ""
@@ -200,7 +206,7 @@ Item {
                     // QStyleHints.startDragDistance separates a click from a
                     // drag (doc.qt.io/qt-6/qstylehints.html).
                     onPositionChanged: mouse => {
-                        if (!pressed || !(pressedButtons & Qt.LeftButton)) return;
+                        if (root.picking || !pressed || !(pressedButtons & Qt.LeftButton)) return;
                         const id = root.dragged ? root.dragged.appId : pressedId;
                         if (id !== tile.modelData.appId) return;
                         const point = mapToItem(root, mouse.x, mouse.y);

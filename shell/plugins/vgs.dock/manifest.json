@@ -10,10 +10,10 @@
   "kinds": ["service", "overlay"],
   "entryPoints": { "service": "Service.qml", "overlay": "AppGrid.qml" },
   "glassMaterial": true,
-  "capabilities": ["compositor", "configure", "ipc", "layers", "minimize", "run", "screens", "shortcut", "surfaces"],
+  "capabilities": ["compositor", "configure", "ipc", "layers", "minimize", "notify", "run", "screens", "shortcut", "status", "surfaces"],
   "capabilityKinds": {
     "compositor": ["service"], "configure": ["service"], "layers": ["service"], "minimize": ["service"],
-    "run": ["service"], "shortcut": ["service"], "screens": ["overlay"]
+    "notify": ["service"], "run": ["service"], "shortcut": ["service"], "status": ["service"], "screens": ["overlay"]
   },
   "startsOff": true,
   "settings": {
@@ -40,17 +40,27 @@
       { "value": "top", "label": "Top" }
     ] },
     "size": { "type": "number", "label": "Size (px)", "min": 32, "max": 80, "step": 4 },
-    "background": { "type": "boolean", "label": "Background", "description": "Its glass is on the [Glass page](page:vgs.glass)" },
+    "background": { "type": "boolean", "label": "Background", "description": "Its glass follows the [Glass page](page:vgs.glass)" },
     "allApps": { "type": "boolean", "label": "All apps button" },
     "grow": { "type": "boolean", "label": "Icons grow under the pointer", "group": "Motion" },
     "grownSize": { "type": "number", "label": "Grown size", "group": "Motion", "min": 110, "max": 200, "step": 10, "unit": "%",
       "shownWhen": { "setting": "grow", "in": [true] } },
-    "bounce": { "type": "boolean", "label": "Bounce on launch", "group": "Motion" }
+    "bounce": { "type": "boolean", "label": "Bounce while apps start", "group": "Motion" }
+  },
+  "status": {
+    "keptApps": {
+      "type": "rows",
+      "label": "Kept apps",
+      "settings": true,
+      "limit": { "setting": "kept", "hint": "The dock is full. Remove an app before adding another." },
+      "action": { "label": "Add app", "handler": true },
+      "rowActions": { "remove": { "label": "Remove", "handler": true, "tone": "danger" } }
+    }
   },
   "hyprland": {
     "binds": [
-      { "shortcut": "all-apps", "key": "SUPER+ALT+SPACE" },
-      { "shortcut": "minimize", "key": "SUPER+Z" }
+      { "shortcut": "minimize", "key": "SUPER+Z" },
+      { "shortcut": "all-apps", "key": "SUPER+ALT+SPACE" }
     ],
     "layerRules": [
       { "namespace": "^vgs:edge$", "blur": true, "ignoreAlpha": 0.7 },

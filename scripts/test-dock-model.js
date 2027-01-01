@@ -10,7 +10,12 @@ const path = require("node:path");
 const { load } = require("../bin/lib/qml-library.js");
 
 const plugins = path.join(__dirname, "..", "shell", "plugins");
-const model = load(path.join(plugins, "vgs.dock", "DockModel.js"));
+const model = load(path.join(plugins, "vgs.dock", "DockModel.js"), { "qs.Commons 1.0": {
+    SettingValues: load(path.join(plugins, "..", "Commons", "SettingValues.js")),
+    TuiArguments: load(path.join(plugins, "..", "Commons", "TuiArguments.js"))
+} });
+const pluginLogic = load(path.join(plugins, "..", "Core", "PluginLogic.js"));
+const manifest = require("../shell/plugins/vgs.dock/manifest.json");
 const WebApps = load(path.join(plugins, "vgs.webapps", "WebApps.js"));
 
 let failures = 0;
@@ -70,9 +75,21 @@ const client = (address, windowClass, rank, workspace, more) => Object.assign({ 
 const AWAY = "special:vgs-away";
 // The core lends the classification. These fixtures name the hidden workspace.
 const isMinimized = window => window.workspace.name === AWAY;
-const items = (clients, more, before) => model.items(Object.assign({ kept, clients, active: "", index, isMinimized }, more), before || []);
+const items = (clients, more, before) => model.items(Object.assign({ kept, clients, active: "", index, isMinimized, terminals: new Map() }, more), before || []);
 const keys = list => Array.from(list, item => item.key);
 const at = (list, key) => list.find(item => item.key === key);
+
+{
+    const terminal = client("0xa", "com.mitchellh.ghostty", 0, "1", { pid: 51 });
+    const program = { address: terminal.address, pid: terminal.pid, entry: "btop" };
+    const pins = [{ name: "app-1", app: "btop" }];
+    const terminals = new Map([[program.address, program]]);
+    const drawn = items([terminal], { kept: pins, active: terminal.address, terminals });
+    check("a direct terminal program joins its kept app with its own entry", drawn,
+        [{ key: "app:btop", kind: "app", entry: "btop", name: "btop", kept: true, mark: "in-use", windows: ["0xa"], recent: "0xa" }]);
+    const reused = items([Object.assign({}, terminal, { pid: 52 })], { kept: [], terminals });
+    check("a reused address with another PID still shows the terminal", keys(reused), ["app:com.mitchellh.ghostty"]);
+}
 
 check("items: kept apps alone", items([]), [
     { key: "app:firefox", kind: "app", entry: "firefox", name: "Firefox", kept: true, mark: "none", windows: [], recent: "" },
@@ -225,6 +242,28 @@ check("a stale read still corrects the active window's rank", model.focused(two,
 check("kept: only whole rows of the setting count", model.keptRows([null, "firefox", { name: "a" }, { name: "b", app: 3 }, { app: "btop" }, { name: "c", app: "btop" }]),
     [{ name: "c", app: "btop" }]);
 
+const settingsPins = [{ name: "app-2", app: "org.gnome.Nautilus" },
+    { name: "app-1", app: "removed-web-app" }, { name: "app-3", app: "ORG.GNOME.NAUTILUS" }];
+const settingsRows = model.keptSettingsRows(settingsPins, index);
+check("kept settings show apps in dock order and let the user remove a missing app",
+    settingsRows, [
+        { id: "app-2", label: "Files", actions: ["remove"] },
+        { id: "app-1", label: "removed-web-app", actions: ["remove"] },
+        { id: "app-3", label: "Files", actions: ["remove"] }
+    ]);
+check("the Add app picker offers only apps not already kept",
+    model.availableApps(ENTRIES.slice(0, 3), settingsPins).map(app => app.id), ["firefox", "codium"]);
+const dockManifest = pluginLogic.validateManifest(manifest, path.join(plugins, "vgs.dock"));
+assert.equal(dockManifest.ok, true, dockManifest.error);
+const published = pluginLogic.statusWrite(dockManifest.manifest, {}, "keptApps", settingsRows);
+assert.equal(published.ok, true, published.error);
+check("the Kept apps section can open the app picker",
+    pluginLogic.statusActionRequest(dockManifest.manifest, manifest.id, true, published.values, "keptApps"),
+    { ok: true, kind: "handler", key: "keptApps", action: "", row: "" });
+check("the Kept apps section can remove an unavailable app",
+    pluginLogic.statusActionRequest(dockManifest.manifest, manifest.id, true, published.values, "keptApps", "app-1", "remove"),
+    { ok: true, kind: "handler", key: "keptApps", action: "remove", row: "app-1" });
+
 check("keep: an app goes to the end under a free name", model.keep([{ name: "app-2", app: "firefox" }], "btop"),
     [{ name: "app-2", app: "firefox" }, { name: "app-1", app: "btop" }]);
 check("keep: the first app", model.keep([], "btop"), [{ name: "app-1", app: "btop" }]);
@@ -232,6 +271,24 @@ check("keep: an app already there", model.keep(kept, "firefox"), kept);
 check("remove: an app leaves, in whatever letter case it stands", model.remove([{ name: "a", app: "Firefox" }, { name: "b", app: "codium" }], "firefox"),
     [{ name: "b", app: "codium" }]);
 check("remove: an app that is not there", model.remove(kept, "btop"), kept);
+
+const full = Array.from({ length: 64 }, (_, i) => ({ name: "app-" + (i + 1), app: "test-" + i }));
+const overfull = full.concat({ name: "app-65", app: "test-64" });
+check("keep: the 64th app fits", model.keep(full.slice(0, 63), full[63].app), full);
+for (const list of [full, overfull]) {
+    check(`keep: a new app is refused with ${list.length} already kept`, model.keep(list, "firefox"), null);
+    check(`drag: pinning a new app is refused with ${list.length} already kept`, model.move(list, "firefox", list[1].app), null);
+}
+check("keep: a repeated choice at 64 keeps the same apps", model.keep(full, full[0].app), full);
+check("drag: an existing pin can move at 64", model.move(full, full[0].app), full.slice(1).concat(full[0]));
+check("keep: a removed pin frees a slot at 64", model.keep(model.remove(full, full[0].app), "firefox"),
+    full.slice(1).concat({ name: "app-1", app: "firefox" }));
+const filledPage = pluginLogic.statusWrite(dockManifest.manifest, {}, "keptApps", model.keptSettingsRows(full, index));
+assert.equal(filledPage.ok, true, filledPage.error);
+const filledList = pluginLogic.statusRows(dockManifest.manifest, filledPage.values)[0];
+check("Settings exposes 64 removable rows and the full-list hint", [
+    filledList.value.length, filledList.action.offered, filledList.hint
+], [64, false, manifest.status.keptApps.limit.hint]);
 
 const pins = [{ name: "app-1", app: "firefox" }, { name: "app-2", app: "codium" }];
 check("grid drop: insert before the second app", model.keep(pins, "btop", "codium"),

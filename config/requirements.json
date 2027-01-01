@@ -30,6 +30,12 @@
     "purpose": "Stops the shell when its runner dies, so no shell outlives the one-shell lock"
   },
   {
+    "command": "ps",
+    "packages": { "pacman": "procps-ng", "apt": "procps", "dnf": "procps-ng", "nix": "procps" },
+    "optional": false,
+    "purpose": "Tracks floating terminal processes and identifies the programs shown in the dock"
+  },
+  {
     "command": "xdg-terminal-exec",
     "packages": { "pacman": "xdg-terminal-exec", "apt": "xdg-terminal-exec", "dnf": "xdg-terminal-exec", "nix": "xdg-terminal-exec" },
     "optional": false,
