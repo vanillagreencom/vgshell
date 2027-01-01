@@ -528,7 +528,7 @@ ENGINE_TTY=pty tui "$plugin" install.sh -- claude
 check "the install entry installs the row it is handed" log_is "mise [use] [-g] [claude] {age=0}"
 ENGINE_TTY=pty tui "$plugin" install.sh -- claude
 check "a tool refusal shows the result without diagnostic keys" out_has "This tool is already installed."
-check "a tool refusal keeps its diagnostic in the developer log" grep -qF "devtools: refused: id=claude state=installed" "$home/.local/state/vgshell/devtools/actions.log"
+check "a tool refusal leaves no action log" test ! -e "$home/.local/state/vgshell/devtools/actions.log"
 check "a plain install-launch failure keeps the terminal open" row_plain_prompt "$plugin"
 reset_world
 echo false >"$state/auto_prune"
@@ -536,7 +536,7 @@ ENGINE_TTY=pty engine "$plugin" -- install claude
 engine "$plugin" VGS_TUI_LIB="$repo/bin/lib/tui.sh" -- launchers refresh
 check "launcher results use plain messages" out_has "Created the launcher for claude."
 check "launcher diagnostics stay out of the presenter output" test "$(grep -c 'launcher=' "$tmp/out" || true)" == 0
-check "launcher diagnostics stay in the developer log" grep -qF "launcher=written command=claude" "$home/.local/state/vgshell/devtools/actions.log"
+check "launcher results leave no action log" test ! -e "$home/.local/state/vgshell/devtools/actions.log"
 : >"$log"
 ENGINE_TTY=pty tui "$plugin" update.sh -- claude
 check "the update entry updates the row it is handed" log_is "mise [up] [claude] {age=0}"
@@ -559,7 +559,7 @@ check "a Ctrl-C in the filter exits 130" test "$status" == 130
 ENGINE_TTY=pty tui "$plugin" install.sh GUM_PICK="Not offered" --
 check "a pick the filter was not offered is refused" out_has "This tool is unavailable. Open Dev Tools and choose another tool."
 check "that refusal runs nothing" log_is ""
-check "the unlisted pick stays in the developer log" grep -qF "devtools: refused: picked=Not offered reason=unlisted" "$home/.local/state/vgshell/devtools/actions.log"
+check "an unlisted pick leaves no action log" test ! -e "$home/.local/state/vgshell/devtools/actions.log"
 tui "$plugin" devtools.sh -- list --json
 check "the TUI script refuses a verb it does not run" out_has "This tool action is invalid. Open the action from Dev Tools."
 in_world -- "$plugin/tui/install.sh" claude

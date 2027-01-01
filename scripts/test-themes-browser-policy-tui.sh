@@ -73,7 +73,7 @@ verify() { # SCRIPT
     local libpath=""
     [[ $lib == tree ]] && libpath="$tree/bin/lib/tui.sh"
     if [[ -n $arg ]]; then run "$file" "$code" "$libpath" "$arg"; else run "$file" "$code" "$libpath"; fi
-    if [[ $status == "$want_status" && $first == "$want_first" && $calls == "$want_calls" ]]; then
+    if [[ $status == "$want_status" && $first == "$want_first" && $calls == "$want_calls" && ! -e $TMP_ROOT/.local/state/vgshell/themes/setup.log ]]; then
       [[ ${2:-} == quiet ]] || ok "$label"
     else
       red=1

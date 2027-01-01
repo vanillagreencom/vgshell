@@ -94,7 +94,7 @@ case_refuses_without_loginctl() {
 case_refuses_an_argument() {
   linger "$1" no "$stub" --
   linger "$1" no "$stub" -- extra
-  [[ $status == 2 && $first == "This setup request is invalid. Open Automations and try again." && -z $calls ]]
+  [[ $status == 2 && $first == "This setup request is invalid. Open Automations and try again." && -z $calls && ! -e $TMP_ROOT/.local/state/vgshell/automations/setup.log ]]
 }
 case_refuses_outside_the_presenter() {
   printf 'no\n' >"$TMP_ROOT/state"

@@ -8,6 +8,7 @@ source "$VGS_TUI_LIB"
 log="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/google-drive/setup.log"
 runner="$VGS_PLUGIN_DIR/bin/google-drive"
 mkdir -p -- "${log%/*}"
+: >"$log"
 [[ $# -le 1 ]] || vgs_tui_refuse "$log" 2 "google-drive: refused: arguments=pair-id" "Open Set up two-way sync from the Google Drive page." || exit
 vgs_tui_header "Set up two-way sync" \
   "Review both folders, missing access files and download copies before confirming." \

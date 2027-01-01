@@ -12,6 +12,7 @@ source "$VGS_TUI_LIB"
 log="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/google-drive/setup.log"
 runner="$VGS_PLUGIN_DIR/bin/google-drive"
 mkdir -p -- "${log%/*}"
+: >"$log"
 [[ $# == 0 ]] || vgs_tui_refuse "$log" 2 "google-drive: refused: arguments=none" "Open Add a folder pair from the Google Drive page in Settings." || exit
 
 # A JSON string of $1: a backslash and a quote escaped. A control

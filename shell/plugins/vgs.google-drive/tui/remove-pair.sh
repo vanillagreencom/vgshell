@@ -13,6 +13,7 @@ source "$VGS_TUI_LIB"
 log="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/google-drive/setup.log"
 runner="$VGS_PLUGIN_DIR/bin/google-drive"
 mkdir -p -- "${log%/*}"
+: >"$log"
 [[ $# == 1 && ${#1} -ge 1 && ${#1} -le 256 && $1 != *[[:cntrl:]]* ]] ||
   vgs_tui_refuse "$log" 2 "google-drive: refused: arguments=pair-id" "Use Remove beside a folder pair in Google Drive settings." || exit
 id="$1"

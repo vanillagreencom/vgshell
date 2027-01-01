@@ -2608,6 +2608,17 @@ shell_launch() {
   # the user's applications directory made after that is never listed.
   mkdir -p -- "$config_home/vgshell" "$state_home/vgshell" "$rt_dir/vgshell/tui" "$data_home/applications" 9>&-
   truncate -s 0 -- "$lock" 9>&-
+  # Remove the retired setup logs on the first start after an upgrade.
+  # Drop this migration in the release after the next one.
+  local state="$state_home/vgshell" retired=()
+  if [[ ! -L $state_home && ! -L $state ]]; then
+    for stale in "$state"/{automations/setup.log,devtools/actions.log,notifications/diagnostics.log,themes/setup.log}; do
+      [[ ! -L ${stale%/*} && ! -L $stale && -f $stale ]] && retired+=("$stale")
+    done
+    if (( ${#retired[@]} )); then
+      rm -f -- "${retired[@]}" 9>&- || printf 'vgshell: setup-log-cleanup=failed\n' >&2
+    fi
+  fi
   # The instance lock proves no shell is alive. Its scanner can still be
   # exiting, so take the snapshot lock before removing its last writes.
   for stale in "$rt_dir"/vgshell-sources-*; do

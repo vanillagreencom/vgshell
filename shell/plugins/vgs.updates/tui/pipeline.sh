@@ -1170,6 +1170,7 @@ _updates_main() {
     exit "$status"
   fi
   mv -f -- "$UPDATES_LOG_PART" "$_updates_log"
+  : >"$state/diagnostics.log"
   _updates_pid=$BASHPID
   # The result list, the failed parts and the first one's result, the part
   # now running, whether the computer is rebooting, and the file a failed

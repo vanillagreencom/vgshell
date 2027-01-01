@@ -10,6 +10,7 @@ source "$VGS_TUI_LIB"
 log="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/google-drive/setup.log"
 runner="$VGS_PLUGIN_DIR/bin/google-drive"
 mkdir -p -- "${log%/*}"
+: >"$log"
 [[ $# == 0 ]] || vgs_tui_refuse "$log" 2 "google-drive: refused: arguments=none" "Use Sign in to Google in Google Drive settings." || exit
 vgs_tui_header "Sign in to Google" "VGS syncs your folder pairs. With two-way sync, local removals go to Drive Trash." \
   "Signing in lets VGS read and change files in your Google Drive." \

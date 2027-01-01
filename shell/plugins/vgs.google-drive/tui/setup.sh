@@ -13,6 +13,7 @@ source "$VGS_TUI_LIB"
 log="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/google-drive/setup.log"
 runner="$VGS_PLUGIN_DIR/bin/google-drive"
 mkdir -p -- "${log%/*}"
+: >"$log"
 [[ $# == 0 ]] || vgs_tui_refuse "$log" 2 "google-drive: refused: arguments=none" "Use Set up again beside Hourly sync in Google Drive settings." || exit
 vgs_tui_header "Set up hourly sync again" "Sync runs every hour while you are signed in to this computer, even when VGS is closed."
 vgs_tui_logged "$log" "$runner" install >>"$log" ||

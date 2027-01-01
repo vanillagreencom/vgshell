@@ -7,9 +7,8 @@
 #
 #   open.sh <absolute path>
 #
-# Exits with the editor's status. Presented refusals keep their
-# keyed line in $XDG_STATE_HOME/vgshell/notifications/diagnostics.log and show
-# a plain explanation. Outside the presenter, the keyed line goes to stderr.
+# Exits with the editor's status. Presented refusals show a plain explanation.
+# Outside the presenter, the keyed line goes to stderr.
 # Keys: `notifications: refused: tui=missing`, exit 2, outside the
 # presenter; `notifications: refused: argument=<count>`, exit 2;
 # `notifications: refused: path=<path> reason=relative`, exit 2;
@@ -22,10 +21,6 @@ set -Eeuo pipefail
 refuse() { # STATUS FIRST_LINE [ENGLISH...]
   local status="$1"
   if [[ -n ${VGS_TUI_LIB:-} ]]; then
-    local dir="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/notifications"
-    if ! { mkdir -p -- "$dir" && printf 'notifications: refused: %s\n' "$2" >>"$dir/diagnostics.log"; } 2>/dev/null; then
-      printf 'VGS could not save the error details.\n' >&2
-    fi
     case "$2" in
       file=unreadable*) shift 2; printf '%s\n' "$@" >&2 ;;
       *) printf 'The file request is invalid. Open Notifications and try again.\n' >&2 ;;

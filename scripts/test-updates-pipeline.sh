@@ -810,6 +810,8 @@ row_failure() {
   assert "a failed source is not a stopped run" out_lacks "The update stopped."
   assert "a failed source still asks to reboot after an upgraded kernel" has_call "gum confirm --affirmative=Reboot --negative=Later --default=false -- The run updated linux, which takes effect after a reboot. Reboot now?"
   assert "the outcome separates the first failure and its cause" outcome_is failed "mise failed" "error: failed to install crush. Next: update again." ""
+  pipeline update-source.sh flatpak
+  assert "the next run clears the previous failure" test ! -s "$state/vgshell/updates/diagnostics.log"
 }
 # A failed theme change and AUR build skip the VGS rebuild and leave one
 # end block after the shell restart and reboot answer. These wording
@@ -1485,7 +1487,7 @@ row_recheck_replaced_tree() {
   assert "the package transaction replaced the command tree" test -d "$previous"
   assert "the replacement run restarts the shell" has_call "vgshell restart"
   assert "the recheck reaches the replacement's Updates service" has_call "updates-target-reached"
-  assert "a missing target during registration is not a failed recheck" test ! -e "$state/vgshell/updates/diagnostics.log"
+  assert "a missing target during registration is not a failed recheck" test ! -s "$state/vgshell/updates/diagnostics.log"
   rm -rf -- "${tree:?}"
   mv -- "$previous" "$tree"
 }
@@ -1522,6 +1524,7 @@ row_busy() {
   reset_fix
   mkdir -p "$state/vgshell/updates"
   printf 'earlier run\n' >"$log"
+  printf 'active run\n' >"$state/vgshell/updates/diagnostics.log"
   # This suite's own shell holds the lock, so closing its descriptor frees it.
   local held
   exec {held}>>"$rt/vgs-tui-updates.lock"
@@ -1530,6 +1533,7 @@ row_busy() {
   exec {held}>&-
   assert "a second run is refused busy" test "$status" == 75
   assert "a busy run leaves the running run's log" test "$(cat "$log")" == "earlier run"
+  assert "a busy run keeps the active diagnostics" diag_has "active run"
   assert "a busy run asks vgshell nothing" test ! -s "$tmp/seq"
 }
 # Allocation happens before the update owns the lock or replaces its log.

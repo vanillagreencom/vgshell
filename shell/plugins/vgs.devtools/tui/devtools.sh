@@ -19,10 +19,9 @@
 #       picked. No row to offer, or leaving the filter with Esc, exits 0
 #       and runs nothing; Ctrl-C exits 130.
 #
-# The exit status is the engine's. `devtools: refused: picked=<line>
-# reason=unlisted`, exit 1, when the filter answers a line it was not
-# offered. Refusals, exit 2: `devtools: refused: tui=missing` outside the
-# presenter, and `devtools: refused: verb=<verb>` for any other verb.
+# The exit status is the engine's. An unlisted pick exits 1. An invalid
+# verb or a run outside the presenter (`devtools: refused: tui=missing`)
+# exits 2.
 set -euo pipefail
 
 lib="${VGS_TUI_LIB:-}"
@@ -33,11 +32,8 @@ if [[ -z $lib || $tree == "$lib" || -z ${VGS_PLUGIN_DIR:-} ]]; then
 fi
 engine=("$VGS_PLUGIN_DIR/bin/devtools" --tree "$tree")
 
-refuse() { # STATUS DIAGNOSTIC MESSAGE
-  local dir="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/devtools"
-  mkdir -p -- "$dir"
-  printf 'devtools: refused: %s\n' "$2" >>"$dir/actions.log"
-  printf '%s\n' "$3" >&2
+refuse() { # STATUS MESSAGE
+  printf '%s\n' "$2" >&2
   exit "$1"
 }
 
@@ -45,7 +41,7 @@ verb="${1:-}"
 case "$verb" in
   install|update|remove|version|pin|unpin|rollback|update-all|install-launch) ;;
   *)
-    refuse 2 "verb=${verb:-missing}" "This tool action is invalid. Open the action from Dev Tools."
+    refuse 2 "This tool action is invalid. Open the action from Dev Tools."
     ;;
 esac
 # shellcheck source=/dev/null
@@ -120,4 +116,4 @@ for ((i = 0; i < ${#labels[@]}; i++)); do
   IFS=$'\t' read -r -a target <<<"${words[i]}"
   exec "${engine[@]}" "$verb" "${target[@]}"
 done
-refuse 1 "picked=$picked reason=unlisted" "This tool is unavailable. Open Dev Tools and choose another tool."
+refuse 1 "This tool is unavailable. Open Dev Tools and choose another tool."

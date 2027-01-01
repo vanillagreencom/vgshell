@@ -5,8 +5,7 @@
 # log their argv. It proves the script runs $EDITOR
 # split on white space with the file last, prefers VISUAL over EDITOR, hands on the editor's failure, and refuses by key a
 # relative path, a file it cannot read, a missing opener, a wrong argument
-# count and a run outside the presenter. Presented refusal keys stay in
-# the diagnostic log. Child stdout and stderr remain unchanged. Each run has no controlling
+# count and a run outside the presenter. Presented refusals leave no diagnostic log. Child stdout and stderr remain unchanged. Each run has no controlling
 # terminal and a PATH of the stand-ins and a few host tools.
 #
 # The controls at the end edit a copy of the script, one rule at a time, and
@@ -51,7 +50,7 @@ mkdir -p "$(dirname -- "$file")"
 printf 'transcript\n' >"$file"
 
 # open SCRIPT PATH_HEAD EXIT [NAME=VALUE...] -- ARGS...: the status in
-# $status, visible streams in $visible/$output, the logged key in $diagnostic,
+# $status, visible streams in $visible/$output, the log path in $diagnostic,
 # and the stand-ins' calls in $calls.
 open_file() {
   local copy="$1" head="$2" code="$3"
@@ -61,13 +60,11 @@ open_file() {
   shift
   printf '%s\n' "$code" >"$TMP_ROOT/exit"
   : >"$TMP_ROOT/calls"
-  mkdir -p "$TMP_ROOT/state/vgshell/notifications"
-  : >"$TMP_ROOT/state/vgshell/notifications/diagnostics.log"
+  diagnostic="$TMP_ROOT/state/vgshell/notifications/diagnostics.log"
   status=0
   setsid -w env -i PATH="$head:$tools" HOME="$TMP_ROOT" XDG_STATE_HOME="$TMP_ROOT/state" VGS_TUI_LIB="$repo/bin/lib/tui.sh" "${env[@]}" bash "$copy" "$@" >"$TMP_ROOT/out" 2>"$TMP_ROOT/err" </dev/null || status=$?
   visible="$(cat "$TMP_ROOT/err")"
   output="$(cat "$TMP_ROOT/out")"
-  diagnostic="$(cat "$TMP_ROOT/state/vgshell/notifications/diagnostics.log")"
   first="$(head -n 1 "$TMP_ROOT/err" 2>/dev/null || true)"
   calls="$(cat "$TMP_ROOT/calls")"
 }
@@ -86,11 +83,11 @@ case_the_editor_failure() {
 }
 case_refuses_a_relative_path() {
   open_file "$1" "$opener" 0 "EDITOR=$opener/editor" -- "-R"
-  [[ $status == 2 && $diagnostic == "notifications: refused: path=-R reason=relative" && -n $visible && $visible != *"notifications: refused:"* && -z $calls ]]
+  [[ $status == 2 && ! -e $diagnostic && -n $visible && $visible != *"notifications: refused:"* && -z $calls ]]
 }
 case_refuses_a_missing_file() {
   open_file "$1" "$opener" 0 "EDITOR=$opener/editor" -- "$TMP_ROOT/gone.log"
-  [[ $status == 1 && $diagnostic == "notifications: refused: file=unreadable path=$TMP_ROOT/gone.log" && -n $visible && $visible != *"notifications: refused:"* && -z $calls ]]
+  [[ $status == 1 && ! -e $diagnostic && -n $visible && $visible != *"notifications: refused:"* && -z $calls ]]
 }
 case_refuses_without_an_opener() {
   open_file "$1" "$TMP_ROOT/empty" 0 -- "$file"
@@ -98,7 +95,7 @@ case_refuses_without_an_opener() {
 }
 case_refuses_two_arguments() {
   open_file "$1" "$opener" 0 "EDITOR=$opener/editor" -- "$file" "$file"
-  [[ $status == 2 && $diagnostic == "notifications: refused: argument=2" && -n $visible && $visible != *"notifications: refused:"* && -z $calls ]]
+  [[ $status == 2 && ! -e $diagnostic && -n $visible && $visible != *"notifications: refused:"* && -z $calls ]]
 }
 case_refuses_outside_the_presenter() {
   status=0
@@ -116,9 +113,9 @@ done
 CONTROL_CASES=(case_editor_with_its_words case_refuses_a_relative_path case_refuses_a_missing_file case_the_editor_failure)
 CONTROL_NEEDLES=('vgs_tui_edit "$file"' '[[ $file == /* ]] || refuse 2' '[[ -f $file && -r $file ]] || refuse 1' 'vgs_tui_edit "$file"')
 CONTROL_REPLACEMENTS=('true' 'true || refuse 2' 'true || refuse 1' 'vgs_tui_edit "$file" || true')
-CONTROL_CASES+=(case_refuses_a_missing_file case_the_editor_failure)
-CONTROL_NEEDLES+=('>>"$dir/diagnostics.log"' 'vgs_tui_edit "$file"')
-CONTROL_REPLACEMENTS+=('>&2' 'vgs_tui_edit "$file" >/dev/null 2>/dev/null')
+CONTROL_CASES+=(case_the_editor_failure)
+CONTROL_NEEDLES+=('vgs_tui_edit "$file"')
+CONTROL_REPLACEMENTS+=('vgs_tui_edit "$file" >/dev/null 2>/dev/null')
 for i in "${!CONTROL_CASES[@]}"; do
   case="${CONTROL_CASES[i]}"
   copy="$TMP_ROOT/copy.sh"

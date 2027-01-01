@@ -9,11 +9,9 @@
 #   linger.sh
 #
 # Exits 0 when lingering is on, or the user declined; loginctl's status
-# when it fails. Refusals, one keyed line on stderr: `automations: refused:
-# tui=missing`, exit 2, outside the presenter; `automations: refused:
-# argument=<arg>`, exit 2; `automations: refused: loginctl=missing`, exit 1;
-# `automations: refused: linger=unreadable exit=<n>`, exit 1, when
-# loginctl cannot answer.
+# when it fails. Outside the presenter, `automations: refused: tui=missing`
+# exits 2. In the window, an argument exits 2 and a missing or unreadable
+# loginctl answer exits 1.
 set -Eeuo pipefail
 
 refuse() { # STATUS FIRST_LINE [ENGLISH...]
@@ -21,9 +19,6 @@ refuse() { # STATUS FIRST_LINE [ENGLISH...]
   if [[ -z ${VGS_TUI_LIB:-} ]]; then
     printf 'automations: refused: %s\n' "$2" >&2
   else
-    local dir="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/automations"
-    mkdir -p -- "$dir"
-    printf 'automations: refused: %s\n' "$2" >>"$dir/setup.log"
     case "$2" in
       loginctl=missing) printf 'Automations cannot run while you are logged out on this system.\n' >&2 ;;
       linger=unreadable*) printf 'Could not check whether automations can run while you are logged out. Try again.\n' >&2 ;;

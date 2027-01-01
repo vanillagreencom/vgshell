@@ -11,6 +11,7 @@ source "$VGS_TUI_LIB"
 log="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/google-drive/setup.log"
 runner="$VGS_PLUGIN_DIR/bin/google-drive"
 mkdir -p -- "${log%/*}"
+: >"$log"
 [[ $# == 0 ]] || vgs_tui_refuse "$log" 2 "google-drive: refused: arguments=none" "Open Start the folder pair list again from the Google Drive page in Settings." || exit
 
 vgs_tui_header "Start the folder pair list again" "VGS keeps the damaged folder pair list beside a new empty list." \

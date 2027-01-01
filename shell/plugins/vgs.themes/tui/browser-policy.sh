@@ -4,9 +4,8 @@
 # installs the Chromium-family colour writer and its sudoers rule once,
 # sudo asking for the password in this terminal
 # (docs/architecture/themes.md § Targets). The VGS tree is the one
-# VGS_TUI_LIB lies in. Ends with the install's exit code. Refusals, one keyed
-# line on stderr: `themes: refused: tui=missing`, exit 2, outside the
-# presenter; `themes: refused: argument=<arg>`, exit 2.
+# VGS_TUI_LIB lies in. Ends with the install's exit code. An argument or
+# a run outside the presenter (`themes: refused: tui=missing`) exits 2.
 set -euo pipefail
 
 lib="${VGS_TUI_LIB:-}"
@@ -15,9 +14,6 @@ if [[ -z $lib ]]; then
   exit 2
 fi
 if [[ $# -gt 0 ]]; then
-  dir="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/themes"
-  mkdir -p -- "$dir"
-  printf 'themes: refused: argument=%s\n' "$1" >>"$dir/setup.log"
   printf 'This setup request is invalid. Open Themes and try again.\n' >&2
   exit 2
 fi

@@ -7,6 +7,7 @@ source "$VGS_TUI_LIB"
 log="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/google-drive/setup.log"
 runner="$VGS_PLUGIN_DIR/bin/google-drive"
 mkdir -p -- "${log%/*}"
+: >"$log"
 [[ $# == 0 ]] || vgs_tui_refuse "$log" 2 "google-drive: refused: arguments=none" "Use Sign out in Google Drive settings." || exit
 vgs_tui_header "Sign out of Google Drive" "Sign out stops the sync until you sign in again." \
   "Your files stay on this computer and on Google Drive."

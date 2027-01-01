@@ -155,9 +155,8 @@ case_connect_runs_its_direction() {
 case_connect_reads_this_runs_refusal() {
   tui "$1" "fail google-drive: refused: credential=absent account=client-secret" ""
   [[ $status == 1 ]] && shows "Add the client ID and the client secret" || return 1
-  # An earlier run's refusal stays in the log; this run's failure has none.
   tui "$1" "fail" ""
-  [[ $status == 1 ]] && shows "VGS could not sign you in to Google." && ! shows "client secret"
+  [[ $status == 1 && ! -s $log ]] && shows "VGS could not sign you in to Google." && ! shows "client secret"
 }
 case_add_pair_defines_the_answers() {
   tui "$1" "" "$(printf '%s\n' 'My "Docs" \ 2026' '/Docs/Taxes/' "$home/gdrive/")"
@@ -211,7 +210,7 @@ case_reset_pairs_reads_this_runs_refusal() {
   tui "$1" "fail google-drive: refused: pairs=valid" yes
   [[ $status == 0 ]] && ! shows "pairs=valid" || return 1
   tui "$1" "fail" yes
-  [[ $status == 1 ]] && shows "The details are in" && ! shows "pairs=valid"
+  [[ $status == 1 && ! -s $log ]] && shows "The details are in" && ! shows "pairs=valid"
 }
 case_sign_out_runs_its_direction_after_yes() {
   tui "$plugin/tui/sign-out.sh" "" yes
@@ -247,17 +246,12 @@ case_initialize_confirmation_is_visible() {
 }
 case_refuses_an_argument() {
   local script
-  for script in setup add-pair connect sign-out; do
-    tui "$plugin/tui/$script.sh" "" "" extra
-    [[ $status == 2 && $calls == '[]' ]] || return 1
+  mkdir -p -- "${log%/*}"
+  for script in setup add-pair connect sign-out reset-pairs remove-pair initialize; do
+    printf 'previous run\n' >"$log"
+    tui "$plugin/tui/$script.sh" "" "" extra extra
+    [[ $status == 2 && $calls == '[]' && $(wc -l <"$log") == 1 ]] || return 1
   done
-  tui "$plugin/tui/reset-pairs.sh" "" "" extra
-  [[ $status == 2 && $calls == '[]' ]] || return 1
-  tui "$plugin/tui/remove-pair.sh" "" "" docs extra
-  [[ $status == 2 && $calls == '[]' ]] || return 1
-  tui "$plugin/tui/initialize.sh" "" "" docs extra
-  [[ $status == 2 && $calls == '[]' ]] || return 1
-  true
 }
 CASES=(case_setup_installs:setup case_setup_failure_reads_plainly:setup case_connect_runs_its_direction:connect case_connect_reads_this_runs_refusal:connect
   case_add_pair_defines_the_answers:add-pair case_add_pair_refusal_reads_plainly:add-pair case_add_pair_pairs_invalid_refusal_reads_plainly:add-pair case_add_pair_install_failure_reads_plainly:add-pair
@@ -278,9 +272,9 @@ done
 CONTROL_CASES=(case_setup_installs case_connect_reads_this_runs_refusal case_add_pair_defines_the_answers case_add_pair_refusal_reads_plainly case_add_pair_pairs_invalid_refusal_reads_plainly case_add_pair_install_failure_reads_plainly
   case_remove_pair_removes_the_named_after_yes case_remove_pair_removes_the_named_after_yes case_remove_pair_refuses_a_bad_id case_remove_pair_refuses_a_bad_id case_reset_pairs_runs_after_yes case_reset_pairs_reads_this_runs_refusal case_sign_out_runs_its_direction_after_yes case_sign_out_reads_this_runs_refusal)
 CONTROL_SCRIPTS=(setup connect add-pair add-pair add-pair add-pair remove-pair remove-pair remove-pair remove-pair reset-pairs reset-pairs sign-out sign-out)
-CONTROL_NEEDLES=('"$runner" install >>"$log"' 'tail -c "+$((logged + 1))" -- "$log"' 's="${s//\"/\\\"}";' '*rule=local-overlap* | *rule=remote-overlap*)' '*pairs=invalid*)' "*\$'\\n'install=failed*"
-  'vgs_tui_confirm "Remove this folder pair? Its files stay." || status=$?' '[[ $listed != "$id" ]] || label="$name"' '${#1} -le 256' '$1 != *[[:cntrl:]]*' '"$runner" pairs-reset' 'tail -c "+$((logged + 1))" -- "$log"' 'vgs_tui_confirm "Sign out of Google Drive?" || status=$?' '*credential=locked*)')
-CONTROL_REPLACEMENTS=('true >>"$log"' 'cat -- "$log"' ':;' '*rule=no-such-rule*)' '*pairs=no-such*)' '*no-such*' 'true' 'label="$name"' '${#1} -le 999' 'true' 'true' 'cat -- "$log"' 'true' '*credential=no-such*)')
+CONTROL_NEEDLES=('"$runner" install >>"$log"' ': >"$log"' 's="${s//\"/\\\"}";' '*rule=local-overlap* | *rule=remote-overlap*)' '*pairs=invalid*)' "*\$'\\n'install=failed*"
+  'vgs_tui_confirm "Remove this folder pair? Its files stay." || status=$?' '[[ $listed != "$id" ]] || label="$name"' '${#1} -le 256' '$1 != *[[:cntrl:]]*' '"$runner" pairs-reset' ': >"$log"' 'vgs_tui_confirm "Sign out of Google Drive?" || status=$?' '*credential=locked*)')
+CONTROL_REPLACEMENTS=('true >>"$log"' ':' ':;' '*rule=no-such-rule*)' '*pairs=no-such*)' '*no-such*' 'true' 'label="$name"' '${#1} -le 999' 'true' 'true' ':' 'true' '*credential=no-such*)')
 CONTROL_CASES+=(case_initialize_routes_the_selected_pair)
 CONTROL_SCRIPTS+=(initialize)
 CONTROL_NEEDLES+=('"$runner" initialize --pair "$selected"')

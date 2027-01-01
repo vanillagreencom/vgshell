@@ -63,7 +63,7 @@ suite() {
   check "a name query lists both same-named files, and no name a line cannot hold" $'~/docs/a/report.txt\n~/docs/b/report.txt' "$(paths <<<"$got" | sort)"
   check "a name query leaves hidden files outside the hidden roots" 0 "$(grep -c 'hidden-report' <<<"$got" || true)"
   check "the index lives in the launcher's cache" yes "$([[ -s $TMP_ROOT/cache/vgshell/launcher/f.idx ]] && echo yes || echo no)"
-  check "the index holds one line per name and no tab or newline name" 0 "$(grep -c 'tab\|^report.txt.*line' "$TMP_ROOT/cache/vgshell/launcher/f.idx" || true)"
+  check "the index holds one line per name and no tab or newline name" 0 "$(grep -cE $'/docs/tab\t|^report\\.txt$|/docs/line$' "$TMP_ROOT/cache/vgshell/launcher/f.idx" || true)"
   got="$(run "$script" query f settings)"
   check "hidden roots are searched" "~/.config/app/settings.ini" "$(paths <<<"$got")"
   got="$(run "$script" query f docs/a)"

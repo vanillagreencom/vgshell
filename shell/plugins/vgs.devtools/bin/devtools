@@ -936,14 +936,7 @@ async function otherTool(key, verb) {
 
 function actionDiagnostic(raw, message) {
     if (!process.env.VGS_TUI_LIB) return process.stdout.write(raw + "\n");
-    logActionDiagnostic(raw);
     process.stdout.write(message + "\n");
-}
-
-function logActionDiagnostic(raw) {
-    const log = path.join(process.env.XDG_STATE_HOME || path.join(HOME, ".local", "state"), "vgshell", "devtools", "actions.log");
-    fs.mkdirSync(path.dirname(log), { recursive: true });
-    fs.appendFileSync(log, raw + "\n");
 }
 
 function launcherLine(state, command) {
@@ -1128,7 +1121,6 @@ main(async () => {
         await execute();
     } catch (e) {
         if (!(e instanceof Refusal) || !process.env.VGS_TUI_LIB) throw e;
-        logActionDiagnostic("devtools: refused: " + e.first + "\n" + e.detail);
         process.stderr.write(View.actionErrorText(e.first) + "\n");
         process.exit(e.status);
     }

@@ -85,6 +85,14 @@ fi
 exit "${STUB_EXIT:-0}"
 EOF
 chmod +x "$tmp/qs"
+# Restart checks Arch Qt compatibility. The fixture has no installed engine package.
+cat >"$tmp/pacman" <<'SH'
+#!/bin/sh
+[ "$*" = "-Qql -- vgshell-quickshell" ] || exit 98
+printf "error: package 'vgshell-quickshell' was not found\n" >&2
+exit 1
+SH
+chmod +x "$tmp/pacman"
 # The stub hyprctl answers the preflight's `-j version` and restart's
 # `-j status`, the Lua dialect. `-j monitors` appends a line to
 # STUB_HYPR_LOG and answers STUB_MONITORS, or fails as a Hyprland that is
@@ -221,6 +229,25 @@ apps_dir() { # BIN
   printf 'apps=%s\n' "$(<"$rt/record.apps")"
   kill -KILL "$shell" "$runner" 2>/dev/null || true
   wait "$runner" 2>/dev/null || true
+}
+setup_logs() { # BIN
+  new_rt
+  local state="$rt/state/vgshell" file
+  local old=(automations/setup.log devtools/actions.log notifications/diagnostics.log themes/setup.log)
+  mkdir -p "$state"/{automations,devtools,notifications,themes,updates}
+  for file in "${old[@]}" updates/diagnostics.log; do printf 'previous\n' >"$state/$file"; done
+  local launch=("${base_env[@]}" XDG_STATE_HOME="$rt/state" XDG_RUNTIME_DIR="$rt" STUB_RECORD="$rt/record"
+    STUB_LOCK="$rt/vgshell.lock" STUB_HYPR_LOG="$rt/hyprctl.log" "$1" run)
+  "${launch[@]}" </dev/null >"$rt/out" 2>&1 || { echo failed; return; }
+  for file in "${old[@]}"; do [[ ! -e $state/$file ]] || { echo "left=$file"; return; }; done
+  [[ -s $state/updates/diagnostics.log ]] || { echo missing; return; }
+  mkdir "$state/themes/setup.log"
+  ln -s "$state/updates/diagnostics.log" "$state/notifications/diagnostics.log"
+  mv "$state/automations" "$rt/other"
+  printf 'other\n' >"$rt/other/setup.log"
+  ln -s "$rt/other" "$state/automations"
+  "${launch[@]}" </dev/null >"$rt/out" 2>&1 || { echo failed; return; }
+  [[ -d $state/themes/setup.log && -L $state/notifications/diagnostics.log && -s $rt/other/setup.log ]] && echo cleaned
 }
 snapshot_cleanup() { # BIN
   new_rt
@@ -575,6 +602,7 @@ tree_with restart-wait "$repo/bin/vgshell" 'flock -w 10 "$lock" true' 'flock -w 
 gave_up_want="status=3 launches=6 delays=0.1,0.2,0.3,0.4,0.5 gave_up=[vgshell: shell=gave-up exits=6 status=3] notices=[notify 3 600000 0] text=yes notice_failed=[] file=empty"
 # rows: name | verdict function and its arguments after BIN | the verdict | BIN
 rows=(
+  "startup removes retired setup logs and keeps Updates diagnostics|setup_logs|cleaned|$repo/bin/vgshell"
   "snapshot cleanup waits for the scanner's final publication before starting the shell|snapshot_cleanup|blocked=true kept=true removed=true status=0 shell=true|$repo/bin/vgshell"
   "the lock file and VGSHELL_RUNNER_PID name the shell, the runner's child, which holds no descriptor on the held lock|identity|lock=shell env=shell parent=runner lockfds=0 lock=held|$repo/bin/vgshell"
   "the user's applications directory exists when the shell starts, so the desktop entry index watches it|apps_dir|apps=yes|$repo/bin/vgshell"
@@ -634,6 +662,7 @@ control() {
   got="$(verdict_of "$copy" "$4")"
   if [[ $got != "$5" ]]; then ok "control $1: $got"; else fail "control $1 still holds: $got"; fi
 }
+control stale-setup-logs 'rm -f -- "${retired[@]}" 9>&-' ':' setup_logs cleaned
 control source-cleanup-unlocked 'flock -x 8; rm -rf --' ':; rm -rf --' \
   snapshot_cleanup "$(row_want snapshot_cleanup)"
 control pid-from-runner "printf '%s\\n' \"\$BASHPID\" >&9" "printf '%s\\n' \"\$\$\" >&9" \
