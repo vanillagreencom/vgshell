@@ -45,7 +45,7 @@ cp -- "$repo/bin/vgshell-pkg" "$vgs/bin/vgshell-pkg"
 cp -R -- "$repo/bin/lib" "$vgs/bin/lib"
 cp -- "$repo/shell/Core/PackageManagers.js" "$vgs/shell/Core/PackageManagers.js"
 template="$vgs/bin/lib/tmpfiles.d/vgs-sudo-grant.conf"
-for tool in awk cat chmod chown cmp cp env find flock grep id install mkdir mktemp mv readlink rm sed touch; do
+for tool in awk cat chmod chown cmp cp dirname env find flock grep id install mkdir mktemp mv readlink rm sed touch tr; do
   tool_bin="$(command -v "$tool")" || { echo "$suite: status=not-measured missing=$tool"; exit 77; }
   ln -s -- "$tool_bin" "$bin/$tool"
 done
@@ -130,8 +130,8 @@ if [ -e "$tmp/interrupted" ]; then
 fi
 exec $unshare_bin -r env SUDO_UID="\${STUB_SUDO_UID:-$uid}" "\$@"
 EOF
-# Only the fixed pacman-conf stand-in may answer these queries. Its
-# repository results model pacman 7.1.0 pacman-conf.c show_siglevel.
+# pacman 7.1.0 pacman-conf.c show_siglevel prints nothing for inherited
+# rules and the merged rule for a repository with any override.
 cat >"$bin/pacman-conf" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >>"$tmp/conf.log"
@@ -140,10 +140,12 @@ shift 2
 case "\$*" in
   HookDir) printf '%s\n' /etc/pacman.d/hooks /etc/other-hooks ;;
   --repo-list) printf '%s\n' core local ;;
-  '--repo core SigLevel') printf '%s\n' PackageRequired PackageTrustedOnly DatabaseOptional DatabaseTrustedOnly ;;
+  SigLevel) cat "$tmp/general-level" ;;
+  '--repo core SigLevel') cat "$tmp/core-level" ;;
   '--repo local SigLevel') cat "$tmp/local-level" ;;
   *) exit 64 ;;
 esac
+[ ! -e "$tmp/read-failed" ] || [ "\$*" != "\$(cat "$tmp/read-failed")" ] || exit 1
 EOF
 chmod +x "$bin/pacman-conf"
 # visudo keeps the file it checked and its environment, and exits with $tmp/visudo-exit, 0 when absent.
@@ -231,7 +233,7 @@ fresh() {
   chmod 0755 "$root/etc" "$root/etc/tmpfiles.d" "$root/run"; chmod 0750 "$root/etc/sudoers.d"
   rm -f -- "$tmp"/{sudo.log,systemd-run.log,systemctl.log,gum.log,gum-choose.log,gum-choice,gum-choice-exit,tmpfiles.log,checked-rule,visudo-env,timer-active,foreign,date-junk,sudo-old,sudo-exit,sudo-ignores,sudo-cached,sudo-unnamed,sudo-list-raw,sudo-list-exit,visudo-exit,arm-exit,tmpfiles-exit,account,before-tree,after-tree}
   printf '0\n' >"$tmp/gum-answer"
-  rm -f -- "$tmp"/{auto-entry,conf.log,local-level,list-refused,unlisted,winner,interrupted}
+  rm -f -- "$tmp"/{auto-entry,conf.log,local-level,list-refused,unlisted,winner,interrupted,read-failed} "$access_log"
 }
 # fresh, then the placed helper installed as the root half with its boot cleanup.
 installed() {
@@ -239,14 +241,17 @@ installed() {
   cp -- "$helper" "$installed"; chmod 0755 "$installed"
   cp -- "$template" "$boot"; chmod 0644 "$boot"
 }
+access_log="$tmp/home/.local/state/vgshell/updates/auto/access.log"
 auto_world() {
   installed
   mkdir -p "$root/usr/share/vgshell/bin" "$root/usr/share/libalpm/hooks" \
     "$root/etc/pacman.d/hooks" "$root/etc/other-hooks" "$root/etc/pacman.d/repos"
   cp -- "$helper" "$package_helper"
-  printf '%s\n' '[options]' 'HookDir = /etc/other-hooks' 'Include = /etc/pacman.d/repos/*.conf' >"$pacman_conf"
+  printf '%s\n' '[options]' 'SigLevel = Required DatabaseOptional' 'HookDir = /etc/other-hooks' 'Include = /etc/pacman.d/repos/*.conf' >"$pacman_conf"
   printf '%s\n' '[core]' '  Include = /etc/pacman.d/mirrorlist' >"$root/etc/pacman.d/repos/core.conf"
   printf '%s\n' 'Server = https://example.invalid/$repo/os/$arch' >"$root/etc/pacman.d/mirrorlist"
+  : >"$tmp/core-level"
+  printf '%s\n' PackageRequired PackageTrustedOnly DatabaseOptional DatabaseTrustedOnly >"$tmp/general-level"
   printf '%s\n' PackageRequired PackageTrustedOnly DatabaseRequired DatabaseTrustedOnly >"$tmp/local-level"
   printf 'Sudoers entry: %s\n    RunAsUsers: root\n    RunAsGroups: root\n    Options: !setenv, !authenticate\n    Cwd: /\n    Commands:\n\t/usr/bin/pacman -Syu --noconfirm\n' "$auto" >"$tmp/auto-entry"
 }
@@ -331,6 +336,10 @@ root() {
   if [[ $status == "$want_exit" && ($want_err == "*" || $err == "$want_err") ]]; then ok "$name"; else fail "$name: exit=$status want=$want_exit stderr=[$err] want=[$want_err]"; fi
 }
 out_has() { grep -qF -- "$1" "$tmp/out"; }
+# The terminal wraps prose at word boundaries and indents each continuation.
+out_has_wrapped() {
+  sed -z 's/\n  */ /g' "$tmp/out" | grep -F -- "$1" >/dev/null
+}
 first_out_matches() { local first; IFS= read -r first <"$tmp/out"; [[ $first =~ $1 ]]; }
 sudo_calls() { cat -- "$tmp/sudo.log" 2>/dev/null; }
 no_rule() { [[ ! -e $rule && -z $(ls -A -- "$root/etc/sudoers.d") ]]; }
@@ -845,6 +854,7 @@ check "only the packaged root helper runs and no update starts" test "$(sudo_cal
 -n -k -l -l -u root -- /usr/bin/pacman -Syu --noconfirm
 -k"
 check "the effective local repository is checked at publication and readback" test "$(grep -cFx -- "--config $pacman_conf --repo local SigLevel" "$tmp/conf.log")" == 2
+check "core inherits the general rule at publication and readback" test "$(grep -cFx -- "--config $pacman_conf SigLevel" "$tmp/conf.log")" == 2
 check "a caller's pacman-conf is ignored" test ! -e "$tmp/path-used"
 check "no cached credential survives" test ! -e "$tmp/sudo-cached"
 check "the daily runner reads the direct helper's line" test "$("${row_env[@]}" "$helper" auto-status </dev/null)" == auto-access=active
@@ -903,7 +913,7 @@ run_tty "on checks included files before publishing" 1 auto-on
 check "untrusted input leaves no rule" no_rule
 auto_world
 run_tty "grant before a signature change" 0 auto-on
-for level in PackageNever PackageOptional PackageTrustAll empty; do
+for level in PackageNever PackageOptional; do
   printf '%s\n' "$level" DatabaseOptional DatabaseTrustedOnly >"$tmp/local-level"
   run "daily rejects $level for the local repo" 1 "vgs-sudo-grant: refused: auto-access=unknown repo=local cause=signatures" auto-status
 done
@@ -911,7 +921,106 @@ auto_world
 printf '%s\n' PackageOptional PackageTrustedOnly DatabaseOptional DatabaseTrustedOnly >"$tmp/local-level"
 run_tty "on refuses an unsigned local repo" 1 auto-on
 check "unsigned packages leave no rule" no_rule
-check "the refusal names the repo" out_has 'repo=local cause=signatures'
+check "the refusal names the repo" out_has 'package source "local"'
+check "the refusal gives the remedy" out_has_wrapped 'SigLevel = Required TrustedOnly'
+check "the refusal confirms no change" out_has 'Auto update is still off. Nothing changed.'
+check "only the log has keys" grep -qF 'repo=local cause=signatures' "$access_log"
+check "the terminal has no keyed refusal" test "$(grep -cF 'vgs-sudo-grant: refused:' "$tmp/out" || :)" == 0
+
+for target in general local; do
+  for weak in PackageOptional PackageTrustAll; do
+    auto_world
+    printf '%s\n' PackageRequired PackageTrustedOnly DatabaseOptional DatabaseTrustedOnly >"$tmp/$target-level"
+    case "$weak" in
+      PackageOptional) sed -i 's/PackageRequired/PackageOptional/' "$tmp/$target-level" ;;
+      PackageTrustAll) sed -i 's/PackageTrustedOnly/PackageTrustAll/' "$tmp/$target-level" ;;
+    esac
+    run_tty "$target rejects $weak" 1 auto-on
+    check "$target $weak leaves no rule" no_rule
+    check "$target $weak gives the remedy" out_has_wrapped 'SigLevel = Required TrustedOnly'
+    check "$target $weak reports no change" out_has 'Nothing changed.'
+  done
+done
+auto_world
+printf '%s\n' PackageOptional PackageTrustAll DatabaseOptional DatabaseTrustedOnly >"$tmp/general-level"
+printf '%s\n' PackageRequired PackageTrustedOnly DatabaseNever >"$tmp/core-level"
+run_tty "strict overrides work under a weak general rule" 0 auto-on
+check "overrides need no general read" test "$(grep -cFx -- "--config $pacman_conf SigLevel" "$tmp/conf.log" || :)" == 0
+for query in 'SigLevel' '--repo core SigLevel' '--repo local SigLevel'; do
+  auto_world
+  printf '%s\n' "$query" >"$tmp/read-failed"
+  run_tty "failed $query cannot authorize updates" 1 auto-on
+  check "failed $query leaves no rule" no_rule
+  check "failed $query explains the read" out_has 'could not verify'
+done
+for target in general core; do
+  for malformed in blank partial extra nul; do
+    auto_world
+    case "$malformed" in
+      blank) printf '\n' >"$tmp/$target-level" ;;
+      partial) printf 'PackageRequired\n' >"$tmp/$target-level" ;;
+      extra) printf '\n' >>"$tmp/$target-level" ;;
+      nul) printf '\0' >"$tmp/$target-level" ;;
+    esac
+    run_tty "$target refuses $malformed output" 1 auto-on
+    check "$target $malformed leaves no rule" no_rule
+  done
+done
+auto_world
+: >"$tmp/general-level"
+run_tty "an empty general answer refuses inheritance" 1 auto-on
+check "missing general rule leaves no grant" no_rule
+auto_world
+touch "$tmp/unlisted"
+run_tty "readback failure leaves the published rule" 1 auto-on
+check "readback locates the rule" out_has "$auto"
+check "readback tells how to remove it" out_has 'Turn off Auto update'
+check "readback does not claim no change" test "$(grep -cF 'Nothing changed.' "$tmp/out" || :)" == 0
+check "readback keys reach the log" grep -qF 'cause=not-listed' "$access_log"
+check "readback keys stay off screen" test "$(grep -cF 'vgs-sudo-grant: refused:' "$tmp/out" || :)" == 0
+rm -f -- "$tmp/unlisted"
+run_tty "retry verifies the existing rule" 0 auto-on
+check "retry retires the last refusal" test ! -s "$access_log"
+
+# Arch and CachyOS deliver these directives. The installed CachyOS variant
+# also includes its two repositories. The helper checks the original tree
+# with its prefix. Only pacman-conf needs the Include paths made absolute.
+if real_conf="$(command -v pacman-conf)"; then
+  cp -- "$bin/pacman-conf" "$tmp/conf-stub"
+  cat >"$bin/pacman-conf" <<EOF
+#!/bin/sh
+[ "\$1 \$2" = "--config $pacman_conf" ] || exit 64
+shift 2
+exec "$real_conf" --config "$tmp/query.conf" "\$@"
+EOF
+  for distribution in arch cachyos cachyos-installed; do
+    auto_world
+    printf '%s\n' '[options]' 'Architecture = auto' 'SigLevel = Required DatabaseOptional' 'LocalFileSigLevel = Optional' \
+      '[core]' 'Include = /etc/pacman.d/mirrorlist' '[extra]' 'Include = /etc/pacman.d/mirrorlist' >"$pacman_conf"
+    if [[ $distribution == cachyos-installed ]]; then
+      printf '%s\n' '[cachyos-znver4]' 'Include = /etc/pacman.d/cachyos-v4-mirrorlist' \
+        '[cachyos]' 'Include = /etc/pacman.d/cachyos-mirrorlist' >>"$pacman_conf"
+      cp -- "$root/etc/pacman.d/mirrorlist" "$root/etc/pacman.d/cachyos-v4-mirrorlist"
+      cp -- "$root/etc/pacman.d/mirrorlist" "$root/etc/pacman.d/cachyos-mirrorlist"
+    fi
+    sed "s|^Include = /etc/|Include = $root/etc/|" "$pacman_conf" >"$tmp/query.conf"
+    run_tty "real pacman-conf accepts $distribution" 0 auto-on
+    check "$distribution publishes a verified rule" test -f "$auto"
+  done
+  for override in 'PackageRequired' 'PackageRequired PackageTrustedOnly' 'Required TrustedOnly'; do
+    auto_world
+    printf '%s\n' '[options]' 'SigLevel = Optional TrustAll DatabaseOptional DatabaseTrustedOnly' \
+      '[core]' "SigLevel = $override" >"$pacman_conf"
+    cp -- "$pacman_conf" "$tmp/query.conf"
+    if [[ $override == PackageRequired ]]; then
+      run_tty "a partial override still inherits TrustAll" 1 auto-on
+      check "partial override leaves no rule" no_rule
+    else
+      run_tty "$override replaces both weak settings" 0 auto-on
+    fi
+  done
+  cp -- "$tmp/conf-stub" "$bin/pacman-conf"
+fi
 
 other_auto="$root/etc/sudoers.d/99-vgs-auto-update-4242"
 auto_world
@@ -1047,7 +1156,7 @@ check "the inline-install-blind mutant keeps the stale root half" test "$(cmp -s
 control no-update-blind "grep -Eq '^usage: sudo .*\[[^]]*N[^]]*\]' <<<\"\$help\" ||" 'true ||'
 touch "$tmp/sudo-old"
 run "the no-update-blind mutant reaches the root half" 0 "" revoke
-control warm-sudo '  sudo -k || refuse 1 "sudo=reset-failed"
+control warm-sudo '  sudo -k || refuse 1 "sudo=reset-failed" "VGS could not clear the saved sudo password. Ask your administrator to check sudo."
   trap' '  true
   trap'
 run "the warm-sudo mutant's revoke" 0 "" revoke

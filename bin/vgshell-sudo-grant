@@ -77,7 +77,8 @@
 # half enables a grant it drops the sudo credential and runs `sudo -n -N
 # /usr/bin/true`; a sudo that does not honour the rule has it revoked again.
 #
-# Every refusal prints one keyed line first: `vgs-sudo-grant: refused: <key>=<value>`.
+# Every refusal starts with `vgs-sudo-grant: refused: <key>=<value>`.
+# Attended auto-on keeps that line in the user's updates/auto/access.log.
 # On NixOS, the broad controls detect the package manager before any sudo
 # call, write nothing and run no sudo. Each reports
 # `skipped=nixos-config`; `grant` prints a `security.sudo.extraRules`
@@ -132,9 +133,21 @@ nonzero='[123456789]'
 say() { printf 'vgs-sudo-grant: %s\n' "$@" >&2; }
 refuse() { # STATUS FIRST_LINE [ENGLISH...]
   local status="$1"
-  printf 'vgs-sudo-grant: refused: %s\n' "$2" >&2
+  if [[ -n ${auto_log:-} ]]; then
+    vgs_tui_note "$auto_log" "vgs-sudo-grant: refused: $2" || :
+  else
+    printf 'vgs-sudo-grant: refused: %s\n' "$2" >&2
+  fi
   shift 2
+  if [[ ${unchanged:-} == 1 ]]; then
+    printf 'Auto update is still off. Nothing changed.\n' >&2
+  elif [[ ${auto_on:-} == 1 ]]; then
+    printf 'VGS could not confirm that Auto update is on.\n' >&2
+  fi
   (($# == 0)) || printf '%s\n' "$@" >&2
+  if [[ ${auto_on:-} == 1 && $# == 0 ]]; then
+    printf 'VGS could not check access to %s.\nAsk your administrator to check sudo and try again.\n' "$package_helper" >&2
+  fi
   exit "$status"
 }
 usage() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$self" >&2; }
@@ -218,7 +231,51 @@ trusted_path() { # ABSOLUTE_PATH
   trusted "$path"
 }
 
-auto_refuse() { refuse 1 "auto-access=unknown $1"; }
+auto_refuse() { # LOCATION cause=CAUSE
+  local detail="$1" location="${1% cause=*}" cause="${1##* cause=}" message
+  if [[ ${auto_on:-} != 1 && $cause == signature-read ]]; then
+    detail="$location cause=signatures"
+  fi
+  [[ ${auto_on:-} == 1 ]] || refuse 1 "auto-access=unknown $detail"
+  location="${location#*=}"
+  if [[ $detail == path=* ]]; then
+    printf -v location '%q' "$location"
+    detail="path=$location cause=$cause"
+  fi
+  case "$cause" in
+    signatures)
+      message="The package source \"$location\" accepts packages that nobody signed, or that are signed with a key this computer does not trust. Auto update installs only signed packages.
+In $pacman_config, or a file it includes, set SigLevel = Required TrustedOnly for this source. Then turn on Auto update again." ;;
+    signature-read)
+      message="VGS could not verify which signatures the package source \"$location\" requires.
+Check SigLevel in $pacman_config or a file it includes. Then turn on Auto update again." ;;
+    untrusted)
+      message="VGS could not verify that $location is safe to use.
+Check that it exists, belongs to root and only root can write to it or its parent folders." ;;
+    hooks|repositories|unreadable|unsupported-*|include-depth)
+      message="VGS could not read the package settings in $location.
+Check the package sources, hooks and Include lines in $pacman_config." ;;
+    stale|helper)
+      message="VGS could not use the installed copy at $location.
+Reinstall VGS and try again." ;;
+    nixos)
+      message="$location identifies this computer as running NixOS.
+Use the system update settings in your NixOS configuration." ;;
+    foreign)
+      message="A different rule already exists at $location.
+Ask your administrator to check it before turning on Auto update." ;;
+    staging|write|mode|visudo|publish)
+      message="VGS could not install the update rule at $location.
+Ask your administrator to check the sudo rules and write access there." ;;
+    *)
+      message="VGS could not verify the update rule at $location.
+Turn off Auto update to remove any remaining rule, then try again." ;;
+  esac
+  if [[ ${unchanged:-} != 1 && $cause != change && $cause != reply ]]; then
+    message+=$'\nThe rule may still be present. Turn off Auto update to remove it.'
+  fi
+  refuse 1 "auto-access=unknown $detail" "$message"
+}
 
 # pacman 7.1.0 src/common/ini.c trims whole lines, skips leading #
 # comments and splits at the first =. pacman-conf cannot list Includes
@@ -278,11 +335,24 @@ auto_hook_dir() { # DIRECTORY
 }
 
 auto_pacman_conf() {
-  env -i PATH="$prefix/usr/bin" LC_ALL=C "$prefix/usr/bin/pacman-conf" --config "$pacman_config" "$@" </dev/null
+  env -i PATH="$prefix/usr/bin" LC_ALL=C "$prefix/usr/bin/pacman-conf" --config "$pacman_config" "$@" </dev/null 2>/dev/null
+}
+
+auto_level() { # [--repo NAME], sets level
+  # Keep trailing newlines so blank lines cannot masquerade as inheritance.
+  level="$(auto_pacman_conf "$@" SigLevel | tr '\0' '!' && printf .)" || return 1
+  level="${level%.}"
+  if [[ -z $level ]]; then
+    (( $# != 0 ))
+    return
+  fi
+  [[ $level == *$'\n' ]] || return 1
+  level="${level%$'\n'}"
+  [[ -n $level && $level != *$'\n' ]]
 }
 
 auto_preflight() {
-  local hooks repos repo level path
+  local hooks repos repo level general="" path
   export LC_ALL=C
   shopt -s nullglob
   auto_config_file "$pacman_config" 0
@@ -299,14 +369,25 @@ auto_preflight() {
   [[ -n $repos ]] || auto_refuse "path=$pacman_config cause=repositories"
   while IFS= read -r repo; do
     [[ -n $repo ]] || auto_refuse "path=$pacman_config cause=repositories"
-    level="$(auto_pacman_conf --repo "$repo" SigLevel)" ||
-      auto_refuse "repo=$(printf '%q' "$repo") cause=signatures"
-    # pacman-conf.c show_siglevel prints separate package and database
-    # lines. DatabaseOptional is the Arch default for signed packages.
-    [[ $level == $'PackageRequired\nPackageTrustedOnly\nDatabaseNever' ||
-       $level == $'PackageRequired\nPackageTrustedOnly\nDatabaseOptional\nDatabaseTrustedOnly' ||
-       $level == $'PackageRequired\nPackageTrustedOnly\nDatabaseRequired\nDatabaseTrustedOnly' ]] ||
-      auto_refuse "repo=$(printf '%q' "$repo") cause=signatures"
+    # Pacman 7.1.0 conf.c merge_siglevel applies partial overrides before
+    # pacman-conf.c show_siglevel prints them. Only ALPM_SIG_USE_DEFAULT
+    # prints nothing. Read the general rule only for those repositories.
+    auto_level --repo "$repo" || auto_refuse "repo=$(printf '%q' "$repo") cause=signature-read"
+    if [[ -z $level ]]; then
+      if [[ -z $general ]]; then
+        auto_level || auto_refuse "repo=$(printf '%q' "$repo") cause=signature-read"
+        general="$level"
+      fi
+      level="$general"
+    fi
+    case "$level" in
+      $'PackageRequired\nPackageTrustedOnly\nDatabaseNever'|\
+      $'PackageRequired\nPackageTrustedOnly\nDatabaseOptional\nDatabaseTrustedOnly'|\
+      $'PackageRequired\nPackageTrustedOnly\nDatabaseRequired\nDatabaseTrustedOnly') ;;
+      PackageNever|PackageNever$'\n'*|PackageOptional$'\n'*|$'PackageRequired\nPackageTrustAll\n'*)
+        auto_refuse "repo=$(printf '%q' "$repo") cause=signatures" ;;
+      *) auto_refuse "repo=$(printf '%q' "$repo") cause=signature-read" ;;
+    esac
   done <<<"$repos"
 }
 
@@ -330,9 +411,9 @@ resolve_account() { # UID
 }
 
 with_lock() { # FUNCTION ARGS...
-  trusted "$prefix/run" || refuse 1 "untrusted=$prefix/run"
-  exec 9>>"$lock_file" || refuse 1 "lock=open path=$lock_file"
-  flock -w 60 9 || refuse 1 "lock=busy path=$lock_file" "another grant action held the lock for 60 s"
+  trusted "$prefix/run" || refuse 1 "untrusted=$prefix/run" "Ask your administrator to check ownership and permissions on $prefix/run."
+  exec 9>>"$lock_file" || refuse 1 "lock=open path=$lock_file" "Ask your administrator to check write access to $lock_file."
+  flock -w 60 9 || refuse 1 "lock=busy path=$lock_file" "Another grant action held $lock_file for 60 seconds. Wait for it to finish and try again."
   "$@"
 }
 
@@ -509,6 +590,7 @@ root_auto_on() { # UID
     chown root:root -- "$enable_staged" && chmod 0440 -- "$enable_staged" ||
       auto_refuse "path=$file cause=mode"
     visudo -cqf "$enable_staged" >/dev/null || auto_refuse "path=$file cause=visudo"
+    unchanged=0
     mv -T -- "$enable_staged" "$file" || auto_refuse "path=$file cause=publish"
     trap - EXIT
   fi
@@ -554,6 +636,10 @@ root_uninstall() { # UID
 }
 
 root_main() {
+  local auto_on=0 unchanged=0
+  if [[ ${1:-} == __auto-on ]]; then
+    auto_on=1 unchanged=1
+  fi
   [[ $- == *p* ]] || refuse 2 "startup=unprivileged" "the root half runs as #!/bin/bash -p"
   sanitize "$@"
   export LC_ALL=C
@@ -674,7 +760,7 @@ nixos_uninstall() {
 
 # Drops any cached sudo credential now and again when this command ends.
 cold_sudo() {
-  sudo -k || refuse 1 "sudo=reset-failed"
+  sudo -k || refuse 1 "sudo=reset-failed" "VGS could not clear the saved sudo password. Ask your administrator to check sudo."
   trap 'sudo -k || say "sudo=revoke-failed" "the sudo credential may still be cached; run sudo -k"' EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
@@ -975,8 +1061,10 @@ auto_change() { # ACTION EXPECTED
   local file reply
   file="$(auto_path "$uid")"
   vgs_tui_commands "$prefix/usr/bin/sudo -k -- $package_helper $1 $uid"
-  reply="$("$prefix/usr/bin/sudo" -k -- "$package_helper" "$1" "$uid" </dev/null)" ||
+  if ! reply="$("$prefix/usr/bin/sudo" -k -- "$package_helper" "$1" "$uid" </dev/null)"; then
+    [[ $1 != __auto-on ]] || return 1
     auto_refuse "path=$file cause=change"
+  fi
   [[ $reply == "$2" ]] || auto_refuse "path=$file cause=reply"
 }
 
@@ -989,11 +1077,28 @@ user_auto_on() {
   vgs_tui_text "This access covers system packages only. AUR packages and VGS install only when you press Install or Update all."
   vgs_tui_text "Turning it on starts no upgrade. Sudo may ask for your password."
   confirm_grant "Allow passwordless system updates until you turn them off?"
-  say "If this step fails, the rule may still be present. Turn off System packages or Auto update to remove it."
-  auto_change __auto-on auto-access=published
+  unchanged=0
+  if ! vgs_tui_split "$auto_log" vgs-sudo-grant auto_change __auto-on auto-access=published; then
+    # The root half already explained a refusal. A failed sudo call may
+    # have returned without a report, even after publishing the rule.
+    [[ ! -s $auto_log ]] || exit 1
+    auto_refuse "path=$(auto_path "$uid") cause=change"
+  fi
   state="$(user_auto_status)" || exit 1
   [[ $state == auto-access=active ]] || auto_refuse "path=$(auto_path "$uid") cause=not-listed"
   printf '%s\n' "$state"
+}
+
+# Keep just the latest attended attempt for the user diagnosing a refusal.
+# Replace the log before sudo runs, without following an old symlink.
+begin_auto_log() {
+  local dir="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/updates/auto" fresh
+  mkdir -p -- "$dir" && fresh="$(mktemp -- "$dir/.access.XXXXXX")" &&
+    mv -T -- "$fresh" "$dir/access.log" || {
+      printf 'Auto update is still off. Nothing changed.\nVGS could not open the log in %s.\nCheck write access and try again.\n' "$dir" >&2
+      exit 1
+    }
+  auto_log="$dir/access.log"
 }
 
 user_auto_off() {
@@ -1023,7 +1128,7 @@ user_uninstall() {
 }
 
 user_main() {
-  local verb="${1:-}"
+  local verb="${1:-}" auto_on=0 unchanged=0 auto_log=""
   (($# == 0)) || shift
   case "$verb" in
     status|revoke|install|uninstall|auto-on|auto-off|auto-status) (($# == 0)) || bad_invocation "argument=$(printf '%q' "$1")" ;;
@@ -1035,6 +1140,12 @@ user_main() {
   esac
   if [[ $verb == auto-* ]]; then
     export LC_ALL=C PATH="$prefix/usr/bin"
+  fi
+  if [[ $verb == auto-on && -t 0 && -t 1 ]]; then
+    auto_on=1 unchanged=1
+    # shellcheck source=lib/tui.sh
+    source "$lib_dir/tui.sh" || refuse 1 "library=missing path=$lib_dir/tui.sh" "VGS could not load $lib_dir/tui.sh. Reinstall VGS and try again."
+    begin_auto_log
   fi
   uid="$(id -u)" || refuse 1 "user=unknown"
   if [[ $verb == auto-* ]]; then
@@ -1057,7 +1168,7 @@ user_main() {
   if [[ $verb == auto-* || $verb == uninstall ]]; then
     [[ -z ${VGSHELL_RUNNER_PID:-} && -t 0 && -t 1 ]] || refuse 1 "terminal=required"
     # shellcheck source=lib/tui.sh
-    source "$lib_dir/tui.sh" || refuse 1 "library=missing path=$lib_dir/tui.sh"
+    [[ $auto_on == 1 ]] || source "$lib_dir/tui.sh" || refuse 1 "library=missing path=$lib_dir/tui.sh"
     cold_sudo
     "user_${verb//-/_}"
     return
