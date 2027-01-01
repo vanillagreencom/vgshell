@@ -38,6 +38,17 @@ refuse() { # STATUS MESSAGE
 }
 
 verb="${1:-}"
+if [[ $verb == confirm-delete ]]; then
+  # Only the engine asks this question. gum 2.0.2 choose/command.go
+  # starts on the selected item for a single choice. A cancelled or
+  # interrupted chooser must never authorize a deletion, even with output.
+  [[ $# == 2 && ${VGS_TUI_UNATTENDED:-} != 1 ]] || exit 130
+  # shellcheck source=/dev/null
+  source "$lib"
+  choice="$(vgs_tui_choose --header "$2" --limit=1 --selected=Keep --timeout=0s -- Keep Delete)" || exit 130
+  [[ $choice == Delete ]] || exit 130
+  exit 0
+fi
 case "$verb" in
   install|update|remove|version|pin|unpin|rollback|update-all|install-launch) ;;
   *)
@@ -92,6 +103,9 @@ if [[ $# -gt 1 ]]; then
   esac
 fi
 
+if [[ $verb == remove && ${VGS_TUI_UNATTENDED:-} == 1 ]]; then
+  refuse 130 "Nothing was deleted."
+fi
 targets="$("${engine[@]}" targets "$verb")"
 if [[ -z $targets ]]; then
   vgs_tui_step "No tools are available to $verb."
@@ -105,6 +119,9 @@ done <<<"$targets"
 status=0
 picked="$(printf '%s\n' "${labels[@]}" | vgs_tui_filter --header "Tool to $verb")" || status=$?
 # gum filter answers 1 for Esc and 130 for Ctrl-C.
+if [[ $verb == remove && ( $status != 0 || -z $picked ) ]]; then
+  printf 'Nothing was deleted.\n' >&2
+fi
 case "$status" in
   0) ;;
   1) exit 0 ;;

@@ -68,7 +68,9 @@
 //       uninstall, the path its home probe names, and the packages no
 //       other installed row lists through `vgshell pkg run remove`, then
 //       checks the probe no longer holds; a database container goes with
-//       `<runtime> rm -f`. install and update first set
+//       `<runtime> rm -f`. Database and installer removals ask first.
+//       Keeping the data or losing the question cancels with exit 130.
+//       install and update first set
 //       `upgrade.auto_prune` false in mise's global settings when it is
 //       not, so an upgrade keeps the release a running session still
 //       executes. A mise, container or installer step runs through the
@@ -864,10 +866,38 @@ async function updateAll(catalog, yes) {
     }
 }
 
+// Direct engine calls, the row action and the picker all arrive here with
+// the surveyed row. Ask before any uninstall, postRemove or home deletion.
+function confirmRemoval(section, row) {
+    let question;
+    if (section === "databases") {
+        question = "Delete " + row.name + " and all its data? You cannot get the data back.";
+    } else if (row.installer === "rustup") {
+        question = "Delete " + row.name + " and everything in .rustup, including custom toolchains? You cannot get the data back.";
+    } else if (row.installer === "opam") {
+        question = "Delete " + row.name + " and everything in .opam, including switches and your files? You cannot get the data back.";
+    } else {
+        return true;
+    }
+    if (process.env.VGS_TUI_UNATTENDED !== "1") {
+        const env = Object.assign({}, process.env, {
+            VGS_TUI_LIB: path.join(args.tree, "bin", "lib", "tui.sh"),
+            VGS_PLUGIN_DIR: PLUGIN_DIR
+        });
+        const result = childProcess.spawnSync("bash", [path.join(PLUGIN_DIR, "tui", "devtools.sh"), "confirm-delete", question],
+            { stdio: "inherit", env });
+        if (result.status === 0) return true;
+    }
+    process.stderr.write("Nothing was deleted.\n");
+    process.exitCode = 130;
+    return false;
+}
+
 async function remove(catalog, id) {
     refuseOutsideTerminal("remove", TERMINAL_DETAIL);
     const surveyed = await survey(catalog);
     const { section, row, state } = target(catalog, surveyed, id, "remove");
+    if (!confirmRemoval(section, row)) return false;
     if (section === "databases") return runSteps([[state.runtime, "rm", "-f", row.container.name]]);
     // A tool or package another installed row still declares stays.
     const keptSpecs = new Set();
@@ -1089,7 +1119,7 @@ async function execute() {
         const t = readTarget(rest, verb === "update" ? ["--mise", "--launchers"] : ["--mise"]);
         if (t.key !== null) await otherTool(t.key, verb);
         else if (verb === "update") { successId = t.id; await update(readCatalog(), t.id, t.launchers); }
-        else { successId = t.id; await remove(readCatalog(), t.id); }
+        else { successId = t.id; if (await remove(readCatalog(), t.id) === false) return; }
     } else if (verb === "use") {
         if (rest.length !== 2) bad("use=arguments");
         successId = rest[0];

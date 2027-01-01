@@ -41,7 +41,22 @@ stubs="$tmp/stubs"; mkdir -p "$stubs"
 printf '#!/bin/sh\nprintf "pacman" >>"$LOG"; for a; do printf " [%%s]" "$a" >>"$LOG"; done; echo >>"$LOG"\n' >"$stubs/pacman"
 printf '#!/bin/sh\ncase "$1" in -k) exit 0 ;; -n) shift ;; esac\nexec "$@"\n' >"$stubs/sudo"
 printf '#!/bin/sh\necho "$STUB_MACHINE"\n' >"$stubs/uname"
-printf '#!/bin/sh\ncase "$1" in choose) echo "Install without review"; exit 0 ;; style) exit 0 ;; esac\n[ "$1" = filter ] || exit 64\ncat >"$GUM_OFFERED"\n[ -z "${GUM_STATUS-}" ] || exit "$GUM_STATUS"\nprintf "%%s\\n" "$GUM_PICK"\n' >"$stubs/gum"
+cat >"$stubs/gum" <<'SH'
+#!/bin/sh
+case "$1" in
+  choose)
+    if [ -z "${GUM_CHOICE+x}" ]; then echo "Install without review"; exit 0; fi
+    printf '%s\n' "$@" >>"$GUM_OFFERED.choice"
+    printf '%s\n' "$GUM_CHOICE"
+    exit "${GUM_CHOICE_STATUS:-0}" ;;
+  style) exit 0 ;;
+  filter)
+    cat >"$GUM_OFFERED"
+    [ -z "${GUM_STATUS-}" ] || exit "$GUM_STATUS"
+    printf '%s\n' "$GUM_PICK" ;;
+  *) exit 64 ;;
+esac
+SH
 # mise: $MISE_STATE/installed holds one installed key per line,
 # $MISE_STATE/global-extra the global config's keys no install backs,
 # $MISE_STATE/auto_prune the setting, and $MISE_STATE/which/<command> what
@@ -566,6 +581,85 @@ in_world -- "$plugin/tui/install.sh" claude
 check "the TUI script outside the presenter is refused" out_has "devtools: refused: tui=missing"
 check "that refusal exits 2" test "$status" == 2
 
+# A database removal must answer the data-loss question once, whether the
+# row was picked, passed to the TUI, or passed to the engine directly.
+row_database_keep() { # PLUGIN
+  reset_world
+  rm -f -- "$tmp/offered.choice"
+  ENGINE_TTY=pty tui "$1" remove.sh GUM_CHOICE=Keep -- mysql
+  [[ $status == 130 && ! -s $log ]] && out_has "Nothing was deleted."
+}
+
+cat >"$stubs/docker" <<'SH'
+#!/bin/sh
+case "$*" in
+  'ps -a --format {{.Names}}') printf '%s\n' mysql8 postgres18 ;;
+  'rm -f mysql8'|'rm -f postgres18') printf '%s\n' "$*" >>"$LOG" ;;
+  *) exit 64 ;;
+esac
+SH
+chmod +x "$stubs/docker"
+check "Keep cancels database removal" row_database_keep "$plugin"
+check "the question names the database and the irreversible loss" grep -qxF 'Delete MySQL and all its data? You cannot get the data back.' "$tmp/offered.choice"
+check "Keep comes first and Delete comes second" test "$(tail -n 2 "$tmp/offered.choice" 2>/dev/null)" == "$(lines Keep Delete)"
+check "Keep is the default" grep -qxF -- '--selected=Keep' "$tmp/offered.choice"
+check "the chooser has no automatic timeout" grep -qxF -- '--timeout=0s' "$tmp/offered.choice"
+for answer in escape interrupted closed empty unexpected unattended; do
+  reset_world
+  rm -f -- "$tmp/offered.choice"
+  choice=Delete choice_status=0 unattended=""
+  case "$answer" in
+    escape) choice_status=1 ;;
+    interrupted) choice_status=130 ;;
+    closed) choice_status=129 ;;
+    empty) choice="" ;;
+    unexpected) choice=Yes ;;
+    unattended) unattended=1 ;;
+  esac
+  ENGINE_TTY=pty engine "$plugin" GUM_CHOICE="$choice" GUM_CHOICE_STATUS="$choice_status" VGS_TUI_UNATTENDED="$unattended" -- remove mysql
+  check "$answer cancels removal" test "$status" == 130
+  check "$answer deletes nothing" test ! -s "$log"
+  check "$answer explains the cancellation" out_has "Nothing was deleted."
+done
+check "unattended removal never asks" test ! -e "$tmp/offered.choice"
+reset_world
+ENGINE_TTY=pty tui "$plugin" remove.sh VGS_TUI_UNATTENDED=1 GUM_PICK="MySQL · Databases" GUM_CHOICE=Delete --
+check "the unattended picker declines before asking" test "$status" == 130 -a ! -s "$log" -a ! -e "$tmp/offered.choice"
+check "the unattended picker explains the cancellation" out_has "Nothing was deleted."
+reset_world
+ENGINE_TTY=pty tui "$plugin" remove.sh GUM_STATUS=1 --
+check "leaving the removal picker deletes nothing" test "$status" == 0 -a ! -s "$log"
+check "leaving the removal picker explains the cancellation" out_has "Nothing was deleted."
+reset_world
+ENGINE_TTY=pty tui "$plugin" remove.sh GUM_PICK="PostgreSQL · Databases" GUM_CHOICE=Delete --
+check "the picker asks about the selected database" grep -qxF 'Delete PostgreSQL and all its data? You cannot get the data back.' "$tmp/offered.choice"
+check "the picker asks once" test "$(grep -cxF choose "$tmp/offered.choice" 2>/dev/null || true)" == 1
+check "Delete removes the selected database once" log_is "rm -f postgres18"
+
+# The installer rows remove entire user directories, including custom
+# toolchains and switches. Keep must stop the installer as well as rm.
+for tool in rust ocaml; do
+  reset_world
+  # A mise-provided rustup can run the uninstaller without making this
+  # row a system-managed installation, which the catalog cannot remove.
+  mkdir -p "$data/bin"
+  printf '#!/bin/sh\nprintf "rustup %%s\\n" "$*" >>"$LOG"\n' >"$data/bin/rustup"
+  chmod +x "$data/bin/rustup"
+  directory="$home/.rustup"
+  [[ $tool != ocaml ]] || directory="$home/.opam"
+  mkdir -p "$directory"
+  printf 'work\n' >"$directory/own"
+  ENGINE_TTY=pty tui "$plugin" remove.sh PATH="$data/bin:$stubs:$tools" GUM_CHOICE=Keep -- "$tool"
+  check "Keep cancels $tool removal" test "$status" == 130
+  check "Keep preserves $tool data" test -f "$directory/own"
+  check "Keep runs no $tool uninstaller" test ! -s "$log"
+  ENGINE_TTY=pty tui "$plugin" remove.sh PATH="$data/bin:$stubs:$tools" GUM_CHOICE=Delete -- "$tool"
+  check "Delete removes $tool data" test "$status" == 0 -a ! -e "$directory"
+  if [[ $tool == rust ]]; then
+    check "Delete runs the Rust uninstaller once" log_is "rustup self uninstall -y"
+  fi
+done
+
 # The keeps-packages control installs through the shipped engine, then
 # removes through its copy.
 row_remove_mirror_after_install() { row_install_order "$plugin" && row_remove_mirror "$1"; }
@@ -592,6 +686,8 @@ control rails-only-postremove catalog.json $'"rails",\n            "railties",' 
 control skips-postremove bin/devtools '    runSteps((row.postRemove || []).map(step => stepArgv(catalog, step)), buildEnv(row));' '' rails_remove_kept
 control targets-every-row bin/devtools '            if (row.actions.includes(verb)) lines.push(row.name' '            lines.push(row.name' targets
 control picks-first tui/devtools.sh '  [[ ${labels[i]} == "$picked" ]] || continue' '  :' picker
+control no-delete-confirmation bin/devtools '    if (!confirmRemoval(section, row)) return false;' '' database_keep
+rm -- "$stubs/docker"
 control keeps-packages bin/devtools $'            runPackages("remove", picked.manager,' $'            if (false) runPackages("remove", picked.manager,' remove_mirror_after_install
 control update-all-pinned bin/devtools 'state.pinned = pinnedRequest(state.requested, installedVersions);' 'state.pinned = false;' update_all_skips_pinned
 control rollback-older bin/devtools 'const older = installedVersionsOf(entries).filter(v => compareVersions(v, active) < 0);' 'const older = installedVersionsOf(entries).filter(v => compareVersions(v, active) > 0);' rollback_older
