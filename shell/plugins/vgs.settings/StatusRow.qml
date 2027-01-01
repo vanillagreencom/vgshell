@@ -111,6 +111,7 @@ GroupList {
         lines: row.keys === null ? row.view.lines : []
         muted: row.view.muted
         error: row.actionReply !== "" ? row.actionReply : row.replyOf()
+        liveReason: row.plugin.enabled ? "" : Reply.line("refused: disabled=" + row.pluginId)
         action: row.action
         onAct: row.actionPressed(row.action)
         asideAction: row.asideAction

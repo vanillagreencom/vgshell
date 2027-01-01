@@ -335,10 +335,13 @@ Column {
         onClicked: line.pressSource()
     }
 
+    property string liveReason: ""
+
     component StepButton: Button {
         property var button: null
         visible: button !== null
         enabled: !line.busy
+        disabledReason: button !== null && !button.enabled ? line.liveReason : ""
         variant: "secondary"
         text: button === null ? "" : button.label
         iconName: button === null ? "" : button.tone === "danger" && button.icon === "" ? "trash" : button.icon

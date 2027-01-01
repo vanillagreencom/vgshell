@@ -720,6 +720,7 @@ Singleton {
                 placed: Logic.isPlaced(config, m),
                 builtins: Plugins.widgetBuiltinRows(id),
                 schema: m.schema,
+                autoChoiceKeys: Logic.autoChoiceKeys(m),
                 fieldRows: m.fieldRows,
                 idleFields: m.fieldRows.filter(field => field.idleStage !== "" && (field.reference || idleFields[field.idleStage].plugin === id)).map(field => idleFields[field.idleStage]),
                 settings: settings,

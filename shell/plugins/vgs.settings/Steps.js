@@ -86,9 +86,16 @@ function stepView(entry, timeText, plugin, requirements) {
     return view;
 }
 // The actions a line of ENTRY offers for PLUGIN with REQUIREMENTS, the
-// plugin's: { action, aside }, each null while the plugin is off, starts
-// or could not start.
+// plugin's: { action, aside }. While off, a declared action keeps its
+// label and gives a reason. An action selected by a report needs that report.
 function lineButtons(entry, plugin, requirements) {
+    if (entry !== null && !plugin.enabled) {
+        var locked = function (action) {
+            return action === null || action.label === "" ? null : Setup.lineButton("status", entry.key + " " + action.label, action.label,
+                { icon: action.icon, tone: action.tone, enabled: false });
+        };
+        return { action: locked(entry.action), aside: locked(entry.aside) };
+    }
     var live = entry !== null && plugin.enabled && plugin.startState === "running";
     return { action: live ? Setup.stepButton(entry, requirements) : null, aside: live ? Setup.asideButton(entry) : null };
 }

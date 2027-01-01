@@ -271,10 +271,10 @@ Item {
                 keyClick(Qt.Key_Space);
                 compare(box.checked, true, "a refused write restores the saved checked value");
                 root.pageRow = Object.assign({}, root.pageRow, { enabled: false });
-                compare(box.enabled, false);
+                verify(box.enabled);
                 const writes = fakePanel.settingWrites.length;
                 keyClick(Qt.Key_Space);
-                compare(fakePanel.settingWrites.length, writes, "the disabled switch writes nothing");
+                compare(fakePanel.settingWrites.length, writes + 1, "the switch writes while the plugin is off");
             } finally {
                 if (page !== null) releasePage(page, original);
                 else root.pageRow = original;
@@ -450,7 +450,7 @@ Item {
             releasePage(page, original);
         }
 
-        function test_keys_show_only_while_a_plugin_is_enabled() {
+        function test_keys_stay_editable_while_the_plugin_is_off() {
             const original = root.pageRow;
             root.pageRow = Object.assign({}, original, { enabled: false, binds: [Object.assign({}, original.binds[0], { description: "" })] });
             const page = createTemporaryObject(pluginPageComponent, root);
@@ -458,8 +458,9 @@ Item {
                 verify(page !== null);
                 page.open(Qt.OtherFocusReason, "Settings/Keys");
                 const shown = () => descendants(page).filter(child => child instanceof Section && child.title === "Keys" && child.visible);
-                compare(shown().length, 0);
-                compare(page.revealedRow, null);
+                tryVerify(() => shown().length === 1 && keyFields(page).length === 1);
+                verify(keyFields(page)[0].editable);
+                verify(keyFields(page)[0].label !== "");
                 verify(!page.bare, "the plugin still has a shortcut");
                 root.pageRow = original;
                 tryVerify(() => shown().length === 1 && keyFields(page).length === 1);
@@ -467,8 +468,8 @@ Item {
                 verify(shortcut.visible && shortcut.editable);
                 compare(shortcut.label, original.binds[0].description);
                 root.pageRow = Object.assign({}, original, { enabled: false });
-                compare(shown().length, 0);
-                verify(!shortcut.visible && !shortcut.editable);
+                compare(shown().length, 1);
+                verify(shortcut.visible && shortcut.editable);
             } finally {
                 if (page !== null) releasePage(page, original);
                 else root.pageRow = original;

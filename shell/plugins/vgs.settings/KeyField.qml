@@ -47,6 +47,8 @@ BindField {
     signal openPage(string id, string tab)
     onHintPageActivated: (id, tab) => root.openPage(id, tab)
 
+    property string liveReason: ""
+    label: bind.description || bind.shortcut.replace(/[-_.]+/g, " ").replace(/^./, first => first.toUpperCase())
     property var edits: null
     readonly property bool edited: shortcutField.edited
     // The manifest's keys, from one key or a list.
@@ -173,12 +175,14 @@ BindField {
                 text: "Reset " + modelData.name + " to " + (modelData.defaultKeys.length === 0 ? "Unbound"
                     : modelData.defaultKeys.map(key => ShortcutLabels.shortcutText(key).text).join(" or "))
                 visible: root.editable
+                disabledReason: root.liveReason
                 onClicked: root.resetHolder(modelData.id, modelData.shortcut)
             }
         },
         RowAction {
             objectName: "removeUserLine"
             text: "Remove my line"
+            disabledReason: root.liveReason
             visible: root.editable && root.userLine !== null && root.removed === null
             onClicked: root.removalAsked(root.userLine)
         },
@@ -197,6 +201,7 @@ BindField {
         RowAction {
             objectName: "undoUserLine"
             text: "Undo"
+            disabledReason: root.liveReason
             visible: root.editable && root.removed !== null
             onClicked: root.undoRemoval()
         }

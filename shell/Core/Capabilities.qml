@@ -660,7 +660,7 @@ Singleton {
 
     // The user's choice of VALUE for plugin ID's field KEY on its Settings
     // page: written as Plugins.setSetting writes it, then, when the write is `ok`
-    // and changed the field's effective value, the one the plugin receives
+    // and changed an enabled plugin's effective value, the one it receives
     // (PluginLogic.deliveredSettings), handed to the plugin's
     // choice handler (PluginStatus.handleChoice) with the value it
     // replaced. Config.writeUser publishes the effective settings before it
@@ -669,14 +669,16 @@ Singleton {
     // migration or a write through configure.set starts nothing.
     function managerChoose(id, key, value, ctx) {
         const manifest = typeof id === "string" && Registry.has(id) ? Registry.manifests[id] : null;
-        if (manifest !== null && Logic.AUTO_RIGHT_KEYS.indexOf(key) !== -1 && manifest.capabilities.indexOf("autoUpdate") !== -1) {
+        const enabled = manifest !== null && Registry.isEnabled(id);
+        if (manifest !== null && Logic.autoChoiceKeys(manifest).includes(key)) {
+            if (!enabled) return "refused: disabled=" + id;
             const choice = root.autoChoice(ctx, manifest, key, value, false);
             if (!choice.ok) return choice.answer;
             if (choice.terminal) return tuis.chooseAutoAccess(choice);
         }
-        const before = manifest === null ? undefined : Logic.deliveredSettings(Config.effective, manifest).settings[key];
+        const before = enabled ? Logic.deliveredSettings(Config.effective, manifest).settings[key] : undefined;
         const reply = Plugins.setSetting(id, key, value);
-        if (reply !== "ok") return reply;
+        if (reply !== "ok" || !enabled) return reply;
         const after = Logic.deliveredSettings(Config.effective, manifest).settings[key];
         if (JSON.stringify(after) !== JSON.stringify(before)) PluginStatus.chosen(id, key, after, before);
         return reply;

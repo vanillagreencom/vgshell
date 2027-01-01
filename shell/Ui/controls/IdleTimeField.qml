@@ -13,7 +13,7 @@ import qs.Ui
 // shows as `problem`.
 //
 // `reference` marks a page other than the owner's own: there an owner
-// that is off, or no owner, locks the field with the reason, and its hint
+// that is off leaves the time editable. The hint
 // says so, with a page reference to the owner's Settings to turn it on,
 // which asks for the page through `pageActivated`. The owner's own page
 // draws its own Turn on line instead.
@@ -22,11 +22,12 @@ NumberSettingField {
 
     required property var field
     property bool reference: true
+    property bool offerEnable: false
     readonly property var stageText: SettingValues.IDLE_STAGE_TEXT[field.stage]
     readonly property bool immediately: field.immediately > 0 && value === field.immediately
     readonly property string ownerHint: !reference || field.reason === "" ? ""
         : field.reason === "none" ? "No plugin that " + stageText.owner + " is installed"
-        : "[Turn on " + field.name + "](page:" + field.plugin + "/Settings) to change this time"
+        : "Works only while " + field.name + " is on. " + (offerEnable ? "Turn on" : "[Turn on](page:" + field.plugin + "/Settings)")
 
     // With no owner there is no schema entry: an empty list under the
     // stage's own label, locked with the reason.
@@ -35,9 +36,8 @@ NumberSettingField {
     hint: ownerHint !== "" ? ownerHint
         : immediately ? stageText.immediately
         : field.spec !== null && field.spec.description !== undefined ? String(field.spec.description) : ""
+    hintLink: offerEnable && field.reason === "off" ? "Turn on" : ""
     info: field.immediately > 0 ? stageText.snapshot
         : field.spec !== null && field.spec.info !== undefined ? String(field.spec.info) : ""
-    disabledReason: !reference || field.reason === "" ? ""
-        : field.reason === "none" ? "No plugin that " + stageText.owner + " is installed."
-        : "Turn on " + field.name + " to change this time."
+    disabledReason: reference && field.reason === "none" ? "No plugin that " + stageText.owner + " is installed." : ""
 }

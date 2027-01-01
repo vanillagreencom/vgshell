@@ -1163,6 +1163,50 @@ expect "the gear closes the window" ok ipc smoke invokeInstance "$(bar_key)" vgs
 expect_poll "the window is gone" 0 window_count Plugins
 expect_poll "the monitor has its width back" "$first_logical_width" first_width
 
+# The Dock starts off without needing any running instance for its saved
+# fields. Read the disk choice before deliberately enabling the service.
+local manager_dock_config="$sandbox/rows/manager.dock-config.json"
+cp -- "$user_file" "$manager_dock_config"
+expect "the dock starts off" False plugin_enabled vgs.dock
+expect "the deep link opens the dock's settings" ok ipc shell summon window vgs.settings '{"plugin":"vgs.dock"}'
+expect_poll "the dock's page is open" '"vgs.dock"' settings_page
+manager_dock_value() {
+  row_of vgs.dock settings | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)[0]["allApps"]))'
+}
+expect_poll "the dock's saved switch starts on" true manager_dock_value
+settings_press --type Switch "" SettingField "All apps button" || fail "the Dock switch could not be clicked with the Dock off"
+expect_poll "clicking the Dock switch while off saves the new value" false manager_dock_value
+manager_dock_disk() {
+  "${shell_env[@]}" "$repo/bin/vgshell" plugin settings vgs.dock | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["allApps"]))'
+}
+expect "the command line reads the saved value while the Dock is off" false manager_dock_disk
+expect "editing the switch leaves the Dock off" False plugin_enabled vgs.dock
+expect "editing the switch builds no Dock instance" False record_exists vgs.dock
+manager_dock_key() {
+  ipc smoke invokeInstance window vgs.settings keyField '{"id":"vgs.dock","shortcut":"minimize"}' | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["key"]))'
+}
+manager_dock_bind() {
+  hypr -j binds | py_reply 'import json,sys; print(json.dumps([[b["modmask"], b["key"]] for b in json.load(sys.stdin) if b["description"] == "vgs.dock:minimize" and b.get("submap", "") in ("", "default")]))'
+}
+expect_poll "the off Dock page presents its Minimize shortcut" '"SUPER+Z"' manager_dock_key
+expect "the window saves the replacement shortcut while the Dock is off" applied ipc smoke invokeInstance window vgs.settings applyKey '{"id":"vgs.dock","shortcut":"minimize","key":"SUPER+CTRL+F10"}'
+expect_poll "the off Dock page reads the saved shortcut" '"SUPER+CTRL+F10"' manager_dock_key
+expect "saving the shortcut while the Dock is off adds no Hyprland bind" '[]' manager_dock_bind
+expect "enabling the Dock is a separate action" ok ipc shell setPluginEnabled vgs.dock true
+manager_dock_running_value() {
+  ipc smoke readInstance service vgs.dock settings | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["allApps"]))'
+}
+expect_poll "the newly started Dock receives the choice saved while off" false manager_dock_running_value
+expect_poll "the new shortcut takes effect when the Dock starts" '[[68, "F10"]]' manager_dock_bind
+expect "turning the Dock off again is allowed" ok ipc shell setPluginEnabled vgs.dock false
+expect_poll "the Dock service stops again" False record_exists vgs.dock
+expect_poll "turning the Dock off again releases its shortcut" '[]' manager_dock_bind
+expect "turning the Dock off again keeps its setting" false manager_dock_value
+cp -- "$manager_dock_config" "$user_file.manager-dock"
+mv -T -- "$user_file.manager-dock" "$user_file"
+expect "the manager row restores the original Dock settings" ok ipc shell reloadConfig
+expect_poll "the original Dock switch value is back" true manager_dock_value
+
 # Enable and disable, and a setting, through the page.
 expect "the deep link reopens the fixture's page" ok ipc shell summon window vgs.settings '{"plugin":"acme.probe"}'
 expect_poll "the fixture's page is open" '"acme.probe"' settings_page
@@ -1171,13 +1215,14 @@ expect "the window toggles the fixture off" ok ipc smoke invokeInstanceArgs wind
 expect_poll "listPlugins reads the fixture disabled" False plugin_enabled acme.probe
 expect_poll "the window shows the fixture disabled" '{"acme.bare": true, "acme.probe": false, "vgs.bar": true}' manager_rows
 # The window logs each refusal it shows on a page.
-expected_errors+=('settings: acme\.probe refused: disabled=acme\.probe' 'settings: acme\.probe refused: setting=absent undeclared' 'settings: acme\.probe refused: setting=tags want=list' 'settings: acme\.probe refused: setting=size want=at-most:40')
-expect "the window refuses a setting for a disabled plugin" "refused: disabled=acme.probe" ipc smoke invokeInstance window vgs.settings applySetting '{"id":"acme.probe","key":"label","value":"x"}'
-expect "the page shows the refusal" '{"acme.probe":"Turn on this plugin before you change it."}' ipc smoke readInstance window vgs.settings replies
+expected_errors+=('settings: acme\.probe refused: setting=absent undeclared' 'settings: acme\.probe refused: setting=tags want=list' 'settings: acme\.probe refused: setting=size want=at-most:40')
+expect "the window saves a setting for the disabled fixture" ok ipc smoke invokeInstance window vgs.settings applySetting '{"id":"acme.probe","key":"label","value":"saved-while-off"}'
+expect "saving the fixture's setting leaves it off" False plugin_enabled acme.probe
+expect "saving the fixture's setting does not show an error" '{}' ipc smoke readInstance window vgs.settings replies
 expect "the window toggles the fixture back on" ok ipc smoke invokeInstanceArgs window vgs.settings setEnabled '{"args":["acme.probe", true]}'
 expect_poll "listPlugins reads the fixture enabled" True plugin_enabled acme.probe
+expect_poll "the fixture starts with the setting saved while off" '"saved-while-off"' read_service label
 expect "the window writes the fixture's setting" ok ipc smoke invokeInstance window vgs.settings applySetting '{"id":"acme.probe","key":"label","value":"via-manager"}'
-expect "a successful write clears the page's refusal" '{}' ipc smoke readInstance window vgs.settings replies
 expect_poll "the running service received the window's setting" '"via-manager"' read_service label
 expect_poll "the running widget received the window's setting" '"via-manager"' read_widget label
 manager_label() { settings_rows | py_reply 'import json,sys; print(json.dumps([r["settings"]["label"] for r in json.load(sys.stdin) if r["id"]=="acme.probe"][0]))'; }

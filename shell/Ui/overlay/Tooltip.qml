@@ -101,7 +101,25 @@ Item {
     property TapHandler press: null
     // A press on the item since the pointer last entered it.
     property bool pressedHere: false
-    readonly property Component hoverComponent: Component { HoverHandler { onHoveredChanged: if (!hovered) root.pressedHere = false } }
+    property bool reasonTip: false
+    property bool heldReason: false
+    function showReason() {
+        if (!live || OverlayState.open !== 0) return;
+        dismissed = false;
+        heldReason = true;
+        if (!shown) {
+            scene = survey();
+            shown = true;
+        }
+    }
+    readonly property Component hoverComponent: Component {
+        HoverHandler {
+            onHoveredChanged: if (!hovered) {
+                root.pressedHere = false;
+                root.heldReason = false;
+            }
+        }
+    }
     // The default gesture policy grabs passively, so a finger's press goes on
     // to the anchor; any other one takes the touch from it. The handler lets
     // go past the drag threshold, and `pressedHere` holds the press after it.
@@ -113,11 +131,13 @@ Item {
     readonly property bool anchorPressed: anchorItem instanceof T.AbstractButton && anchorItem.pressed
     property bool pressedWithFocus: false
     readonly property bool keyboardFocus: anchorItem !== null && ("visualFocus" in anchorItem) && anchorItem.visualFocus === true
+    readonly property bool anchorFocused: anchorItem !== null && anchorItem.activeFocus
+    onAnchorFocusedChanged: if (!anchorFocused) heldReason = false
     readonly property bool focusResting: keyboardFocus && !pressedWithFocus
     readonly property bool live: anchorItem !== null && anchorItem.visible && anchorItem.enabled && text !== ""
     readonly property bool unpressed: !(press !== null && press.pressed) && !pressedHere
     readonly property bool pointerResting: hover !== null && hover.hovered && unpressed
-    readonly property bool resting: live && (pointerResting || focusResting)
+    readonly property bool resting: live && (pointerResting || focusResting || heldReason)
 
     // The lines that draw as links, the title as 0 and detail i as i + 1,
     // in the order Tab takes them.
@@ -207,6 +227,10 @@ Item {
     }
 
     function pressAnchor(pointer) {
+        if (reasonTip) {
+            showReason();
+            return;
+        }
         if (pointer) pressedHere = true;
         if (keyboardFocus) pressedWithFocus = true;
         shown = false;
@@ -220,8 +244,9 @@ Item {
 
     // Whether the tooltip took the key the item got.
     function takeKey(event) {
-        if (!shown || links.length === 0) return false;
+        if (!shown || (links.length === 0 && !reasonTip)) return false;
         if (event.key === Qt.Key_Escape) {
+            heldReason = false;
             dismissed = true;
             shown = false;
             return true;
@@ -480,6 +505,7 @@ Item {
             OverlayState.tooltip = root;
             return;
         }
+        heldReason = false;
         current = -1;
         scene = null;
         if (OverlayState.tooltip === root) OverlayState.tooltip = null;

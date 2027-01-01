@@ -1445,6 +1445,9 @@ fast_forward() { # DIR LABEL REVIEW
     review)
       git_or_refuse "git=diff path=$dir" -C "$dir" diff --no-ext-diff --no-textconv "$ff_old" "$ff_new"
       confirm_change update "$label" "VGS keeps the installed version. Open Update again when you are ready."
+      if [[ ${4:-} == plugin ]]; then
+        prepare_plugin_update "$dir" "$label"
+      fi
       ;;
     trusted) prepare_checkout_engine "$dir" "$ff_new" ;;
     *) refuse 1 "fast-forward=$3 reason=unknown-review" "VGS cannot read this update request. Close this task and report the details above." ;;
@@ -1452,10 +1455,33 @@ fast_forward() { # DIR LABEL REVIEW
   git_or_refuse "git=merge path=$dir" -C "$dir" merge --quiet --ff-only "$ff_new"
 }
 
+# Check a widget's incoming files before changing its saved enablement.
+# A missing entry point must leave the old widget free to start on placement.
+prepare_plugin_update() { # DIR ID
+  local dir="$1" id="$2" stage verdict widget
+  widget="$(node "$judge" widget-only "$dir")" || exit 1
+  case "$widget" in
+    no) return 0 ;;
+    yes) ;;
+    *) refuse 1 "manifest=$id" "VGS cannot read this plugin's current kind." ;;
+  esac
+  stage="$(mktemp -d "$config_home/vgshell/.vgshell-update.XXXXXX")" || refuse 1 "staging=$id"
+  if ! git_plain -C "$dir" archive "$ff_new" | tar -x -C "$stage" ||
+     ! verdict="$(node "$manifest_check" -- "$stage")"; then
+    rm -rf -- "${stage:?}"
+    refuse 1 "manifest=$id" "VGS cannot use this plugin update. Report the details below to the plugin author." "$verdict"
+  fi
+  if ! node "$judge" prepare-update "$root/config/shell.json" "$config_home/vgshell/shell.json" "$dir" "$stage"; then
+    rm -rf -- "${stage:?}"
+    exit 1
+  fi
+  rm -rf -- "${stage:?}"
+}
+
 plugin_update() { # ID
   local id="$1" dir verdict new_id
   dir="$(installed_dir "$id")" || exit $?
-  fast_forward "$dir" "$id" review
+  fast_forward "$dir" "$id" review plugin
   if [[ $ff_old == "$ff_new" ]]; then
     echo "ok up-to-date=$id"
     return 0

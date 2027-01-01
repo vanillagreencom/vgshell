@@ -132,6 +132,31 @@ Item {
             tryCompare(reasonTip(control), "opened", false);
         }
 
+        function test_a_press_shows_the_reason_without_keyboard_focus() {
+            const tip = reasonTip(button);
+            mouseMove(button, 5, 5);
+            mouseClick(button, 5, 5);
+            tryCompare(tip, "opened", true);
+            const reasons = descendants(root).filter(item => item.objectName === "disabledReasonTip");
+            verify(reasons.length > 1);
+            compare(reasons.filter(item => item.shown).map(item => item.anchorItem.text), ["Publish"]);
+            away();
+            tryCompare(tip, "opened", false);
+            button.forceActiveFocus(Qt.OtherFocusReason);
+            for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter]) {
+                keyClick(key);
+                tryCompare(tip, "opened", true);
+                keyClick(Qt.Key_Escape);
+                tryCompare(tip, "opened", false);
+            }
+            const finger = touchEvent(button);
+            finger.press(1, button, 5, 5).commit();
+            finger.release(1, button, 5, 5).commit();
+            tryCompare(tip, "opened", true);
+            root.forceActiveFocus();
+            tryCompare(tip, "opened", false);
+        }
+
         function test_a_locked_control_takes_no_click_or_key_data() { return locked_data(); }
         function test_a_locked_control_takes_no_click_or_key(data) {
             const control = data.control;

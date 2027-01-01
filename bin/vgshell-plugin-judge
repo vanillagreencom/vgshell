@@ -421,6 +421,25 @@ main(() => {
         console.log(logic.landsShown(validated(args[0])) ? "shown" : "disabled");
         break;
     }
+    case "widget-only": {
+        console.log(logic.enablementRule(validated(args[0])) === "widget" ? "yes" : "no");
+        break;
+    }
+    case "prepare-update": {
+        const [shippedPath, userPath, dir, stage] = args;
+        const current = validated(dir);
+        const incoming = validated(stage);
+        if (incoming.id !== current.id || logic.enablementRule(incoming) === "widget") break;
+        const shipped = readConfig(configLogic, shippedPath, "shipped-config");
+        editUserConfig(configLogic, userPath, shipped, user => {
+            const effective = configLogic.effectiveConfig(shipped, user);
+            if (logic.isEnabled(effective, current, logic.activeBarId(shipped, "")) ||
+                effective.disabledPlugins?.includes(current.id) ||
+                !effective.plugins?.some(row => row.id === current.id)) return null;
+            return logic.withEnabled(user, current, false, effective);
+        });
+        break;
+    }
     case "land": {
         const [shippedPath, userPath, dir] = args;
         const shipped = readConfig(configLogic, shippedPath, "shipped-config");

@@ -22,7 +22,7 @@
 # raises no second prompt. The bar raises a window on another workspace
 # with its edit intact and prompts only when clicked again in front.
 # A close through Hyprland asks nothing and writes
-# nothing, and a plugin disabled under an edit drops it. On the Settings
+# nothing, and a plugin disabled under an edit keeps it. On the Settings
 # plugin's own page a key typed as text waits the same way, as the page's
 # only edit it holds the Details tab behind the prompt, and a refused one
 # returns to its text entry.
@@ -399,18 +399,21 @@ else
   fail "the Settings window's address is unreadable: ${us_address:-}"
 fi
 
-# A plugin disabled under an edit drops it and asks nothing.
+# A draft survives a change of enablement.
 expect "Settings is summoned on the fixture's page for the disable" ok ipc shell summon window vgs.settings "{\"plugin\":\"$us_id\"}"
 expect_poll "the Settings window maps for the disable" 1 window_count Plugins
 expect_poll "the page draws its Gap field for the disable" drawn us_line Gap
 us_edit "the Gap edit for the disable" 61 63
 expect_poll "the edit shows the bar before the disable" unsaved us_bar
 expect "disabling the fixture under its edit is allowed" ok ipc shell setPluginEnabled "$us_id" false
-expect_poll "a disabled plugin's field draws its saved value" 61 us_text gap
-expect_poll "a disabled plugin's page draws no bar" hidden us_bar
-expect "a disabled plugin's page is left with no prompt" ok ipc smoke invokeInstance window vgs.settings back ''
-expect "no prompt shows for the disabled plugin" False us_prompt
+expect_poll "the draft survives disabling the plugin" 63 us_text gap
+expect_poll "the save bar stays visible" unsaved us_bar
 expect "enabling the fixture again is allowed" ok ipc shell setPluginEnabled "$us_id" true
+expect_poll "the draft survives enabling the plugin" 63 us_text gap
+expect "the page asks before leaving the draft" "refused: unsaved=$us_id" ipc smoke invokeInstance window vgs.settings back ''
+expect_poll "the draft prompts for a decision" True us_prompt
+us_prompt_press Discard || fail "the draft could not be discarded"
+expect_poll "the prompt closes" False us_prompt
 expect_poll "the fixture's service is built again" True record_exists "$us_id"
 
 # A key typed as text, on the Settings plugin's own page.

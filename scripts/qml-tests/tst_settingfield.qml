@@ -1766,6 +1766,22 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
             verify(displayedTextItems(plainFed).some(item => displayedText(item) === SettingValues.CHOICE_MISSING), "the help says why the choice does not read");
         }
 
+        function test_offline_choices_lock_only_live_offers() {
+            const reason = "Turn on this plugin first.";
+            plainFed.liveReason = reason;
+            customFed.liveReason = reason;
+            try {
+                compare(selectOf(plainFed).disabledReason, reason);
+                const select = selectOf(customFed);
+                verify(!select.lock.locked);
+                compare(select.count, 1);
+                compare(select.textAt(0), "Custom…");
+            } finally {
+                plainFed.liveReason = "";
+                customFed.liveReason = "";
+            }
+        }
+
         // A field of a plugin that is off: its published choices are gone, so
         // the row says why once and draws no control.
         function test_an_unread_choice_draws_its_reason_alone_data() {

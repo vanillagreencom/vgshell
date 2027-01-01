@@ -4369,6 +4369,10 @@ function tuiAutoUpdate(ctx, enabled, source, runner) {
 // The daily system upgrade needs its right only while both settings are on.
 // Every reader of the right takes it from here.
 var AUTO_RIGHT_KEYS = ["autoUpdate", "autoSystem"];
+function autoChoiceKeys(manifest) {
+    return manifest.capabilities.indexOf("autoUpdate") !== -1 ? AUTO_RIGHT_KEYS.slice() : [];
+}
+
 function autoRight(settings) {
     return AUTO_RIGHT_KEYS.every(function (key) { return settings[key] === true; });
 }
@@ -5354,7 +5358,7 @@ function idleSettingFields(manifests, enabledIds, config, stages) {
 
 // "" when a page lent the stages GRANTED may write STAGE's time as the
 // field of IDENTITY it drew, under FIELDS, idleSettingFields' answer at
-// the write, else its keyed refusal: a granted stage, an enabled owner
+// the write, else its keyed refusal: a granted stage, a declared owner
 // and the identity the field holds now. The owner's own setting route
 // judges the value (settingRefusal).
 function idleSettingRefusal(fields, granted, stage, identity) {
@@ -5363,7 +5367,6 @@ function idleSettingRefusal(fields, granted, stage, identity) {
     if (granted.indexOf(stage) === -1) return "refused: idle-setting=" + stage + " reason=ungranted";
     var field = fields[stage];
     if (field.reason === "none") return "refused: idle-setting=" + stage + " owner=none";
-    if (field.reason === "off") return "refused: idle-setting=" + stage + " owner=" + field.plugin + " reason=off";
     if (identity !== field.identity) return "refused: idle-setting=" + stage + " reason=stale";
     return "";
 }
@@ -6331,6 +6334,13 @@ function withEnabled(user, manifest, enabled, effective) {
     return out;
 }
 
+// A settings row can also be a plugin's presence. Keep an off plugin
+// explicitly off in the same write. A widget on its own still follows its
+// placement, so saving a preference cannot make a later placement inert.
+function keepEditOff(out, manifest, effective, off) {
+    return off && enablementRule(manifest) !== "widget" ? withEnabled(out, manifest, false, effective) : out;
+}
+
 // Give OUT, a user file being edited, a `bar` copied from EFFECTIVE's when
 // it has none. A user `bar` key replaces the shipped one whole, so a bar
 // edit made without this would drop every other widget.
@@ -6373,7 +6383,7 @@ function placeWidget(out, manifest, effective, id, shipped) {
 
 // Why MANIFEST's ordinary widget ID may not be placed or unplaced under CONFIG,
 // or "": a plugin without kind bar-widget has no widget, and a disabled
-// plugin is refused, as its setting is. The reply is one keyed line.
+// plugin cannot change its widget placement. The reply is one keyed line.
 function placedRefusal(config, manifest, defaultBarId, builtinNames, id) {
     id = id === undefined ? manifest.id : id;
     var builtin = builtinOwner(config, { [manifest.id]: manifest }, defaultBarId, builtinNames, id) !== null;
@@ -6648,10 +6658,10 @@ function keyRefusal(manifest, shortcut, key) {
 // row `keys`: one normalised key as a string, several normalised keys as a
 // list, null to unbind, or, for undefined, no entry, so the manifest's key
 // applies; a `keys` left empty is removed. The row is seeded from the
-// effective one, since a user row replaces the shipped row whole; a reset
-// the effective row does not need changes nothing. The caller checks the
-// key with keyRefusal first.
-function withKey(user, manifest, shortcut, key, effective) {
+// effective one, since a user row replaces the shipped row whole. A reset
+// with no saved override leaves presence alone. The caller checks the key
+// with keyRefusal first.
+function withKey(user, manifest, shortcut, key, effective, off) {
     key = controlValue(key);
     var out = isPlainObject(user) ? clone(user) : {};
     if (out.version === undefined) out.version = ConfigLogic.CONFIG_VERSION;
@@ -6665,15 +6675,15 @@ function withKey(user, manifest, shortcut, key, effective) {
         out.plugins = (Array.isArray(out.plugins) ? out.plugins : []).concat([row]);
     }
     if (key === undefined) {
-        if (isPlainObject(row.keys)) {
-            delete row.keys[shortcut];
-            if (Object.keys(row.keys).length === 0) delete row.keys;
-        }
-        return out;
+        if (!isPlainObject(row.keys) || !hasOwn(row.keys, shortcut))
+            return out;
+        delete row.keys[shortcut];
+        if (Object.keys(row.keys).length === 0) delete row.keys;
+    } else {
+        if (!isPlainObject(row.keys)) row.keys = {};
+        row.keys[shortcut] = keyRowValue(key);
     }
-    if (!isPlainObject(row.keys)) row.keys = {};
-    row.keys[shortcut] = keyRowValue(key);
-    return out;
+    return keepEditOff(out, manifest, effective, off);
 }
 
 // The Keys rows the plugin manager shows for a plugin: one per shortcut its
@@ -6755,7 +6765,7 @@ function panesHolderId(config, manifests, defaultBarId) {
 // plugins[] row, which every instance of the plugin reads, seeding that row
 // from the effective one, since a user row replaces the shipped row whole.
 // The caller checks the value with settingRefusal first.
-function withSetting(user, manifest, key, value, effective) {
+function withSetting(user, manifest, key, value, effective, off) {
     var out = isPlainObject(user) ? clone(user) : {};
     if (out.version === undefined) out.version = ConfigLogic.CONFIG_VERSION;
     var plugins = Array.isArray(out.plugins) ? out.plugins : [];
@@ -6770,7 +6780,7 @@ function withSetting(user, manifest, key, value, effective) {
     row[key] = controlValue(value);
     plugins[index] = row;
     out.plugins = plugins;
-    return out;
+    return keepEditOff(out, manifest, effective, off);
 }
 
 // The user-file change that sets the user's Appearance value KEY to VALUE,

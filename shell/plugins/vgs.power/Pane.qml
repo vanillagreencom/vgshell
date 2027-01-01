@@ -228,21 +228,7 @@ FocusScope {
                         readonly property var row: root.stageRowOf(modelData.stage)
                         readonly property var field: modelData
                         width: parent === null ? 0 : parent.width
-                        sourceComponent: field === null ? null : field.reason === "off" ? enableRow : editorRow
-
-                        Component {
-                            id: enableRow
-                            Field {
-                                width: stageRow.width
-                                label: root.stageText[stageRow.field.stage].label
-                                inline: true
-                                Button {
-                                    text: "Turn on"
-                                    variant: "secondary"
-                                    onClicked: root.turnOn(stageRow.field)
-                                }
-                            }
-                        }
+                        sourceComponent: field === null ? null : editorRow
 
                         Component {
                             id: editorRow
@@ -251,6 +237,8 @@ FocusScope {
                                 field: stageRow.field
                                 inMinutes: field.spec?.unit === "seconds"
                                 label: root.stageText[stageRow.field.stage].label
+                                offerEnable: true
+                                onHintLinkActivated: root.turnOn(field)
                                 warning: stageRow.row === null ? "" : root.beforeText(stageRow.row)
                                 problem: root.editorProblems[stageRow.field.stage] ?? (field.spec?.problem === undefined ? "" : root.presence[field.spec.problem] ?? "")
                                 onApply: value => root.writeStage(field, value)

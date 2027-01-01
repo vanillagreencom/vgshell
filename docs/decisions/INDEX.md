@@ -164,3 +164,4 @@
 ## Format Reference
 
 Follow the decider package's decision format and criteria for adding a record.
+| 2027-01-01 | D174 | [VGS-3017](https://linear.app/vanillagreen/issue/VGS-3017/the-settings-of-a-plugin-can-be-changed-while-the-plugin-is-off) | Store settings and keys while a plugin is off | A saved row can otherwise start a service | The configuration gains a separate enablement rule | Active | [Full](D174-plugin-settings-while-off.md) |

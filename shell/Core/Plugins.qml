@@ -1148,7 +1148,7 @@ Singleton {
         const m = Registry.manifests[id];
         const refusal = Logic.settingRefusal(m, key, value);
         if (refusal !== "") return refusal;
-        return Config.writeUser(Logic.withSetting(Config.user, m, key, value, Config.effective));
+        return Config.writeUser(Logic.withSetting(Config.user, m, key, value, Config.effective, !Registry.isEnabled(id)));
     }
 
     // Startup migrations may supply a value only where the owner saved none.
@@ -1172,11 +1172,8 @@ Singleton {
         return Config.writeUser(Logic.withoutSetting(Config.user, m, key));
     }
 
-    // Write one setting of plugin `id`, for the plugin manager. A disabled
-    // plugin is refused: listing a third-party plugin's row would enable it.
+    // The plugin manager stores preferences even before a plugin starts.
     function setSetting(id, key, value) {
-        if (!Registry.has(id)) return "unknown: " + id;
-        if (!Registry.isEnabled(id)) return "refused: disabled=" + id;
         return writeSetting(id, key, value);
     }
 
@@ -1203,16 +1200,14 @@ Singleton {
     // Set, unbind or reset the key of shortcut `shortcut` of plugin `id` in
     // its plugins row, for the plugin manager: a key string or key list
     // rebinds, null unbinds, undefined resets to the manifest's key. The
-    // Hyprland layer alone reads the row's keys. A disabled plugin is
-    // refused, as for a setting. The reply is one keyed line: `ok` (the
-    // file holds it), `unknown: <id>` or a refusal.
+    // Hyprland layer reads keys only from enabled plugins. The reply is one
+    // keyed line: `ok` (the file holds it), `unknown: <id>` or a refusal.
     function setKey(id, shortcut, key) {
         if (!Registry.has(id)) return "unknown: " + id;
-        if (!Registry.isEnabled(id)) return "refused: disabled=" + id;
         const m = Registry.manifests[id];
         const refusal = Logic.keyRefusal(m, shortcut, key);
         if (refusal !== "") return refusal;
-        return Config.writeUser(Logic.withKey(Config.user, m, shortcut, key, Config.effective));
+        return Config.writeUser(Logic.withKey(Config.user, m, shortcut, key, Config.effective, !Registry.isEnabled(id)));
     }
 
     Component.onCompleted: {

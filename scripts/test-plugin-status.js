@@ -1370,9 +1370,9 @@ function choiceChecks(logic, check, capabilities = CAPABILITIES_SOURCE) {
             const id = world.shell.manifest.id;
             const told = [];
             status.handleChoice({ id: id, manifest: world.shell.manifest, onDispose: () => {} }, "cloudVision", (value, previous) => told.push([value, previous, world.shell.settings.cloudVision]));
-            const label = enabled ? "" : " of a disabled plugin";
             if (!enabled) {
-                check("choice: a choice" + label + " is refused and tells nothing", [manager.managerChoose(id, "cloudVision", "allow"), told], ["refused: disabled=" + id, []]);
+                check("choice: an off plugin saves the choice without calling its handler",
+                    [manager.managerChoose(id, "cloudVision", "allow"), world.shell.settings.cloudVision, told], ["ok", "allow", []]);
                 continue;
             }
             check("choice: a user's choice tells the plugin once, after the write", [manager.managerChoose(id, "cloudVision", "allow"), told], ["ok", [["allow", "ask", "allow"]]]);
@@ -1420,7 +1420,7 @@ handlerChecks(load(LOGIC), report);
 choiceChecks(load(LOGIC), report);
 for (const [label, needle, replacement] of [
     ["a re-pick tells the plugin", "if (JSON.stringify(after) !== JSON.stringify(before)) PluginStatus.chosen(", "PluginStatus.chosen("],
-    ["the plugin is told before the write", "        const reply = Plugins.setSetting(id, key, value);\n        if (reply !== \"ok\") return reply;", "        PluginStatus.chosen(id, key, value, before);\n        const reply = Plugins.setSetting(id, key, value);\n        if (reply !== \"ok\") return reply;"]
+    ["the plugin is told before the write", "        const reply = Plugins.setSetting(id, key, value);\n        if (reply !== \"ok\" || !enabled) return reply;", "        PluginStatus.chosen(id, key, value, before);\n        const reply = Plugins.setSetting(id, key, value);\n        if (reply !== \"ok\" || !enabled) return reply;"]
 ]) {
     const count = CAPABILITIES_SOURCE.split(needle).length - 1;
     if (count !== 1) { report("control: " + label + ": the text to replace occurs once", count, 1); continue; }

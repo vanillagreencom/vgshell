@@ -824,13 +824,13 @@ Item {
             tryVerify(() => pageOf(window).revealedRow !== null);
             compare(referencedLabels(window).map(item => item.text), [data.label], "the link marks the one label it names");
         }
-        function test_a_disabled_plugin_hides_its_steps_data() {
+        function test_a_disabled_plugin_locks_named_actions_data() {
             return [
                 { tag: "grouped choice", id: "acme.paged", key: "connection", label: "Connection" },
                 { tag: "extra", id: "acme.optstep", key: "extra", label: "Extra" }
             ];
         }
-        function test_a_disabled_plugin_hides_its_steps(data) {
+        function test_a_disabled_plugin_locks_named_actions(data) {
             const window = opened();
             const original = fakeManager.plugins;
             fakeManager.plugins = original.map(row => row.id === data.id ? Object.assign({}, row, {
@@ -840,10 +840,10 @@ Item {
             renderedFrame(window);
             const page = pageOf(window);
             compare(page.tab, "Settings");
-            compare(page.scrollArea.contentY, 0);
-            compare(page.revealedRow, null);
-            compare(fieldOf(window, data.label), undefined);
-            compare(onTab(window, Section).map(section => section.title), data.key === "connection" ? ["Account"] : []);
+            tryVerify(() => page.revealedRow !== null);
+            const action = buttons(fieldOf(window, data.label)).find(button => button.lock.locked);
+            verify(action !== undefined);
+            compare(action.disabledReason, Reply.line("refused: disabled=" + data.id));
             verify(!page.bare);
             fakeManager.plugins = original;
             compare(window.openPage(data.id, "Settings/" + data.key, Qt.TabFocusReason), "ok");
@@ -980,10 +980,8 @@ Item {
             tryVerify(() => action().height > 0 && pageOf(window).parent.x === -window.width, 2000);
             mouseClick(action()); compare(fakeManager.opens, [["acme.tasks", "task"]]);
             window.openPlugin("acme.held", Qt.OtherFocusReason, "Details");
-            verify(action() !== undefined); compare(action().enabled, false, "a task screen takes no press while its plugin is off");
-            const reason = descendants(action()).find(item => item instanceof Tooltip).text;
-            compare(reason, Steps.offReason("acme.held"), "the screen names why");
-            compare(fieldOf(action()).hint, reason, "the row reads the reason too");
+            verify(action() !== undefined && action().lock.locked);
+            compare(action().disabledReason, Reply.line("refused: disabled=acme.held"), "the screen names why");
         }
         function test_an_added_plugin_is_updated_from_details() {
             const window = opened(); window.openPlugin("acme.installed", Qt.OtherFocusReason, "Details");

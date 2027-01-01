@@ -26,6 +26,7 @@ EntryList {
     // One { field: Select model } per item, in order: the manager row's
     // `settingChoices` for this key.
     property var choices: []
+    property string liveReason: ""
     property var edits: null
     signal apply(var value)
     signal openLink(var link)
@@ -84,6 +85,7 @@ EntryList {
                     spec: root.spec.items[modelData]
                     value: itemRows.item[modelData]
                     choices: root.offers(itemRows.index, modelData)
+                    liveReason: root.liveReason
                     editable: root.editable
                     edits: root.edits
                     onApply: v => root.setField(itemRows.item.name, modelData, v)

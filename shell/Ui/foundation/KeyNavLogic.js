@@ -339,7 +339,10 @@ function returnFocus(target) {
 // takes no activation either.
 function activate(control) {
     if (control === null || control === undefined || control.enabled === false) return false;
-    if (control.lock !== undefined && control.lock !== null && control.lock.locked === true) return false;
+    if (control.lock !== undefined && control.lock !== null && control.lock.locked === true) {
+        control.lock.showReason();
+        return false;
+    }
     if (control.checkable === true || control.autoExclusive === true) {
         if (control.autoExclusive === true) {
             control.checked = true;

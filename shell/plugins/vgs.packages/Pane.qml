@@ -181,7 +181,6 @@ FocusScope {
                     visible: root.updateRow !== null
                     inline: true
                     label: "Check for updates"
-                    hint: root.updateRow !== null && !root.updateRow.enabled ? "Updates must be on to change the options" : ""
                     Switch {
                         id: updateToggle
                         size: "sm"
@@ -216,7 +215,9 @@ FocusScope {
                         value: root.updateRow.settings[key]
                         choices: root.updateRow.settingChoices[key] || []
                         problem: spec.problem === undefined ? "" : root.updateRow.fieldProblems[key]
-                        editable: root.updateRow.enabled
+                        liveReason: root.updateRow.enabled ? "" : Reply.line("refused: disabled=vgs.updates")
+                        disabledReason: root.updateRow.autoChoiceKeys?.includes(key) ? liveReason : ""
+                        unlock: disabledReason === "" ? null : ({ label: "Turn on", run: () => root.answered(root.shell.manager.setEnabled(pluginId, true)) })
                         onApply: value => root.changeUpdate(key, value)
                         onChoicesWanted: root.answered(root.shell.manager.refreshChoices(pluginId, spec.optionsFrom))
                     }

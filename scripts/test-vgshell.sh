@@ -1301,6 +1301,28 @@ cfg="$tmp/cfg-version-one-mutant"; mkdir -p "$cfg/vgshell"
 printf '%s\n' "$version_one_user" >"$cfg/vgshell/shell.json"
 INST_BIN="$unmigrated/bin/vgshell" inst "the unmigrated mutant refuses the version 1 user file" "$cfg" "$rt_empty" 1 "$any_out" "$any_out" plugin add --yes "$tmp/src/widget.git"
 if migrated_on_add "$cfg" 2>/dev/null; then fail "control: a judge that reads the user file unmigrated still writes the current format"; else ok "control: a judge that reads the user file unmigrated leaves the version 1 file"; fi
+# A saved preference on an unplaced widget must not start a new service.
+cfg="$tmp/cfg-widget-update"
+source_repo widget-update "$(manifest acme.widget-update 0.1.0 ', "kinds": ["bar-widget"], "entryPoints": { "bar-widget": "Service.qml" }')"
+inst "install a widget before its kind changes" "$cfg" "$rt_empty" 0 "shell=not-running" "" plugin add --yes "$tmp/src/widget-update.git"
+python3 - "$cfg/vgshell/shell.json" <<'PY_WIDGET'
+import json, sys
+path = sys.argv[1]
+with open(path) as stream:
+    config = json.load(stream)
+for section in config["bar"]["layout"].values():
+    section[:] = [row for row in section if row["id"] != "acme.widget-update"]
+config["plugins"] = [{"id": "acme.widget-update", "label": "kept"}]
+with open(path, "w") as stream:
+    json.dump(config, stream)
+PY_WIDGET
+source_commit widget-update "$(manifest acme.widget-update 0.2.0 ', "kinds": ["bar-widget", "service"], "entryPoints": { "bar-widget": "Service.qml", "service": "Missing.qml" }')"
+inst "refuse an update with a missing service" "$cfg" "$rt_empty" 1 "$any_out" "$any_out" plugin update --yes acme.widget-update
+check "the refused update leaves the widget free to start on placement" json_is "$cfg/vgshell/shell.json" '"acme.widget-update" not in d.get("disabledPlugins", [])'
+source_commit widget-update "$(manifest acme.widget-update 0.2.0 ', "kinds": ["bar-widget", "service"], "entryPoints": { "bar-widget": "Service.qml", "service": "Service.qml" }')"
+inst "update an unplaced widget to include a service" "$cfg" "$rt_empty" 0 "shell=not-running" "" plugin update --yes acme.widget-update
+check "the new service stays off with the saved row" json_is "$cfg/vgshell/shell.json" '"acme.widget-update" in d["disabledPlugins"] and d["plugins"][0]["label"] == "kept"'
+
 # The control: a judge copy that lands every plugin as a plugin without a
 # widget leaves the widget out of the bar.
 lands_mutant="$tmp/lands-mutant"; mkdir -p "$lands_mutant/bin"

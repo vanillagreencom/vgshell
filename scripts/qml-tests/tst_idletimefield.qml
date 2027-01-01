@@ -11,7 +11,7 @@ import qs.Unit
 // Immediately with its hint, and the info dialog explains the snapshot. A
 // time no preset holds reads Custom… with its number field; Never writes 0;
 // the time held writes nothing. With no Immediately the list is the
-// owner's presets. On another plugin's page an owner that is off locks the
+// owner's presets. On another plugin's page an owner that is off keeps the
 // list with its reason, and the hint holds a page reference to the owner's
 // Settings, which asks for that page; with no owner the list is empty and
 // locked under the stage's own label. The owner's own page shows neither.
@@ -194,19 +194,15 @@ Item {
             compare(made.info, "");
         }
 
-        function test_an_owner_that_is_off_locks_the_list_with_its_reason() {
+        function test_an_owner_that_is_off_keeps_the_time_editable() {
             const made = make({ reason: "off" });
             const select = selectOf(made);
-            verify(select.lock.locked, "the list is locked, not plain disabled");
-            compare(select.disabledReason, "Turn on Lock to change this time.");
-            select.forceActiveFocus();
-            keyClick(Qt.Key_Space);
-            verify(!select.listOpen, "a locked list opens on no key");
+            verify(select.enabled && !select.lock.locked);
             mouseClick(select);
-            verify(!select.listOpen, "nor on a click");
-            compare(root.written, []);
+            tryCompare(select, "listOpen", true);
+            keyClick(Qt.Key_Escape);
             const hint = hintOf(made);
-            compare(hint.text, "[Turn on Lock](page:acme.lock/Settings) to change this time");
+            compare(hint.text, "Works only while Lock is on. [Turn on](page:acme.lock/Settings)");
             hint.pageActivated("acme.lock", "Settings");
             compare(root.pages, ["acme.lock/Settings"], "the hint's reference asks for the owner's page");
             const own = make({ reason: "off" }, { reference: false, editable: false });

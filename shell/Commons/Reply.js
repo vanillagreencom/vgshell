@@ -16,7 +16,7 @@ var MESSAGES = [
     [/^refused: user-config=(?:unparseable|malformed)(?: |$)/, "Your saved settings are invalid. VGS kept the last working settings."],
     [/^refused: user-config=unreadable(?: |$)/, "VGS could not read your settings. Close Plugins and open it again to retry."],
     [/^refused: user-config=unwritable(?: |$)/, "VGS could not save this change. Try again."],
-    [/^refused: disabled=\S+$|^refused: (?:action|secret|placed|tui)=\S+ reason=disabled$/, "Turn on this plugin before you change it."],
+    [/^refused: disabled=\S+$|^refused: (?:action|secret|placed|tui)=\S+ reason=disabled$/, "Turn on this plugin first."],
     [/^refused: bundled=\S+$/, "This plugin is included with VGS. Update VGS to update it, or turn it off to stop it."],
     [/^refused: setting=\S+ undeclared$/, "This setting is no longer available. Close Plugins and open it again."],
     [/^refused: setting=\S+ want=number$/, "Enter a number."],

@@ -48,7 +48,7 @@
 # selection in the panel chooses Performance and writes the current source setting;
 # Power draws the five idle stages and writes a borrowed time through its
 # owner. The lock snapshots the screensaver time, warns about early locking,
-# refuses stale and disabled owners, and offers Turn on when the owner is off.
+# refuses stale owners, and offers Turn on when the owner is off.
 # The shipped lock accepts fractional minutes, Never and custom times. A
 # direct reference opens Power, and a disabled destination returns the field
 # to the plugin. Refused writes leave the saved bytes and settings intact.
@@ -440,6 +440,10 @@ power_field_pick() {
     sleep 0.05
   done
   (( now > frames )) || { echo "power_field_pick: the window drew no frame after the reveal" >&2; return 1; }
+  if [[ $5 == LinkText ]]; then
+    click_link "$1" "$3" "$6" 'Turn on'
+    return
+  fi
   click_scoped_in "window:$1" window "$3" Field "$4" "$5" "$6"
 }
 power_install_shown() { [[ $(ipc smoke scopedWindowGeometry window vgs.power Field "Power profiles" Button "Install") == \[* ]] && echo yes || echo no; }
@@ -1495,7 +1499,7 @@ power_lock_shared() {
   expect_poll "the disabled lock reads its test inputs before it is enabled" '[300, false]' power_idle_lock_inputs
   expect "a Lock field reference opens Power" ok ipc smoke invokeInstanceArgs window vgs.settings openPage '{"args":["vgs.lock","Settings/idleLockSeconds"]}'
   expect_poll "the reference reaches Power" '["vgs.power"]' window_panes
-  power_pane_pick "Lock after" Button "Turn on" || fail "Lock could not be enabled"
+  power_pane_pick "Lock after" LinkText "Works only while Lock is on. Turn on" || fail "Lock could not be enabled"
   expect_poll "Turn on enables Lock" True plugin_enabled vgs.lock
   expect "Settings hides before the timeline's edits" ok ipc shell hide window vgs.settings
   expect "Settings opens beside Power to read the effective settings" ok ipc shell summon window vgs.settings '{"plugin":"vgs.lock","tab":"Settings"}'
@@ -1878,13 +1882,14 @@ PY_REVISE
   expect_poll "the revised owner lends a new identity" yes power_lock_identity_changed
   expect "a write of the field drawn before the revision is refused as stale" "refused: idle-setting=lock reason=stale" ipc smoke invokeInstanceArgs window vgs.power writeStage "{\"args\":[$power_lock_pane_field,60]}"
   expect "the stale write changed nothing" 600 power_saved_setting acme.power-away lockAfter
-  # An off owner offers Turn on and refuses a write from its old editor.
+  # An off owner offers Turn on and keeps its editor.
   power_lock_before_off="$(power_lock_field window vgs.power)"
   expect "turning the lock owner off is allowed" ok ipc shell setPluginEnabled acme.power-away false
-  expect_poll "Lock has no editable row with its owner off" '[]' power_lock_editor window vgs.power
-  expect "a write with the owner off is refused" "refused: idle-setting=lock owner=acme.power-away reason=off" ipc smoke invokeInstanceArgs window vgs.power writeStage "{\"args\":[$power_lock_before_off,60]}"
-  power_pane_pick "Lock after" Button "Turn on" || fail "the Turn on button did not enable the owner"
-  expect_poll "the owner's time returns" '[[600, "", 150, "", "acme.power-away"]]' power_lock_editor window vgs.power
+  expect_poll "Lock keeps its editor while the owner is off" '[[600, "", 0, "off", "acme.power-away"]]' power_lock_editor window vgs.power
+  expect "a write with the owner off saves the time" ok ipc smoke invokeInstanceArgs window vgs.power writeStage "{\"args\":[$power_lock_before_off,60]}"
+  expect_poll "the off owner keeps the saved time" 60 power_saved_setting acme.power-away lockAfter
+  power_pane_pick "Lock after" LinkText "Works only while Away Owner is on. Turn on" || fail "the Turn on link did not enable the owner"
+  expect_poll "the owner's time returns" '[[60, "Locks before the displays dim and the screensaver starts", 150, "", "acme.power-away"]]' power_lock_editor window vgs.power
   power_stage_setting "$home/.config/vgshell/shell.json" lockAfter null
   expect_poll "the lock owner's default time returns" '[[300, "", 150, "", "acme.power-away"]]' power_lock_editor window vgs.power
   # The section's own writes: list entries picked as a user picks them,

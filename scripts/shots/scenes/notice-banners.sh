@@ -107,7 +107,7 @@ notice_banner_settings_shots() {
   if "$has_setup_tab"; then
     expect_poll "the disabled Voice banner is visible" true notice_banner_text window vgs.settings title 'Turn on Voice to continue setup'
   else
-    expect_poll "the Voice page is disabled" false ipc smoke readShownDescendant window vgs.settings PluginPage editable
+    expect_poll "the Voice page is disabled" false ipc smoke readShownDescendant window vgs.settings PluginPage live
     expect_poll "the disabled page has no Needs attention group" absent ipc smoke sectionSpan window vgs.settings "Needs attention"
   fi
   [[ $failures == "$before" ]] || return 1
@@ -120,11 +120,10 @@ notice_banner_system_shots() {
   notice_banner_show system window vgs.system 'That section is not available.' 'window:System Settings'
   expect "System Settings closes after its notice" ok ipc shell hide window vgs.system
 
-  # Enabling Updates happens after this case. Its manager refuses writes
-  # while the plugin is off, even when the new value fits the field.
+  # Use an undeclared setting to exercise the refusal banner.
   expect "Updates is disabled for the Packages refusal" ok ipc shell setPluginEnabled vgs.updates false
   notice_banner_pane vgs.packages
-  expect "Packages’ update setting is refused" 'refused: disabled=vgs.updates' ipc smoke invokeInstanceArgs window vgs.packages changeUpdate '{"args":["intervalHours",24]}'
+  expect "Packages’ update setting is refused" 'refused: setting=missing-setting undeclared' ipc smoke invokeInstanceArgs window vgs.packages changeUpdate '{"args":["missing-setting",24]}'
   notice_banner_show packages window vgs.packages 'Could not save this change. Try again.' 'window:System Settings'
   expect "System Settings closes after the Packages refusal" ok ipc shell hide window vgs.system
 }

@@ -49,9 +49,17 @@ Item {
         return locked ? Theme.faded(color) : color;
     }
 
+    function showReason() {
+        if (locked && reason.item !== null) reason.item.showReason();
+    }
+
     // Whether a locked control takes `event`, so the control never acts.
     function takeKey(event) {
-        return locked && [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter].indexOf(event.key) !== -1;
+        if (!locked || reason.item === null) return false;
+        if (event.key === Qt.Key_Escape) return reason.item.takeKey(event);
+        if (![Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter].includes(event.key)) return false;
+        showReason();
+        return true;
     }
 
     anchors.fill: parent
@@ -69,6 +77,15 @@ Item {
         visible: root.shielded
         enabled: root.shielded
         acceptedButtons: Qt.AllButtons
+        hoverEnabled: true
+        onExited: if (reason.item !== null) reason.item.heldReason = false
+        onPressed: root.showReason()
+        // pointer-cursor-exempt: the shield takes the touch and the locked control keeps its arrow
+        // keyboard-path: the same reason opens from the control's takeKey and activate paths
+        TapHandler {
+            acceptedDevices: PointerDevice.TouchScreen
+            onTapped: Qt.callLater(root.showReason)
+        }
     }
 
     Binding {
@@ -79,9 +96,11 @@ Item {
     }
 
     Loader {
+        id: reason
         active: root.locked
         sourceComponent: Tooltip {
             objectName: "disabledReasonTip"
+            reasonTip: true
             anchorItem: root.control
             text: root.control.disabledReason
             side: "clear"

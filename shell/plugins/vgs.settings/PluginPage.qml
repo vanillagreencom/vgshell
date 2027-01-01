@@ -19,7 +19,12 @@ FocusScope {
     // The manager row this page draws, or null.
     property var row: null
 
-    readonly property bool editable: row !== null && row.enabled
+    readonly property bool live: row !== null && row.enabled
+    readonly property string offReason: live || row === null ? "" : Reply.line("refused: disabled=" + row.id)
+    readonly property var turnOn: offReason === "" ? null : ({
+        label: "Turn on",
+        run: () => page.panel.setEnabled(page.row.id, true)
+    })
     readonly property bool isSelf: row !== null && panel.shell !== null && row.id === panel.shell.manifest.id
     readonly property alias scrollArea: layout.scrollArea
     // The page's height unscrolled, with the tab it shows now; the window
@@ -59,9 +64,7 @@ FocusScope {
     // settings.
     readonly property bool bare: row !== null && row.builtins.length === 0 && fieldRows.length === 0 && row.binds.length === 0 && destinations.length === 0
         && settingsContent.empty && moreSettings.length === 0 && problems.length === 0
-    // Shortcut descriptions come from live registrations. While the plugin
-    // is off, the section would show internal names for keys it cannot edit.
-    readonly property bool keysDrawn: editable && (row.binds.length > 0 || keyFields.length > 0)
+    readonly property bool keysDrawn: row !== null && (row.binds.length > 0 || keyFields.length > 0)
     readonly property var keyFields: fieldSet.fields.filter(field => field.section === "Keys" && !field.list && placed(field)).map(field => field.key)
     // Whether a field of the page holds an unsaved edit.
     readonly property bool dirty: unsaved.edited
@@ -122,7 +125,7 @@ FocusScope {
     // `shownWhen` field has no place while the manager row withholds it,
     // its presence entry not reading present or the setting it follows
     // holding another value (PluginLogic.withheldFields).
-    // While the plugin is off, the switch replaces its live lists and steps.
+    // Only declared actions have an identity before a plugin reports.
     // Keep the stored key note and the tools the user can still install.
     // Count the declared rows for bare even when the switch hides them.
     readonly property var settingsContent: {
@@ -130,8 +133,8 @@ FocusScope {
         const beside = Steps.besideRows(row.status, row.requirements, row, panel.plugins);
         const lists = Steps.rowsEntries(row.status, "Settings").map(entry => entry.key);
         return {
-            beside: editable ? beside : beside.filter(item => item.kind !== "step"),
-            lists: editable ? lists : [],
+            beside: live ? beside : beside.filter(item => item.kind !== "step" || row.status.some(entry => entry.key === item.key && (entry.action?.label || entry.aside?.label))),
+            lists: live ? lists : [],
             empty: beside.length === 0 && lists.length === 0
         };
     }
@@ -438,6 +441,7 @@ FocusScope {
                 onHintPageActivated: (id, tab) => page.panel.openPage(id, tab)
                 onInfoPageActivated: (id, tab) => page.panel.openPage(id, tab)
                 error: [buttons.action, buttons.aside].map(button => page.replyFor(button, beside.entry)).find(reply => reply !== "") || ""
+                liveReason: page.offReason
                 action: buttons.action
                 onAct: page.press(buttons.action, beside.entry)
                 asideAction: buttons.aside
@@ -490,7 +494,6 @@ FocusScope {
         property var choices: source === null ? [] : source.owner.settingChoices[modelData] || []
         property string problem: source === null ? "" : source.field.reference ? page.panel.replyOf(source.owner.id, modelData)
             : spec.problem === undefined ? "" : source.owner.fieldProblems[modelData]
-        property bool editable: page.editable || reference
         property var edits: unsaved
         signal apply(var value)
         signal openLink(var link)
@@ -525,7 +528,9 @@ FocusScope {
                 value: choiceField.value
                 choices: choiceField.choices
                 problem: choiceField.problem
-                editable: choiceField.editable
+                liveReason: page.offReason
+                disabledReason: page.row?.autoChoiceKeys?.includes(key) ? page.offReason : ""
+                unlock: disabledReason === "" ? null : page.turnOn
                 edits: choiceField.edits
                 onApply: value => choiceField.apply(value)
                 onOpenLink: link => choiceField.openLink(link)
@@ -545,7 +550,6 @@ FocusScope {
                 inMinutes: field?.spec?.unit === "seconds"
                 reference: choiceField.reference
                 problem: choiceField.problem
-                editable: choiceField.editable
                 onApply: value => choiceField.apply(value)
                 onHintLinkActivated: choiceField.openLink(field.spec.link)
                 onPageActivated: (id, tab) => choiceField.openPage(id, tab)
@@ -784,7 +788,8 @@ FocusScope {
                 name: SettingValues.PAGE_LABELS.showInBar
                 shown: page.row !== null && page.row.kinds.indexOf("bar-widget") !== -1 && page.row.kinds.some(kind => kind !== "bar" && kind !== "bar-widget")
                 checked: page.row !== null && page.row.placed
-                enabled: page.editable
+                disabledReason: page.offReason
+                unlock: page.turnOn
                 onToggled: page.panel.togglePlaced(page.row.id)
             }
         ]
@@ -811,7 +816,7 @@ FocusScope {
                         text: "Open"
                         anchors.verticalCenter: parent.verticalCenter
                         visible: page.row !== null && page.row.opens !== "" && !page.isSelf
-                        enabled: page.editable
+                        disabledReason: page.offReason
                         onClicked: page.panel.openSurface(page.row.id)
                     }
                 ]
@@ -1000,7 +1005,8 @@ FocusScope {
                                         pluginId: modelData.id
                                         spec: ({ type: "boolean", label: SettingValues.PAGE_LABELS.showOnBar })
                                         value: modelData.placed
-                                        editable: page.editable
+                                        disabledReason: page.offReason
+                                        unlock: page.turnOn
                                         onApply: v => { if (page !== null && page.row !== null) page.panel.writePlacement(pluginId, v, page.row.id); }
                                     }
                                 }
@@ -1044,7 +1050,7 @@ FocusScope {
                                         spec: page.row.schema[groupedListSection.modelData]
                                         value: page.row.settings[groupedListSection.modelData]
                                         choices: page.row.settingChoices[groupedListSection.modelData] || []
-                                        editable: page.editable
+                                        liveReason: page.offReason
                                         edits: unsaved
                                         onApply: v => { if (page !== null && page.row !== null) page.panel.writeSetting(pluginId, key, v); }
                                         onAsked: question => page.panel.confirmAction(question)
@@ -1082,7 +1088,7 @@ FocusScope {
                                 spec: page.row.schema[listSection.modelData]
                                 value: page.row.settings[listSection.modelData]
                                 choices: page.row.settingChoices[listSection.modelData] || []
-                                editable: page.editable
+                                liveReason: page.offReason
                                 edits: unsaved
                                 onApply: v => { if (page !== null && page.row !== null) page.panel.writeSetting(pluginId, key, v); }
                                 onAsked: question => page.panel.confirmAction(question)
@@ -1163,7 +1169,7 @@ FocusScope {
                                         width: parent === null ? 0 : parent.width
                                         pluginId: page.row.id
                                         bind: modelData
-                                        editable: page.editable
+                                        liveReason: page.offReason
                                         capture: page.panel.capture
                                         edits: unsaved
                                         onOpenPage: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
@@ -1223,7 +1229,7 @@ FocusScope {
                                     Button {
                                         text: "Open"
                                         variant: "secondary"
-                                        enabled: modelData !== page.row?.id || page.editable
+                                        disabledReason: modelData === page.row?.id ? page.offReason : ""
                                         onClicked: page.panel.openPane(modelData)
                                     }
                                 }
@@ -1244,7 +1250,7 @@ FocusScope {
                                     Button {
                                         text: moreSettingsRow.modelData.label
                                         variant: "secondary"
-                                        enabled: moreSettingsRow.modelData.enabled
+                                        disabledReason: moreSettingsRow.modelData.enabled ? "" : page.offReason
                                         onClicked: page.panel.openTui(page.row.id, moreSettingsRow.modelData.name)
                                     }
                                 }
@@ -1428,9 +1434,7 @@ FocusScope {
                             // Each screen opens through the manager, and the
                             // last refusal of each reads under the row in its
                             // own line, so it never takes the hint's place. A
-                            // screen of a plugin that is off takes no press and
-                            // no Tab stop; its reason reads in the row's hint
-                            // and opens on hover.
+                            // screen of a plugin that is off gives its reason.
                             Column {
                                 id: detailActions
                                 width: parent.width
@@ -1452,9 +1456,8 @@ FocusScope {
                                                 id: detailScreen
                                                 required property var modelData
                                                 text: modelData.label
-                                                enabled: modelData.enabled
+                                                disabledReason: modelData.enabled ? "" : page.offReason
                                                 onClicked: page.panel.openTui(page.row.id, modelData.name)
-                                                Tooltip { text: detailScreen.modelData.reason }
                                             }
                                         }
                                     }

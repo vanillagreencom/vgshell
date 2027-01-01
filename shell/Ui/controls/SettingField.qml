@@ -48,6 +48,10 @@ Column {
     // The manager row resolves the schema's problem from plugin status.
     property string problem: ""
     property bool editable: true
+    property string liveReason: ""
+    property string disabledReason: ""
+    property var unlock: null
+    readonly property bool offlineChoice: statusFed && liveReason !== ""
     property var edits: null
     property bool customChosen: false
     property var presetModel: []
@@ -62,11 +66,11 @@ Column {
     // The row of an enum's options that holds the value, or -1.
     readonly property int optionIndex: spec.type === "enum" ? spec.options.findIndex(option => option.value === value) : -1
     // A status-fed value the published choices do not hold. While the plugin
-    // is off, nothing can read it, so the field says that under its label
-    // and draws no control. While it is on, the select stays to choose again.
-    readonly property bool choiceMissing: statusFed && !customVisible && (selectedOfferIndex < 0 ? !editable : choices[selectedOfferIndex].missing === true)
+    // is off, a Select with only live offers gives its reason. A custom
+    // value is still available without asking the plugin for choices.
+    readonly property bool choiceMissing: statusFed && !customVisible && (selectedOfferIndex < 0 ? !editable || offlineChoice : choices[selectedOfferIndex].missing === true)
     readonly property bool choiceUnread: choiceMissing && !editable
-    readonly property string missingText: !choiceMissing ? "" : choiceUnread ? SettingValues.CHOICE_UNREAD : SettingValues.CHOICE_MISSING
+    readonly property string missingText: !choiceMissing ? "" : choiceUnread || offlineChoice ? SettingValues.CHOICE_UNREAD : SettingValues.CHOICE_MISSING
     readonly property bool allowCustom: (hasPresets || statusFed) && spec.allowCustom === true
     readonly property int selectedOfferIndex: offerIndex(value)
     readonly property bool customVisible: numeric ? numberLoader.item !== null && numberLoader.item.customVisible
@@ -185,10 +189,10 @@ Column {
     function openDescriptionPage(page, tab) { openPage(page, tab); }
     // The nearest enclosing ScrollArea scrolls the least distance that
     // shows the custom editor; a field outside one has nothing to scroll.
-    // Stopping a plugin removes its runtime choices. The exposed read-only
+    // Stopping a plugin removes its runtime choices. The exposed custom
     // editor must leave the page at the Enabled switch the user pressed.
     function revealCustom() {
-        if (!customVisible || !editable) return;
+        if (!customVisible || !editable || (offlineChoice && !customChosen)) return;
         for (let at = parent; at !== null; at = at.parent) {
             if (typeof at.reveal === "function") {
                 at.reveal(customField);
@@ -350,6 +354,8 @@ Column {
         id: toggle
         Switch {
             size: "sm"
+            disabledReason: root.disabledReason
+            unlock: root.unlock
             checked: root.value === true
             enabled: root.editable
             onToggled: {
@@ -371,6 +377,7 @@ Column {
             readonly property var offers: !dynamic || root.spec.preview !== true ? root.choices
                 : root.choices.map(choice => ({ label: choice.label, value: choice.value, offer: choice.offer, preview: choice.offer !== undefined }))
             readonly property var candidates: !dynamic ? root.spec.options
+                : root.offlineChoice ? (root.allowCustom ? [{ label: "Custom…", custom: true }] : [])
                 : offers.concat(root.allowCustom ? [{ label: "Custom…", custom: true }] : [],
                     root.spec.addChoice === undefined ? [] : [{ label: root.spec.addChoice.label, add: true, icon: "plus" }])
             // Settings rebuilds its rows on unrelated status writes. A
@@ -396,7 +403,7 @@ Column {
             onSearchableChanged: updateSearchModel()
             Component.onCompleted: updateSearchModel()
             readonly property int configuredIndex: dynamic ? root.selectedOfferIndex : root.optionIndex
-            readonly property int shownIndex: configuredIndex >= 0 ? configuredIndex : root.customVisible ? root.choices.length : -1
+            readonly property int shownIndex: root.offlineChoice ? (root.customVisible ? 0 : -1) : configuredIndex >= 0 ? configuredIndex : root.customVisible ? root.choices.length : -1
             model: rows
             searchable: dynamic && root.spec.searchable === true
             textRole: "label"
@@ -405,10 +412,12 @@ Column {
             entryAction: root.spec.preview === true ? { iconName: "volume-2", label: "Play" } : null
             onEntryActionActivated: index => root.previewWanted(rows[index].offer)
             emptyText: dynamic ? "None found yet" : ""
-            placeholderText: dynamic && root.spec.placeholder !== undefined ? root.spec.placeholder : ""
+            placeholderText: root.offlineChoice && !root.allowCustom ? (root.heldText === "" ? "None" : "Saved choice")
+                : dynamic && root.spec.placeholder !== undefined ? root.spec.placeholder : ""
             currentIndex: shownIndex
             enabled: root.editable
-            onOpened: if (dynamic) root.choicesWanted()
+            disabledReason: root.offlineChoice && !root.allowCustom ? root.liveReason : ""
+            onOpened: if (dynamic && !root.offlineChoice) root.choicesWanted()
             onActivated: index => {
                 const row = rows[index];
                 if (dynamic && row.custom === true) {

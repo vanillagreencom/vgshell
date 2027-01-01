@@ -340,7 +340,7 @@ function verify(logic, producer, readiness = setup) {
         ["checked", "extra", { extra: pending }, on, readiness.CHECKING_LINE, "", "", null],
         ["not published yet", "extra", {}, on, readiness.CHECKING_LINE, "", "", null],
         ["what this computer cannot do", "loose", { loose: unavailable }, on, "", "", unavailable.hint, null],
-        ["off", "extra", {}, off, "", "", status.extra.hint, null],
+        ["off", "extra", {}, off, "", "", status.extra.hint, "Configure feature"],
         ["could not start", "extra", { extra: { tone: "info", text: "Not set up", action: true } }, failed, "Not available", "", "", null]
     ]) {
         const [drawn, buttons] = view(key, values, plugin);
@@ -349,6 +349,12 @@ function verify(logic, producer, readiness = setup) {
     same(logic.lineButtons(rows({ extra: toolBlocked }).find(row => row.key === "extra"), on, requirements(["optional-tool"])).action, null, "row: an extra that lacks a tool leaves the install to the tool's own row");
     const signOut = { key: "account", type: "state", report: "reported", value: {}, action: { label: "Sign out", icon: "log-out", tone: "danger", offered: true, tui: "out" }, aside: { label: "Remove key", icon: "key", tone: "danger", offered: true, tui: "remove" } };
     same([logic.lineButtons(signOut, on, []).action, logic.lineButtons(signOut, on, []).aside].map(button => [button.icon, button.tone]), [["log-out", "danger"], ["key", "danger"]], "row: an action and its aside carry their marks");
+
+    same([logic.lineButtons(signOut, off, []).action, logic.lineButtons(signOut, off, []).aside].map(button => [button.label, button.enabled]),
+        [["Sign out", false], ["Remove key", false]], "row: declared actions stay locked while off");
+
+    same(logic.lineButtons({ ...signOut, action: { label: "", offered: false }, aside: null }, off, []),
+        { action: null, aside: null }, "row: an unreported choice of actions has no button");
 
     // Details: the readings the plugin published, and the one Tools row.
     const probe = { status: { access: { type: "state", label: "Access", action: { label: "Allow", system: "i2c-dev" } }, note: { type: "text", label: "Note" } } };

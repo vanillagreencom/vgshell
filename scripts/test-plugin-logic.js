@@ -6,6 +6,7 @@
 // row or control fails.
 // loads: shell/plugins/*/manifest.json scripts/smoke/fixtures/plugins/*/manifest.json -- the cases read the manifests of the plugins they name
 // loads: shell/plugins/vgs.greeter/GreeterLogic.js -- the unattended restart cases load the status publisher's logic
+// loads: shell/Core/Plugins.qml -- the off-plugin cases run the manager's settings and shortcut write methods
 "use strict";
 const fs = require("fs");
 const os = require("os");
@@ -2032,7 +2033,7 @@ function suite(ctx, configLogic, check) {
         ["a stage outside the set", lockAndSaver, ["lock"], "nap", "", 'refused: idle-setting="nap" want=dim|screensaver|lock|displayOff|sleep'],
         ["a stale identity", lockAndSaver, ["lock"], "lock", lockAndSaver.screensaver.identity, "refused: idle-setting=lock reason=stale"],
         ["no identity", lockAndSaver, ["lock"], "lock", undefined, "refused: idle-setting=lock reason=stale"],
-        ["an owner that is off", offLock, ["lock"], "lock", offLock.lock.identity, "refused: idle-setting=lock owner=acme.lock reason=off"],
+        ["an owner that is off", offLock, ["lock"], "lock", offLock.lock.identity, ""],
         ["no owner", noLock, ["lock"], "lock", "", "refused: idle-setting=lock owner=none"]
     ])
         check("idleSettingRefusal: " + name, ctx.idleSettingRefusal(fields, granted, stage, identity), want);
@@ -4076,6 +4077,85 @@ function suite(ctx, configLogic, check) {
 
 suite(load(LOGIC), load(CONFIG), report);
 
+// Run the manager's writes with the real configuration merge after each
+// save. Only the filesystem writer and the registry's scan are fixtures.
+function offPluginEdits(logic, config, check) {
+    const source = fs.readFileSync(path.join(path.dirname(LOGIC), "Plugins.qml"), "utf8");
+    const methods = ["writeSetting", "setSetting", "setKey"].map(name => {
+        const found = source.match(new RegExp("^    function " + name + "\\([^)]*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
+        if (!found) throw new Error("production method not found: " + name);
+        return found[0];
+    }).join("\n");
+    const defaultBarId = "vgs.bar";
+    const bar = { id: defaultBarId, layout: { left: [], center: [], right: [] } };
+    const shipped = { version: config.CONFIG_VERSION, bar, disabledPlugins: ["vgs.prep", "acme.other"] };
+    for (const [id, kinds, startsOff] of [
+        ["vgs.prep", ["service"], false],
+        ["acme.prep", ["service"], false],
+        ["acme.prep-widget", ["bar-widget"], false],
+        ["vgs.prep-new", ["service"], true]
+    ]) {
+        const result = logic.validateManifest({
+            schemaVersion: 1, id, name: "Preferences", version: "1", author: "Acme", description: "A saved preference.",
+            kinds, startsOff, entryPoints: { [kinds[0]]: "Main.qml" }, capabilities: ["shortcut"],
+            settings: { choice: false }, schema: { choice: { type: "boolean", label: "Choice" } },
+            hyprland: { binds: [{ shortcut: "toggle", key: "SUPER+M" }] }
+        }, "/fixture");
+        if (!result.ok) throw new Error(id + ": " + result.error);
+        const manifest = result.manifest;
+        const Config = {
+            user: { version: config.CONFIG_VERSION },
+            get effective() { return config.effectiveConfig(shipped, this.user); },
+            writeUser(value) {
+                const error = config.configError(value);
+                if (error !== "") return error;
+                this.user = JSON.parse(JSON.stringify(value));
+                return "ok";
+            }
+        };
+        const enabled = () => logic.isEnabled(Config.effective, manifest, defaultBarId);
+        const stored = () => logic.deliveredSettings(Config.effective, manifest).settings.choice;
+        const shortcut = () => logic.bindRows(Config.effective, manifest, {})[0].key;
+        const Registry = { defaultBarId, manifests: { [id]: manifest }, has: name => name === id, isEnabled: enabled };
+        const manager = { Logic: logic, Registry, Config };
+        manager.root = manager;
+        vm.runInNewContext(methods, manager);
+        const original = Config.user;
+        function expectOff(label, operation, read, want) {
+            Config.user = original;
+            const reply = operation();
+            check(id + ": " + label + " saves while off", [reply, read()], ["ok", want]);
+            check(id + ": " + label + " never enables or places the plugin",
+                [enabled(), logic.isPlaced(Config.effective, manifest), Config.effective.bar, Config.effective.disabledPlugins.includes("acme.other")],
+                [false, false, bar, true]);
+        }
+        check(id + ": starts the test off", enabled(), false);
+        expectOff("shortcut write", () => manager.setKey(id, "toggle", "SUPER+CTRL+F10"), shortcut, "SUPER+CTRL+F10");
+        const shortcutUser = Config.user;
+        expectOff("setting write", () => manager.setSetting(id, "choice", true), stored, true);
+        const settingUser = Config.user;
+        Config.user = original;
+        check(id + ": an empty shortcut reset creates no saved presence",
+            [manager.setKey(id, "toggle", undefined), Config.user], ["ok", original]);
+        for (const [label, savedUser, read, want] of [
+            ["shortcut", shortcutUser, shortcut, "SUPER+CTRL+F10"],
+            ["setting", settingUser, stored, true]
+        ]) {
+            Config.user = savedUser;
+            Config.writeUser(logic.withEnabled(Config.user, manifest, true, Config.effective));
+            check(id + ": enabling delivers the saved " + label, [enabled(), read()], [true, want]);
+            Config.writeUser(logic.withEnabled(Config.user, manifest, false, Config.effective));
+            check(id + ": disabling keeps the saved " + label, [enabled(), read()], [false, want]);
+        }
+        if (kinds.includes("bar-widget")) {
+            Config.user = { ...settingUser, bar: { ...bar, layout: { ...bar.layout, center: [{ id }] } } };
+            check(id + ": a manual layout entry enables the widget with its saved preference", [enabled(), stored()], [true, true]);
+        }
+    }
+}
+
+offPluginEdits(load(LOGIC), load(CONFIG), report);
+
 // The Updates service publishes this actionless state for a foreign hook.
 // Exercise its shipped declaration through the manager's actual row projection.
 function verifyUpdatesNoticeOwner(raw) {
@@ -4341,7 +4421,7 @@ const CONTROLS = [
     ["the identity omits the revision", "manifest.__revision === undefined ? null : manifest.__revision])", "null])"],
     ["a stale identity writes", 'if (identity !== field.identity) return "refused: idle-setting=" + stage + " reason=stale";', ""],
     ["an ungranted stage writes", 'if (granted.indexOf(stage) === -1) return', 'if (false) return'],
-    ["an owner that is off writes", 'if (field.reason === "off") return', 'if (false) return'],
+    ["an owner that is off writes", 'if (field.reason === "none") return', 'if (field.reason !== "") return'],
     ["joined presets refuse a combined atom", "preset.value.indexOf(entry.separator) !== -1", "false"],
     ["manifest invokes page judge", 'if (badPlacement !== "") return { ok: false, error: badPlacement };', 'if (false) return { ok: false, error: badPlacement };'],
     ["manifest drops its page rows' judge", 'if (badRows !== "") return { ok: false, error: badRows };', 'if (false) return { ok: false, error: badRows };'],
@@ -4480,7 +4560,7 @@ const CONTROLS = [
     ["a written key is normalised", "row.keys[shortcut] = keyRowValue(key);", "row.keys[shortcut] = key;"],
     ["null unbinds", "return value === null ? null : keyWriteValue(value);", "return keyWriteValue(value);"],
     ["an unset removes the key from the plugins row", "        delete row[key];", ""],
-    ["a reset removes the entry", "            delete row.keys[shortcut];\n", ""],
+    ["a reset removes the entry", "        delete row.keys[shortcut];\n", ""],
     ["an empty keys is removed", "if (Object.keys(row.keys).length === 0) delete row.keys;", ""],
     ["a reset the row does not need changes nothing", "if (!needed)\n            return out;", "if (false)\n            return out;"],
     ["a key row is seeded from the effective row", "row = shippedRow !== undefined ? clone(shippedRow) : { id: manifest.id };\n        out.plugins = (", "row = { id: manifest.id };\n        out.plugins = ("],
