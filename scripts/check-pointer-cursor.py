@@ -29,7 +29,8 @@ pointer as a row:
                    use. No marker exempts it.
   touchpad-scroll an element of DRAG_VIEWS that has no direct TouchpadScroll
                    child with `view` bound to the view's own `id`. Qualified
-                   component names count too. No marker exempts it.
+                   component names count too. A noninteractive view directly
+                   inside ScrollArea uses the area's handler. No marker exempts it.
   row-hover        a colour binding that reads `hovered` or `containsMouse`
                    in a list row, a block of LIST_ROWS or any block inside
                    one: the row draws a hover of its own, where the list's
@@ -96,6 +97,7 @@ LITERAL = re.compile(r"\bQt\.PointingHandCursor\b")
 EXEMPT = re.compile(r"^\s*//\s*pointer-cursor-exempt:\s*\S")
 VIEW_ID = re.compile(r"(?:^|[;\n])\s*id\s*:\s*([A-Za-z_]\w*)\s*(?=;|\n|$)")
 SCROLL_VIEW = re.compile(r"(?:^|[;\n])\s*view\s*:\s*([A-Za-z_]\w*)\s*(?=;|\n|$)")
+NONINTERACTIVE = re.compile(r"(?:^|[;\n])\s*interactive\s*:\s*false\s*(?=;|\n|$)")
 
 
 def declares_cursor(block):
@@ -143,6 +145,10 @@ def check_tree(root, findings, counts, positioners):
                 own = block.own_text()
                 if NO_BUTTON.search(own) is None:
                     findings.append(f"mouse-drag {path}:{block.line} {block.type}: it does not set acceptedButtons: Qt.NoButton")
+                # The parent owns the gesture. A view whose interactivity
+                # can change still needs its own handler.
+                if base_type(block.parent.type, None) == "ScrollArea" and NONINTERACTIVE.search(own):
+                    continue
                 view_id = VIEW_ID.search(own)
                 name = view_id.group(1) if view_id else None
                 if name is None or not any(

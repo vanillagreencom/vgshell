@@ -83,6 +83,11 @@ Item {
 
         function away() { mouseMove(root, root.width - 1, root.height - 1); }
 
+        function focusTooltip(item) {
+            KeyNavLogic.noteNavigation();
+            item.forceActiveFocus(Qt.TabFocusReason);
+        }
+
         function descendants(node) {
             let out = [];
             for (const child of node.children) out = out.concat([child], descendants(child));
@@ -139,13 +144,13 @@ Item {
         // Opening a tooltip closes the one that shows. One the focus alone
         // opens waits while the pointer's shows, and opens once it closed.
         function test_one_tooltip_shows_and_the_pointer_wins() {
-            after.forceActiveFocus(Qt.TabFocusReason);
+            focusTooltip(after);
             opened(after);
             hoverOpen(bare);
             tryCompare(after.tip, "opened", false);
             compare(shownTips(), ["bare"], "the pointer's tooltip closes the focus's");
             verify(OverlayState.tooltip === bare.tip, "the shared slot holds the pointer's tooltip");
-            linked.forceActiveFocus(Qt.TabFocusReason);
+            focusTooltip(linked);
             wait(3 * Theme.tooltip.delay);
             compare(shownTips(), ["bare"], "a focus tooltip waits while the pointer's shows");
             away();
@@ -158,11 +163,11 @@ Item {
         // stays while the focus moves to another item: that item's
         // tooltip waits until the pointer leaves.
         function test_a_tooltip_the_pointer_holds_stays_when_the_focus_moves() {
-            after.forceActiveFocus(Qt.TabFocusReason);
+            focusTooltip(after);
             opened(after);
             mouseMove(after, after.width / 2, after.height / 2);
             compare(after.tip.pointerResting, true);
-            bare.forceActiveFocus(Qt.TabFocusReason);
+            focusTooltip(bare);
             wait(3 * Theme.tooltip.delay);
             compare(shownTips(), ["after"], "the tooltip under the pointer stays");
             away();
@@ -175,7 +180,7 @@ Item {
         // when the pointer comes to rest on the item, though the focus
         // stayed on it the whole time.
         function test_a_tooltip_a_scroll_closed_opens_again() {
-            scrolled.forceActiveFocus(Qt.TabFocusReason);
+            focusTooltip(scrolled);
             opened(scrolled);
             scroller.contentY = 200;
             tryCompare(scrolled.tip, "opened", false);
@@ -258,14 +263,17 @@ Item {
         }
 
         function test_the_keyboard_reaches_and_opens_the_link() {
-            linked.forceActiveFocus(Qt.TabFocusReason);
+            focusTooltip(linked);
             opened(linked);
+            keyClick(Qt.Key_Return);
+            compare(activations.count, 0, "Enter on the item opens no link before Tab");
+            compare(linked.activeFocus, true);
+            compare(linked.tip.opened, true, "the anchor keeps its keyboard cue");
+            compare(linked.tip.currentLine, -1);
             const link = named(linked.tip, "tooltipLink")[0];
             const ring = descendants(link).find(child => child.target === link && child.border !== undefined);
             verify(ring !== undefined, "the link owns its ring");
             compare(ring.visible, false);
-            keyClick(Qt.Key_Return);
-            compare(activations.count, 0, "Enter on the item opens no link before Tab");
             keyClick(Qt.Key_Tab);
             compare(linked.activeFocus, true, "the first Tab stays on the item");
             compare(linked.tip.currentLine, 1);
@@ -284,7 +292,7 @@ Item {
             // Escape closes it with the focus on the item, and it stays
             // closed until the focus left and came back.
             root.forceActiveFocus();
-            linked.forceActiveFocus(Qt.TabFocusReason);
+            focusTooltip(linked);
             opened(linked);
             keyClick(Qt.Key_Escape);
             compare(linked.tip.opened, false);
@@ -300,7 +308,7 @@ Item {
 
             // Past the last link, Tab goes on to the next item.
             root.forceActiveFocus();
-            linked.forceActiveFocus(Qt.TabFocusReason);
+            focusTooltip(linked);
             opened(linked);
             keyClick(Qt.Key_Tab);
             compare(linked.activeFocus, true);
@@ -325,7 +333,7 @@ Item {
 
         function test_a_refresh_keeps_the_link_tab_reached(row) {
             const before = { title: linked.title, details: linked.details };
-            linked.forceActiveFocus(Qt.TabFocusReason);
+            focusTooltip(linked);
             opened(linked);
             keyClick(Qt.Key_Tab);
             compare(linked.tip.currentLine, 1);

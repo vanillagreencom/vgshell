@@ -1,5 +1,5 @@
 {
-  "version": 14,
+  "version": 15,
   "packageReviewSettingsSource": "vgs.updates",
   "glassSettingsMigration": {
     "field": "glass",
@@ -29,6 +29,12 @@
     "minutes": "stayAwakeMinutes",
     "until": "stayAwakeUntil",
     "on": "stayAwakeOn"
+  },
+  "settingValueV15": {
+    "id": "vgs.dock",
+    "field": "when",
+    "from": "until-window",
+    "to": "edge"
   },
   "builtinWidgetMigration": {
     "formerId": "vgs.bar/center-clock",

@@ -143,8 +143,11 @@ Item {
             const tip = tooltipOf(badge);
             verify(tip !== undefined, "Badge composes the shared Tooltip");
             compare(tip.text, words);
-            if (data.keyboard) badge.forceActiveFocus(Qt.TabFocusReason);
-            else mouseMove(badge, badge.width / 2, badge.height / 2);
+            if (data.keyboard) {
+                badge.nextItemInFocusChain(false).forceActiveFocus();
+                keyClick(Qt.Key_Tab);
+                compare(badge.activeFocus, true);
+            } else mouseMove(badge, badge.width / 2, badge.height / 2);
             opened(tip);
             const link = popupLink(tip);
             verify(link !== undefined);

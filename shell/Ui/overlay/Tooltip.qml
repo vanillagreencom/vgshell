@@ -130,7 +130,7 @@ Item {
     // A press also ends a keyboard rest even if the control keeps focus.
     readonly property bool anchorPressed: anchorItem instanceof T.AbstractButton && anchorItem.pressed
     property bool pressedWithFocus: false
-    readonly property bool keyboardFocus: anchorItem !== null && ("visualFocus" in anchorItem) && anchorItem.visualFocus === true
+    readonly property bool keyboardFocus: indicator.shown
     readonly property bool anchorFocused: anchorItem !== null && anchorItem.activeFocus
     onAnchorFocusedChanged: if (!anchorFocused) heldReason = false
     readonly property bool focusResting: keyboardFocus && !pressedWithFocus
@@ -155,6 +155,11 @@ Item {
     property bool pointerWasOn: false
 
     visible: false
+
+    FocusRing.Indicator {
+        id: indicator
+        item: root.anchorItem
+    }
 
     // A line that draws as a link, in the place and the look of the Label
     // that draws it as words. `current` draws its focus ring.
@@ -488,7 +493,12 @@ Item {
             delay.stop();
             waiting = false;
         }
-        settle();
+        // If an override clears the cue, let a selected link finish
+        // handling the key before the tooltip settles.
+        if (!resting && currentLine !== -1 && anchorItem !== null && anchorItem.activeFocus)
+            Qt.callLater(root.settle);
+        else
+            settle();
     }
     onPointerRestingChanged: {
         if (pointerResting) arm();

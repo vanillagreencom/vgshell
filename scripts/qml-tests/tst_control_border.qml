@@ -62,7 +62,9 @@ Item {
         }
 
         function test_a_focused_field_draws_its_focus_outline() {
-            field.forceActiveFocus(Qt.TabFocusReason);
+            off.forceActiveFocus();
+            keyClick(Qt.Key_Tab);
+            compare(field.activeFocus, true);
             tryVerify(() => Qt.colorEqual(outlineOf(field).border.color, Theme.textField.focus), 1000, "the focused field outlines in its focus colour");
             verify(!Qt.colorEqual(Theme.textField.focus, Theme.color.borderRest));
         }

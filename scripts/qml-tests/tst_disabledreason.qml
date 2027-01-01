@@ -13,7 +13,7 @@ import qs.Unit
 // `stack.inline` after its body, inside its own width, that runs the step
 // on a click, Space or Return and shows the reason with the keyboard on
 // it; a step that unlocks at once leaves the keyboard focus on the toggle,
-// with its ring; a toggle without a step draws none, and a control that is no toggle
+// with its ring after Return; a toggle without a step draws none, and a control that is no toggle
 // takes no `unlock`. An empty reason leaves the control as it was. Pane
 // hands its header switch the reason and the step, the mark ending on the
 // content edge, and Field hands its control the reason. The tooltip waits
@@ -238,8 +238,8 @@ Item {
         }
 
         // A step that unlocks at once, from the keyboard on the mark,
-        // leaves the focus on the toggle with keyboard focus, so its ring
-        // shows and the next Tab goes on from it.
+        // leaves the focus on the toggle. Return keeps the ring and the
+        // next Tab goes on from the toggle.
         function test_an_unlock_leaves_the_focus_on_the_toggle() {
             const mark = markOf(unlocker);
             verify(mark !== null, "the toggle draws its mark");
@@ -250,7 +250,6 @@ Item {
             compare(root.unlockerReason, "", "the step ran");
             compare(markOf(unlocker), null, "the mark is gone");
             compare(unlocker.activeFocus, true, "the toggle holds the focus");
-            compare(unlocker.visualFocus, true, "with the keyboard's reason");
             tryCompare(ringOf(unlocker), "visible", true);
             root.forceActiveFocus();
         }

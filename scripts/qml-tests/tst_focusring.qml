@@ -2,13 +2,13 @@ import QtQuick
 import QtQuick.Window
 import QtQuick.Templates as T
 import QtTest
+import qs.Commons
 import qs.Ui
-import "../../shell/plugins/vgs.settings"
+import "../../shell/plugins/vgs.settings" as Settings
 
 // FocusRing: a ring follows its actual target, and shows only focus a key
-// moved (D154). A page or dialog that a click opened or a click closed
-// leaves no ring when it hands the focus back, even with a key's reason,
-// and the next Tab draws it; one keys opened and closed leaves it.
+// moved (D173). The opener takes the focus back when a page or dialog
+// closes. Whether that focus draws a ring follows the last input.
 Item {
     id: root
     width: 600
@@ -16,6 +16,40 @@ Item {
     Button { id: before; text: "Before" }
     Component { id: targetFactory; T.Control { y: 60; width: 200; height: 40; activeFocusOnTab: true } }
     Component { id: ringFactory; FocusRing {} }
+    QtObject {
+        id: pluginManager
+
+        function row(name, id) {
+            return {
+                id, name, version: "1", description: name, author: "VGS", license: "",
+                icon: "package", source: "bundled", enabled: true, alwaysOn: false,
+                placed: false, kinds: ["service"], capabilities: [], schema: ({}),
+                settings: ({}), guide: null, settingChoices: ({}), status: [],
+                secretLabel: "", tuis: [], builtins: [], opens: "", paneHolder: "",
+                binds: [], requirements: [], errors: [], fieldRows: [],
+                setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" }
+            };
+        }
+        readonly property var plugins: [row("Other", "acme.other"), row("Dock", "vgs.dock")]
+        readonly property var installFailures: ({})
+        function rescan() { return "ok"; }
+        function viewPage(id, tab) {}
+        function editorOf(id) { return null; }
+    }
+    Component {
+        id: pluginsFactory
+        Settings.Window {
+            y: 50
+            width: 560
+            height: 340
+            shell: ({
+                manager: pluginManager,
+                manifest: { id: "vgs.settings", name: "Plugins" },
+                screens: { current: null },
+                shortcut: { capture: null }
+            })
+        }
+    }
     // Settings' Add key: its masked field's Cancel, or Escape, hands the
     // focus back to Add key.
     Component {
@@ -24,7 +58,7 @@ Item {
             property alias line: line
             y: 60
             width: 500
-            StatusLine { id: line; width: parent.width; label: "Globex"; access: "connect"; secretLabel: "Globex token" }
+            Settings.StatusLine { id: line; width: parent.width; label: "Globex"; access: "connect"; secretLabel: "Globex token" }
             Button { text: "After" }
         }
     }
@@ -45,6 +79,7 @@ Item {
                     dialog.forceActiveFocus();
                 }
             }
+            Shortcut { sequence: "Ctrl+I"; onActivated: opener.clicked() }
             Button { text: "After" }
             Dialog {
                 id: dialog
@@ -91,6 +126,58 @@ Item {
             tryCompare(root.Window.window, "active", true);
         }
 
+        function test_0_plugin_search_and_enter_data() {
+            return [
+                { tag: "first input", down: false },
+                { tag: "after moving among results", down: true }
+            ];
+        }
+        function test_0_plugin_search_and_enter(data) {
+            activate();
+            mouseMove(root, root.width - 1, root.height - 1);
+            const plugins = createTemporaryObject(pluginsFactory, root);
+            compare(plugins.open("{}"), "ok");
+            const search = plugins.initialFocus;
+            const list = descendants(plugins).find(item => item instanceof Settings.ListPage);
+            tryCompare(search, "activeFocus", true);
+            if (data.down) {
+                compare(list.current, 0);
+                KeyNavLogic.focusNavigation(search);
+                verify(ringOf(search).visible, "movement to the field draws its ring");
+                keyClick(Qt.Key_Down);
+                compare(list.current, 1, "Down moves to the next search result");
+                compare(search.activeFocus, true, "search keeps the keyboard while results move");
+                compare(ringOf(search).visible, false, "the list's highlight replaces the search ring");
+            }
+            keyClick(Qt.Key_D);
+            compare(ringOf(search).visible, false, "typing clears the ring before Enter");
+            for (const key of [Qt.Key_O, Qt.Key_C, Qt.Key_K]) keyClick(key);
+            compare(search.text, "dock");
+            compare(list.shown.map(plugin => plugin.id), ["vgs.dock"]);
+            keyClick(Qt.Key_Return);
+            tryCompare(plugins, "page", "vgs.dock");
+            tryCompare(list, "visible", false);
+            const back = plugins.detail.initialFocus;
+            tryCompare(back, "activeFocus", true);
+            const ring = ringOf(back);
+            const tip = descendants(back).find(item => item instanceof Tooltip && item.anchorItem === back);
+            verify(ring !== null && tip !== undefined);
+            verify(!tip.pointerResting, "the pointer is away from Back");
+            // Let the tooltip's delayed open run before reading the popup.
+            wait(Theme.tooltip.delay + 50);
+            compare(JSON.stringify({ border: ring.visible, tooltip: tip.opened }), '{"border":false,"tooltip":false}',
+                "typing and Enter leave both Back indicators hidden");
+
+            keyClick(Qt.Key_Tab);
+            const next = root.Window.window.activeFocusItem;
+            verify(next !== back && descendants(plugins.detail).indexOf(next) !== -1, "Tab continues from Back");
+            compare(ringOf(next).visible, true, "Tab draws the next control's ring");
+            keyClick(Qt.Key_Backtab, Qt.ShiftModifier);
+            tryCompare(back, "activeFocus", true);
+            compare(ring.visible, true, "Backtab draws Back's ring");
+            tryCompare(tip, "opened", true);
+        }
+
         function test_a_surviving_ring_hides_after_its_actual_target_is_destroyed() {
             activate();
             const target = createTemporaryObject(targetFactory, root);
@@ -107,16 +194,16 @@ Item {
             compare(ring.visible, false);
         }
 
-        // Each opener, opened by a click or by Space after Tab reached it,
-        // and closed by a click on Cancel or by Escape. Escape is a key,
-        // but not one that moves the focus, so it keeps the input that
-        // opened the page; a click on Cancel is the pointer's.
         function test_focus_handed_back_rings_only_after_keys_data() {
             const rows = [];
-            for (const opener of ["Add key", "dialog"])
-                for (const open of ["pointer", "key"])
-                    for (const close of ["Cancel", "Escape"])
-                        rows.push({ tag: [opener, open, close].join(" "), opener, open, close, ring: open === "key" && close === "Escape" });
+            for (const opener of ["Add key", "dialog"]) {
+                const openers = opener === "dialog" ? ["pointer", "Space", "Enter", "Shortcut"] : ["pointer", "Space", "Enter"];
+                const closers = opener === "dialog" ? ["Cancel", "Escape", "Tab then Escape", "Tab then Return"] : ["Cancel", "Escape"];
+                for (const open of openers)
+                    for (const close of closers)
+                        rows.push({ tag: [opener, open, close].join(" "), opener, open, close,
+                            ring: close !== "Cancel" && (close.startsWith("Tab") || open === "Space" || open === "Enter") });
+            }
             return rows;
         }
         function test_focus_handed_back_rings_only_after_keys(data) {
@@ -142,7 +229,8 @@ Item {
                 keyClick(Qt.Key_Tab);
                 compare(opener.activeFocus, true, "Tab reaches the opener");
                 compare(ringOf(opener).visible, true, "Tab draws the opener's ring");
-                keyClick(Qt.Key_Space);
+                if (data.open === "Shortcut") keyClick(Qt.Key_I, Qt.ControlModifier);
+                else keyClick(data.open === "Enter" ? Qt.Key_Return : Qt.Key_Space);
             }
             tryVerify(opened, 1000, "the opener opens its page");
             if (data.close === "Cancel") {
@@ -152,7 +240,12 @@ Item {
                 tryVerify(() => cancel() !== undefined && cancel().width > 0, 1000, "Cancel is laid out");
                 mouseClick(cancel());
             } else {
-                keyClick(Qt.Key_Escape);
+                if (data.close.startsWith("Tab")) keyClick(Qt.Key_Tab);
+                if (data.close === "Tab then Return") {
+                    compare(cancel().activeFocus, true, "Tab reaches Cancel");
+                    compare(ringOf(cancel()).visible, true, "Cancel shows its ring");
+                    keyClick(Qt.Key_Return);
+                } else keyClick(Qt.Key_Escape);
             }
             tryVerify(() => !opened(), 1000, "the page closes");
             tryCompare(opener, "activeFocus", true);

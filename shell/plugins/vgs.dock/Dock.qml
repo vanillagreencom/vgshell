@@ -71,7 +71,7 @@ Item {
 
     readonly property var presence: Model.presence({
         when: service.settings.when, empty: slots.length === 0,
-        occupied: screen === null || service.occupied(screen.name), atEdge: atEdge,
+        atEdge: atEdge,
         menuOpen: menu.opened || gridOpen || dragging
     })
     readonly property bool shown: presence.shown
@@ -254,7 +254,7 @@ Item {
                 required property int index
                 readonly property int slot: index + dock.leading
                 item: dock.itemOf(modelData)
-                source: item !== null && item.kind !== "separator" ? dock.service.iconOf(item.entry) : ""
+                source: item !== null && item.kind !== "separator" ? dock.service.iconOf(item) : ""
                 size: item !== null && item.kind === "separator" && dock.sizes ? dock.sizes.separator : dock.iconSize
                 iconSize: dock.iconSize
                 imageSize: dock.iconSize + dock.rise

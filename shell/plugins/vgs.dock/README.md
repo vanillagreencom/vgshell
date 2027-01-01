@@ -10,7 +10,7 @@ Open apps and switch between their windows from any edge of the screen. Turn on 
 - Type to narrow the list. Use the arrow keys to choose an app and press Enter to open it. Escape closes the grid.
 - Drag an app from the grid to its place in the dock. You can also press Ctrl+Enter or right-click the app and choose **Pin to dock**.
 - A dot marks an open app. A bar marks the app in use.
-- Click an app to open it or go to its last window. Click the app in use again to cycle through its windows.
+- Click an app to open it or go to its last window. Click the app in use again to cycle through its windows, including any scratchpad. If its only window is a scratchpad, click to show it and click again to put it away.
 - Middle-click an app to open a new window. Sites added through Web Apps use one window. Click the site to open it or return to it.
 - Pinned apps stay in place after you close them. New apps appear at the end of the row, before the divider for minimized windows.
 - Press Super+Z to minimize the window in use. You can also right-click an app and choose **Minimize window**. These actions require Hyprland's Lua configuration.
@@ -24,7 +24,7 @@ Open apps and switch between their windows from any edge of the screen. Turn on 
 
 Set **Position** to **Bottom**, **Left**, **Right** or **Top**. The dock starts at the bottom. At the top it sits below the bar.
 
-Choose when the dock shows. **Until a window opens** is the default. **Always** reserves space along the chosen edge. **Only at the edge** keeps the dock hidden until you rest the pointer there.
+Under **Visibility**, the default **Always show** reserves space along the chosen edge. With **Hidden**, rest the pointer at the edge to show the dock.
 
 Turn off **All apps button** to hide the button and keep the shortcut.
 

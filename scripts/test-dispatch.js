@@ -791,12 +791,12 @@ verifyWindowMapping(compositorSource, true);
 function verifyTerminalBatch(source) {
     const requests = [], draws = [];
     let starts = 0;
-    const normal = { id: "btop", runInTerminal: true, command: ["btop"] };
+    const normal = { id: "btop", runInTerminal: true, categories: [], command: ["btop"] };
     const saved = { id: "inspect", noDisplay: true, runInTerminal: true, command: ["inspect"] };
     const owner = {
         Dispatch: ctx, terminalObserver: null, terminalWindows: new Map(), terminalSharedOwners: new Set(),
-        terminalReading: false, inputExecutables: [{ address: "0xa", pid: 41, class: "kitty" }],
-        desktopApplications: { values: [normal] },
+        terminalReading: false, inputExecutables: [{ address: "0xa", pid: 41, class: "kitty", executable: "/usr/bin/kitty" }],
+        desktopApplications: { values: [normal, { categories: ["TerminalEmulator"], command: ["ghostty"] }] },
         DesktopEntries: {
             heuristicLookup: name => name === "kitty" ? { categories: ["TerminalEmulator"] } : null,
             byId: id => id === saved.id ? saved : null
@@ -814,8 +814,8 @@ function verifyTerminalBatch(source) {
     const watch = () => owner.watchTerminalPrograms(value => draws.push(value), () => [saved.id]);
     const tick = () => { owner.terminalSettle.running = false; owner.readTerminalPrograms(); };
     const startup = owner.inputExecutables[0];
-    const later = { address: "0xb", pid: 42, class: "kitty" };
-    const duplicate = { address: "0xc", pid: 42, class: "kitty" };
+    const later = { address: "0xb", pid: 42, class: "kitty", executable: "/usr/bin/kitty" };
+    const duplicate = { address: "0xc", pid: 42, class: "kitty", executable: "/usr/bin/kitty" };
     const release = watch();
     owner.trackTerminalWindows([startup, later, duplicate]);
     check("terminal opens and startup share one settling timer", starts, 1);
@@ -824,12 +824,12 @@ function verifyTerminalBatch(source) {
     check("terminal batch asks ps once and leaves shared owners alone", first?.argv, ["ps", "-ww", "--ppid", "41", "-o", "ppid=,exe="]);
     owner.finishTerminalPrograms(first.action, "41 /usr/bin/kitten\n41 /usr/bin/btop\n");
     check("one startup result and two conservative no-matches are published", draws.at(-1),
-        [{ address: "0xa", pid: 41, entry: "btop" }, { address: "0xb", pid: 42, entry: "" }, { address: "0xc", pid: 42, entry: "" }]);
+        [{ address: "0xa", pid: 41, class: "kitty", program: "kitty", entry: "btop" }, { address: "0xb", pid: 42, class: "kitty", program: "kitty", entry: "" }, { address: "0xc", pid: 42, class: "kitty", program: "kitty", entry: "" }]);
     owner.trackTerminalWindows([startup, later, duplicate]);
     tick();
     check("a snapshot of the same windows does not retry them", requests.length, 0);
 
-    const replaced = { address: "0xd", pid: 43, class: "kitty" };
+    const replaced = { address: "0xd", pid: 43, class: "kitty", executable: "/usr/bin/kitty" };
     owner.trackTerminalWindows([startup, later, duplicate, replaced]);
     tick();
     const old = requests.shift();
@@ -852,9 +852,25 @@ function verifyTerminalBatch(source) {
     owner.finishTerminalPrograms(current.action, "43 /usr/bin/inspect\n");
     check("a disposed observer's callback cannot finish the next observer's batch", [owner.terminalReading, draws.length], [true, count]);
     owner.finishTerminalPrograms(next.action, "41 /usr/bin/inspect\n");
-    check("a kept NoDisplay entry can be the uniquely identified child", draws.at(-1), [{ address: "0xa", pid: 41, entry: "inspect" }]);
+    check("a kept NoDisplay entry can be the uniquely identified child", draws.at(-1), [{ address: "0xa", pid: 41, class: "kitty", program: "kitty", entry: "inspect" }]);
     owner.forgetTerminalWindow(startup.address);
     check("closing a published window drops the mapping", draws.at(-1), []);
+    const browser = { address: "0xe", pid: 44, class: "chrome-example.org__-Default", executable: "/usr/lib/chromium/chromium" };
+    const scratch = { address: "0xf", pid: 45, class: "com.ghostty.scratchpad", executable: "/usr/bin/ghostty" };
+    owner.trackTerminalWindows([browser, scratch]);
+    check("a browser's program is available without a terminal child lookup", draws.at(-1),
+        [{ address: browser.address, pid: browser.pid, class: browser.class, program: "chromium", entry: "" }]);
+    tick();
+    const child = requests.shift();
+    check("a custom terminal class still receives one child lookup", child?.argv, ["ps", "-ww", "--ppid", "45", "-o", "ppid=,exe="]);
+    owner.finishTerminalPrograms(child.action, "45 /usr/bin/btop\n");
+    check("the custom class takes its child's desktop entry", draws.at(-1).at(-1),
+        { address: scratch.address, pid: scratch.pid, class: scratch.class, program: "ghostty", entry: "btop" });
+    const published = draws.length;
+    owner.trackTerminalWindows([browser, scratch]);
+    check("the same window's executable publishes once", draws.length, published);
+    owner.forgetTerminalWindow(browser.address);
+    check("the closed browser's executable is gone", draws.at(-1).map(item => item.address), [scratch.address]);
     releaseNext();
 }
 verifyTerminalBatch(compositorSource);

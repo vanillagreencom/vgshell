@@ -241,6 +241,7 @@ Item {
             return [
                 { tag: "mouse click", key: 0, ring: false },
                 { tag: "Return", key: Qt.Key_Return, ring: true },
+                { tag: "Enter", key: Qt.Key_Enter, ring: true },
                 { tag: "Space", key: Qt.Key_Space, ring: true }
             ];
         }
@@ -254,6 +255,7 @@ Item {
             } else {
                 for (let i = 0; i < 4; i++) keyClick(Qt.Key_Down);
                 tryCompare(link, "activeFocus", true);
+                compare(ringOf(link).visible, true, "Down marks the link before activation");
                 keyClick(data.key);
             }
             compare(root.calls, [["setEnabled", "acme.off", true]], "one call turns the plugin on");
@@ -265,7 +267,7 @@ Item {
             compare(control.checked, true, "the switch is on: turning the plugin on put its widget on the bar");
             verify(control.activeFocus, "the focus the link held moves to the switch");
             renderedFrame(chooser);
-            compare(ringOf(control).visible, data.ring, "the ring shows only after the keys");
+            compare(ringOf(control).visible, data.ring, "the switch keeps the link's keyboard cue");
         }
 
         // A shell that publishes plugin ID turned on, and so placed, or

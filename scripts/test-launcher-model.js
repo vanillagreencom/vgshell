@@ -379,6 +379,10 @@ function verify(model, menu = shippedMenu) {
     // Distinct desktop IDs can share the same launcher menu key.
     const collisions = [{ id: "org.fox", name: "Fox" }, { id: "org-fox", name: "Fox Two" }];
     same(search.results(collisions, "fo").map(row => row.appId), ["org.fox", "org-fox"]);
+    const names = ["FLUID", "Files", "Firefox"].map(name => ({ id: name.toLowerCase(), name }));
+    same(search.results(names, "f").map(row => row.label), ["Files", "Firefox", "FLUID"], "equal prefix scores ignore case");
+    same(search.results([{ id: "a", name: "FILES" }, { id: "b", name: "Files" }], "f").map(row => row.appId),
+        ["a", "b"], "a case-only name difference leaves the tie to the id");
     const zenApps = model.swapProviderRows(zen.items, zen.itemOrder, "apps", [search.appRow("apps", { id: "zen", name: "Zen Browser" })]);
     same(model.searchRows(zenApps.items, zenApps.itemOrder, "root", "zen", []).map(r => [r.kind, r.label]), [["app", "Zen Browser"], ["action", "Zen"]], "an app named with the whole word beats an exact menu label");
     const tiedApps = [
@@ -549,7 +553,8 @@ const CONTROLS = [
 ];
 
 const SEARCH_CONTROLS = [
-    ["equal application names use id", 'a.path.localeCompare(b.path) || (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0)', 'a.path.localeCompare(b.path)'],
+    ["equal application names use id", 'a.path.toLowerCase().localeCompare(b.path.toLowerCase()) || (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0)', 'a.path.toLowerCase().localeCompare(b.path.toLowerCase())'],
+    ["search ties ignore case", 'a.path.toLowerCase().localeCompare(b.path.toLowerCase())', 'a.path.localeCompare(b.path)'],
     ["whole app word", 'else if (entry.kind === "app" && label.split(/\\s+/).indexOf(needle) >= 0) score = 0;', ""],
 ];
 for (const id of ["tools.terminal", "tools.files"]) {

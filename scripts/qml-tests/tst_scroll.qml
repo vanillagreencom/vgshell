@@ -51,6 +51,7 @@ Item {
                     id: keyboardRows
                     model: 8
                     T.Control {
+                        activeFocusOnTab: root.narrowKeyboardBody
                         width: root.narrowKeyboardBody ? keyboardBody.width : keyboard.width
                         height: 24
                         background: Rectangle { color: "#ff00ff" }
@@ -185,6 +186,8 @@ Item {
 
         function init() {
             UnitTheme.reset();
+            // Give up child focus before removing its Tab stop.
+            if (root.narrowKeyboardBody) beforeKeyboard.forceActiveFocus();
             area.contentY = 0;
             area.bar.hovered = false;
             keyboard.contentY = 0;
@@ -476,8 +479,9 @@ Item {
             root.Window.window.requestActivate();
             tryCompare(root.Window.window, "active", true);
             wait(0);
-            beforeKeyboard.forceActiveFocus(Qt.TabFocusReason);
-            keyboard.focusProxy.forceActiveFocus(Qt.TabFocusReason);
+            beforeKeyboard.forceActiveFocus();
+            keyClick(Qt.Key_Tab);
+            compare(keyboard.focusProxy.activeFocus, true);
             keyboard.contentPadding = data.padding;
             const lastY = keyboard.contentHeight - keyboard.height;
             keyboard.contentY = data.position === "end" ? lastY : data.position === "middle" ? lastY / 2 : 0;
@@ -519,8 +523,9 @@ Item {
             root.Window.window.requestActivate();
             tryCompare(root.Window.window, "active", true);
             wait(0);
-            beforeKeyboard.forceActiveFocus(Qt.TabFocusReason);
-            keyboard.focusProxy.forceActiveFocus(Qt.TabFocusReason);
+            beforeKeyboard.forceActiveFocus();
+            keyClick(Qt.Key_Tab);
+            compare(keyboard.focusProxy.activeFocus, true);
             tryCompare(keyboard.focusProxy, "visualFocus", true);
             keyboard.contentPadding = data.padding;
             const lastY = keyboard.contentHeight - keyboard.height;
@@ -583,8 +588,9 @@ Item {
             root.Window.window.requestActivate();
             tryCompare(root.Window.window, "active", true);
             wait(0);
-            beforeKeyboard.forceActiveFocus(Qt.TabFocusReason);
-            keyboard.focusProxy.forceActiveFocus(Qt.TabFocusReason);
+            beforeKeyboard.forceActiveFocus();
+            keyClick(Qt.Key_Tab);
+            compare(keyboard.focusProxy.activeFocus, true);
             keyboard.contentPadding = data.padding;
             keyboard.contentY = data.index === 0 ? keyboard.contentHeight - keyboard.height : 0;
             const item = keyboardRows.itemAt(data.index);
@@ -609,12 +615,14 @@ Item {
             root.Window.window.requestActivate();
             tryCompare(root.Window.window, "active", true);
             wait(0);
+            beforeKeyboard.forceActiveFocus();
+            keyClick(Qt.Key_Tab);
+            compare(keyboard.focusProxy.activeFocus, true);
             root.narrowKeyboardBody = true;
-            beforeKeyboard.forceActiveFocus(Qt.TabFocusReason);
-            keyboard.focusProxy.forceActiveFocus(Qt.TabFocusReason);
             keyboard.contentY = data.index === 0 ? keyboard.contentHeight - keyboard.height : 0;
             const item = keyboardRows.itemAt(data.index);
-            item.forceActiveFocus(Qt.TabFocusReason);
+            item.nextItemInFocusChain(false).forceActiveFocus();
+            keyClick(Qt.Key_Tab);
             tryCompare(item, "activeFocus", true);
             compare(keyboard.focusProxy.visualFocus, false);
             const ring = item.children.find(child => child.target === item);

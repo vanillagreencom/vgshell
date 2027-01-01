@@ -54,9 +54,9 @@ T.Button {
         scale: pill.down ? pill.look.pill.pressScale : 1
         color: pill.down ? pill.look.pill.pressed : (pill.hovered || pill.focusPreview ? pill.look.pill.hover : (pill.emphasized ? pill.look.pill.emphasized : pill.look.pill.rest))
         border.width: pill.look.pill.borderWidth
-        border.color: pill.hovered || pill.visualFocus || pill.focusPreview ? pill.look.pill.border : pill.look.pill.borderRest
+        border.color: pill.hovered || focusRing.keyboardFocus || pill.focusPreview ? pill.look.pill.border : pill.look.pill.borderRest
         Behavior on color { ColorAnim { duration: pill.look.motion.duration.medium2; curve: pill.look.motion.curve.standard } }
         Behavior on scale { Anim { duration: pill.look.motion.duration.short4; curve: pill.look.motion.curve.emphasizedDecel } }
-        FocusRing { target: pill }
+        FocusRing { id: focusRing; target: pill }
     }
 }

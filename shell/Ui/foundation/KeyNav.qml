@@ -94,20 +94,29 @@ Item {
     }
 
     // Extend the type-ahead buffer by `letter` and move to the match.
-    function typeAhead(letter, keyboard) {
+    function typeAhead(letter) {
         if (labelAt === null || labelAt === undefined) return false;
         const labels = [];
         for (let i = 0; i < count; i++) labels.push(label(i));
         const result = Logic.typeAhead(typed, letter, labels, canReach, currentIndex);
         typed = result.typed;
         typing.restart();
-        return moveTo(result.index, keyboard);
+        return moveTo(result.index);
+    }
+
+    function markNavigation() {
+        let target = focusTarget;
+        if (target === null && textEntry) {
+            const focused = root.Window.activeFocusItem;
+            if (Logic.contains(parent, focused)) target = focused;
+        }
+        Logic.focusNavigation(target, cursor !== null && cursor !== undefined);
     }
 
     // Move to an exact index and reveal it when configured.
     function moveTo(index, keyboard) {
         if (index < 0 || index >= count || !canReach(index)) return false;
-        if (keyboard === true) Logic.focusNavigation(focusTarget);
+        if (keyboard === true) markNavigation();
         if (cursor !== null && cursor !== undefined && cursor.disarm !== undefined) cursor.disarm();
         moved(index);
         reveal(index);
@@ -137,6 +146,9 @@ Item {
         else if (action === "pageNext") return pageBy(1, true);
         else if (action === "activate") {
             if (currentIndex >= 0 && currentIndex < count && canReach(currentIndex)) {
+                // A search can submit from a field whose own key handler
+                // took the override before the window saw it.
+                Logic.noteKey(event.key, event.modifiers, textEntry);
                 activated(currentIndex);
                 return true;
             }
@@ -155,19 +167,19 @@ Item {
             return false;
         } else if (action === "tabPrev" || action === "tabNext") {
             if (!stepsTabs) return false;
-            Logic.focusNavigation(focusTarget);
+            markNavigation();
             tabStepped(action === "tabPrev" ? -1 : 1);
             return true;
         } else if (action === "crossPrev" || action === "crossNext") {
             if (currentIndex >= 0 && currentIndex < count && canReach(currentIndex)) {
-                Logic.focusNavigation(focusTarget);
+                markNavigation();
                 crossed(action === "crossPrev" ? -1 : 1);
                 return true;
             }
             return false;
         } else {
             const letter = Logic.printable(event.text, event.modifiers);
-            return letter !== "" ? typeAhead(letter, true) : false;
+            return letter !== "" ? typeAhead(letter) : false;
         }
     }
 }

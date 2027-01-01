@@ -106,16 +106,30 @@ Singleton {
         if (terminalObserver === null) return;
         const seen = new Set();
         const shared = new Set();
+        let changed = false;
         for (const client of clients) {
             if (seen.has(client.pid)) shared.add(client.pid);
             seen.add(client.pid);
-            if (terminalWindows.has(client.address) || terminalWindows.size >= Dispatch.INPUT_EXECUTABLE_LIMIT) continue;
+            const prior = terminalWindows.get(client.address);
+            if (prior && prior.pid === client.pid && prior.class === client.class) continue;
+            if (!prior && terminalWindows.size >= Dispatch.INPUT_EXECUTABLE_LIMIT) continue;
+            // The same lifecycle batch already read the executable for
+            // input targeting. Lend only its basename to the dock, once per
+            // window. A custom class can hide a terminal's desktop entry.
+            const program = client.executable.split("/").pop();
             const entry = DesktopEntries.heuristicLookup(client.class);
-            if (entry === null || entry.categories.indexOf("TerminalEmulator") === -1) continue;
-            terminalWindows.set(client.address, { address: client.address, pid: client.pid, sampled: false });
-            if (!terminalSettle.running) terminalSettle.start();
+            const terminal = entry !== null ? entry.categories.indexOf("TerminalEmulator") !== -1
+                : desktopApplications.values.some(app => app.categories.indexOf("TerminalEmulator") !== -1
+                    && app.command.length > 0 && app.command[0].split("/").pop() === program);
+            terminalWindows.set(client.address, {
+                address: client.address, pid: client.pid, class: client.class, program: program,
+                sampled: !terminal, entry: terminal ? undefined : ""
+            });
+            if (terminal && !terminalSettle.running) terminalSettle.start();
+            if (!terminal || prior) changed = true;
         }
         terminalSharedOwners = shared;
+        if (changed) publishTerminalPrograms();
     }
 
     // One fixed settling interval groups opens without postponing an older
@@ -177,7 +191,9 @@ Singleton {
     function publishTerminalPrograms() {
         if (terminalObserver === null) return;
         const windows = Array.from(terminalWindows.values()).filter(window => window.entry !== undefined);
-        deliver(terminalObserver.done, windows.map(window => ({ address: window.address, pid: window.pid, entry: window.entry })), "terminal-programs");
+        deliver(terminalObserver.done, windows.map(window => ({
+            address: window.address, pid: window.pid, class: window.class, program: window.program, entry: window.entry
+        })), "terminal-programs");
     }
 
     Component.onCompleted: Qt.callLater(root.refreshInputExecutables)

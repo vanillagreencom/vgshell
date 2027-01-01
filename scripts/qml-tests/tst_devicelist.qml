@@ -818,11 +818,12 @@ Item {
             keyClick(Qt.Key_Down);
             compare(made.currentKey, "zurich", "the arrows move");
             compare(zurich.activeFocus, true);
+            compare(made.visualFocus, true, "the arrow to a locked row opens the reason");
+            tryCompare(reasonTip(made), "opened", true);
             keyClick(Qt.Key_Return);
             keyClick(Qt.Key_Space);
             compare(spy.count, 3, "a locked row takes no key");
-            compare(made.visualFocus, true, "the keyboard on a locked row opens the reason");
-            tryCompare(reasonTip(made), "opened", true);
+            compare(zurich.activeFocus, true, "the locked row keeps focus");
             keyClick(Qt.Key_End);
             compare(made.currentKey, "usa");
             keyClick(Qt.Key_Return);

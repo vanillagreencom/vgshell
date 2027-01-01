@@ -472,7 +472,12 @@ Item {
 
         // Opens the control's reason the way the keyboard does.
         function openReason(control) {
-            control.forceActiveFocus(Qt.TabFocusReason);
+            // Start outside the pane so the previous stop cannot scroll
+            // the body before the first header control takes focus.
+            if (control === repeatedSwitch.control || control === crowded) root.forceActiveFocus();
+            else control.nextItemInFocusChain(false).forceActiveFocus();
+            keyClick(Qt.Key_Tab);
+            compare(control.activeFocus, true);
             compare(control.visualFocus, true);
             const tip = reasonTip(control);
             verify(tip !== null, "the locked control holds its reason");
@@ -534,7 +539,9 @@ Item {
             marked.visible = true;
             const mark = markOf(markedSwitch);
             verify(mark !== null, "the locked switch draws its mark");
-            mark.forceActiveFocus(Qt.TabFocusReason);
+            mark.nextItemInFocusChain(false).forceActiveFocus();
+            keyClick(Qt.Key_Tab);
+            compare(mark.activeFocus, true);
             const tip = markTip();
             verify(tip !== null, "the mark holds its tooltip");
             tryCompare(tip, "opened", true);

@@ -161,6 +161,18 @@ Item {
             compare(outside.visualFocus, false);
             compare(control.focusReason, Qt.OtherFocusReason);
         }
+        function test_text_area_arrow_moves_the_caret_without_a_ring() {
+            const control = createTemporaryObject(area, root, { text: "First\nSecond" });
+            start(outside);
+            keyClick(Qt.Key_Tab);
+            compare(control.activeFocus, true);
+            compare(hasRing(control, control), true);
+            control.cursorPosition = 0;
+            keyClick(Qt.Key_Down);
+            compare(control.cursorPosition, 6);
+            compare(control.activeFocus, true);
+            compare(hasRing(control, control), false);
+        }
         function test_pointer_focus_clears_keyboard_ring_data() {
             return [{tag:"segments",component:segments}, {tag:"tiles",component:tiles}, {tag:"tabs",component:tabs}];
         }

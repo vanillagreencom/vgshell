@@ -68,7 +68,8 @@ var HYPRLAND_KEY_NAME = /^[A-Za-z0-9_]+$/;
 // Version 13 replaces Stay awake's duration and deadline with an on/off choice (D152).
 // The review preset cutoff stays fixed when a later format takes its place.
 var REVIEW_COMMAND_MIGRATION_VERSION = 14;
-var CONFIG_VERSION = REVIEW_COMMAND_MIGRATION_VERSION;
+// Version 15 moves the retired Dock visibility choice to Hidden.
+var CONFIG_VERSION = 15;
 
 // A newer build produces whole-number versions this build cannot read.
 // Classify them before inspecting any fields of that unknown format.
@@ -196,6 +197,16 @@ function configError(config) {
         if (awakeKeys.some(function (key, index) {
             return typeof key !== "string" || !SETTING_KEY_PATTERN.test(key) || key === "id" || key === "keys" || awakeKeys.indexOf(key) !== index;
         })) return "stayAwakeMigrationV13 must name three distinct setting keys";
+    }
+    if (config.settingValueV15 !== undefined) {
+        var replacement = config.settingValueV15;
+        if (!isPlainObject(replacement) || typeof replacement.id !== "string" || !PLUGIN_ID_PATTERN.test(replacement.id))
+            return "settingValueV15 must name a plugin id";
+        if (typeof replacement.field !== "string" || !SETTING_KEY_PATTERN.test(replacement.field)
+            || replacement.field === "id" || replacement.field === "keys")
+            return "settingValueV15.field must name a setting";
+        if (typeof replacement.from !== "string" || typeof replacement.to !== "string" || replacement.from === replacement.to)
+            return "settingValueV15 must name two distinct string values";
     }
     var bad;
     if (config.defaultBarV8 !== undefined) {
@@ -663,6 +674,14 @@ function migrateConfig(config, shipped) {
             isPlainObject(review) && RETIRED_REVIEW_COMMANDS.indexOf(review.command) !== -1) {
         delete review.command;
         moved = true;
+    }
+    var replacement = shipped.settingValueV15;
+    if (replacement !== undefined && Array.isArray(out.plugins)) {
+        out.plugins.forEach(function (row) {
+            if (!isPlainObject(row) || row.id !== replacement.id || row[replacement.field] !== replacement.from) return;
+            row[replacement.field] = replacement.to;
+            moved = true;
+        });
     }
     if (config.version === undefined && !moved) return same;
     out.version = CONFIG_VERSION;

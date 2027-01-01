@@ -94,7 +94,8 @@ function matchTier(entry, query) {
 }
 
 function bySearch(a, b) {
-    return a.score !== b.score ? a.score - b.score : a.path.localeCompare(b.path) || (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0);
+    if (a.score !== b.score) return a.score - b.score;
+    return a.path.toLowerCase().localeCompare(b.path.toLowerCase()) || (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0);
 }
 
 function byLabel(a, b) {

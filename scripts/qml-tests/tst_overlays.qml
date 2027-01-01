@@ -248,22 +248,31 @@ Item {
         // An entry that opens a dialog closes the menu and leaves the keys
         // to the dialog, which gives them back to the menu's opener.
         function test_a_menu_entry_opens_its_dialog_and_returns_to_its_opener_data() {
-            return [{ tag: "keyboard", pointer: false }, { tag: "pointer", pointer: true }];
+            return [
+                { tag: "Enter on the initial choice", pointer: false, moved: false },
+                { tag: "Down then Enter", pointer: false, moved: true },
+                { tag: "pointer", pointer: true, moved: false }
+            ];
         }
         function test_a_menu_entry_opens_its_dialog_and_returns_to_its_opener(data) {
+            KeyNavLogic.notePointer();
             helpMenu.open("key");
             tryCompare(helpMenu, "opened", true);
-            if (data.pointer) mouseClick(helpEntry);
-            else keyClick(Qt.Key_Enter);
+            if (data.pointer) {
+                tryVerify(() => helpEntry.width > 0 && helpEntry.height > 0);
+                mouseClick(helpEntry);
+            } else {
+                if (data.moved) keyClick(Qt.Key_Down);
+                keyClick(Qt.Key_Enter);
+            }
             tryCompare(menuHelp, "infoOpen", true);
             tryCompare(helpMenu, "opened", false);
             const modal = helpDialog(menuHelp);
             compare(modal.screenOwner, host);
             menuHelp.closeInfo();
             tryCompare(host, "activeFocus", true);
-            // The opener is a plain Item, which draws no ring itself: read
-            // the shared rule for the focus it was handed back (D154).
-            compare(KeyNavLogic.ringShown(Qt.TabFocusReason), !data.pointer, "the focus handed back shows the ring only after a key pick");
+            // The opener is a plain Item, which draws no ring itself.
+            compare(KeyNavLogic.ringShown(Qt.TabFocusReason), data.moved, "only movement supplies a keyboard cue");
         }
 
         // A dotted underline marks a setting that has help, never a menu's

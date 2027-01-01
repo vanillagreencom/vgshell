@@ -241,7 +241,9 @@ Item {
             const grow = Theme.focusRing.offset + Theme.focusRing.width;
             compare(one.checked, true);
             compare(ring.visible, false);
-            one.forceActiveFocus(Qt.TabFocusReason);
+            box.forceActiveFocus();
+            keyClick(Qt.Key_Tab);
+            compare(one.activeFocus, true);
             tryCompare(ring, "visible", true);
             compare([ring.x, ring.y, ring.width, ring.height], [-grow, -grow, one.indicator.width + 2 * grow, one.indicator.height + 2 * grow]);
             compare(String(ring.border.color), String(Qt.color(Theme.focusRing.color)));

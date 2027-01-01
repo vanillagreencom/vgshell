@@ -44,7 +44,10 @@ const ENTRIES = [
     entry("codium-links", "VSCodium links", { startupClass: "VSCodium" }),
     entry("vgs-webapp-mail", mailLine("Name"), { comment: mailLine("Comment"), command: mailLine("Exec").split(" ") }),
     entry("calendar", "Calendar", { command: ["chromium", "--app=https://calendar.example.test"] }),
-    entry("com.mitchellh.ghostty", "Ghostty"),
+    entry("com.mitchellh.ghostty", "Ghostty", { command: ["ghostty"], icon: "ghostty" }),
+    entry("webapp-linear", "Linear", { startupClass: "chrome-linear.app", command: ["launch-linear"], icon: "/icons/linear.png" }),
+    entry("chromium", "Chromium", { command: ["chromium"], icon: "chromium" }),
+    entry("herdr-app", "Herdr", { icon: "herdr" }),
     entry("btop", "btop", { command: ["xdg-terminal-exec", "--app-id=org.vgs.app.btop", "btop"] }),
     entry("first-tool", "First", { command: ["xdg-terminal-exec", "--app-id=TUI.tile", "first"] }),
     entry("second-tool", "Second", { command: ["ghostty", "--class=TUI.tile", "-e", "second"] })
@@ -59,6 +62,10 @@ for (const [label, windowClass, want] of [
     ["a VGS web app's window", `chrome-${WebApps.classKey(mail.url)}-Default`, "vgs-webapp-mail"],
     ["a browser's own web app, in another profile", "brave-calendar.example.test__-Profile_1", "calendar"],
     ["a site whose host only starts alike", "chrome-my-calendar.example.test.org__-Default", ""],
+    ["a site named by its StartupWMClass", "chrome-linear.app__-Scratch", "webapp-linear"],
+    ["a different host with the same prefix", "chrome-linear.app.example__-Scratch", ""],
+    ["a browser's own site in a profile", "chrome-linear.app__inbox-Default", "webapp-linear"],
+    ["the exact application id", "herdr-app", "herdr-app"],
     ["a terminal", "com.mitchellh.ghostty", "com.mitchellh.ghostty"],
     ["a terminal program with its own app id", "org.vgs.app.btop", "btop"],
     ["an app id two programs share", "TUI.tile", ""],
@@ -75,20 +82,40 @@ const client = (address, windowClass, rank, workspace, more) => Object.assign({ 
 const AWAY = "special:vgs-away";
 // The core lends the classification. These fixtures name the hidden workspace.
 const isMinimized = window => window.workspace.name === AWAY;
-const items = (clients, more, before) => model.items(Object.assign({ kept, clients, active: "", index, isMinimized, terminals: new Map() }, more), before || []);
+const items = (clients, more, before) => model.items(Object.assign({ kept, clients, active: "", index, isMinimized, terminals: new Map(),
+    padPrefix: "special:vgs-pad-", onScreen: window => window.visible !== false }, more), before || []);
 const keys = list => Array.from(list, item => item.key);
 const at = (list, key) => list.find(item => item.key === key);
 
 {
     const terminal = client("0xa", "com.mitchellh.ghostty", 0, "1", { pid: 51 });
-    const program = { address: terminal.address, pid: terminal.pid, entry: "btop" };
+    const program = { address: terminal.address, pid: terminal.pid, class: terminal.class, entry: "btop", program: "ghostty" };
     const pins = [{ name: "app-1", app: "btop" }];
     const terminals = new Map([[program.address, program]]);
     const drawn = items([terminal], { kept: pins, active: terminal.address, terminals });
     check("a direct terminal program joins its kept app with its own entry", drawn,
-        [{ key: "app:btop", kind: "app", entry: "btop", name: "btop", kept: true, mark: "in-use", windows: ["0xa"], recent: "0xa" }]);
+        [{ key: "app:btop", kind: "app", entry: "btop", name: "btop", kept: true, mark: "in-use", windows: ["0xa"], recent: "0xa", fallbackIcon: "ghostty", glyph: "terminal" }]);
     const reused = items([Object.assign({}, terminal, { pid: 52 })], { kept: [], terminals });
     check("a reused address with another PID still shows the terminal", keys(reused), ["app:com.mitchellh.ghostty"]);
+}
+
+{
+    const site = client("0xa", "chrome-linear.app__-Scratch", 0, "special:linear");
+    const pins = [{ name: "app-1", app: "webapp-linear" }];
+    const drawn = items([site], { kept: pins });
+    check("the site joins its kept app once", keys(drawn), ["app:webapp-linear"]);
+    check("the site gets the desktop entry name and icon", [drawn[0].name, index.ids.get(drawn[0].entry).icon], ["Linear", "/icons/linear.png"]);
+    const normal = client("0xb", "com.mitchellh.ghostty", 1);
+    const scratch = client("0xc", "com.ghostty.scratchpad", 2, "special:ghostty", { pid: 43 });
+    const unknown = client("0xd", "chrome-chatgpt.com__-Scratch", 3, "special:chat", { pid: 44 });
+    const terminals = new Map([[scratch.address, { address: scratch.address, class: scratch.class, pid: 43, entry: "", program: "ghostty" }],
+        [unknown.address, { address: unknown.address, class: unknown.class, pid: 44, entry: "", program: "chromium" }]]);
+    const fallback = items([normal, scratch, unknown], { kept: [], terminals });
+    check("a program's icon does not merge windows of different classes", keys(fallback),
+        ["app:com.mitchellh.ghostty", "class:com.ghostty.scratchpad", "class:chrome-chatgpt.com__-scratch"]);
+    check("the custom terminal and unlisted site have local icons", fallback.map(item => item.fallbackIcon), [null, "ghostty", "chromium"]);
+    check("a reused address with a different class cannot inherit the program icon",
+        items([Object.assign({}, scratch, { class: "foreign" })], { kept: [], terminals })[0].fallbackIcon, undefined);
 }
 
 check("items: kept apps alone", items([]), [
@@ -111,15 +138,16 @@ for (const [label, state, want] of [
     ["nothing kept and nothing open", { kept: [], clients: [] }, []],
     ["running apps alone take no separator", { kept: [], clients: [client("0xa", "btop", 0)] }, ["app:btop"]],
     ["minimized windows alone take no separator", { kept: [], clients: [client("0xa", "btop", 0, AWAY)] }, ["window:0xa"]],
-    ["a scratchpad's window is nowhere", { kept: [], clients: [client("0xa", "btop", 0, "special:vgs-pad-notes")] }, []],
+    ["a scratchpad's window is running", { kept: [], clients: [client("0xa", "btop", 0, "special:vgs-pad-notes")] }, ["app:btop"]],
     ["the user's own special workspace holds running apps", { kept: [], clients: [client("0xa", "btop", 0, "special:magic")] }, ["app:btop"]],
     ["an unmapped window is nowhere", { kept: [], clients: [client("0xa", "btop", 0, "1", { mapped: false })] }, []],
     ["a kept app stands once, and one with no entry not at all",
         { kept: [{ name: "a", app: "firefox" }, { name: "b", app: "Firefox" }, { name: "c", app: "gone" }, { name: "d", app: "" }], clients: [] }, ["app:firefox"]]
 ]) check(`items: ${label}`, keys(items(state.clients, { kept: state.kept })), want);
 
-check("items: windows no entry matches show the title of the one used last",
-    items([client("0xa", "org.vgs.shell", 1), client("0xb", "org.vgs.shell", 0)], { kept: [] })[0].name, "Title 0xb");
+const shellWindows = items([client("0xa", "org.vgs.shell", 1), client("0xb", "org.vgs.shell", 0)], { kept: [] });
+check("VGS windows have separate names and their own mark without an entry",
+    shellWindows.map(item => [item.name, item.entry, item.glyph]), [["Title 0xa", "", "VGS"], ["Title 0xb", "", "VGS"]]);
 check("items: a window with neither an entry nor a title shows its class", items([client("0xa", "acme.unlisted", 0, "1", { title: "" })], { kept: [] })[0].name, "acme.unlisted");
 check("items: a minimized window without a title shows its app", items([client("0xa", "btop", 0, AWAY, { title: "" })], { kept: [] })[0].name, "btop");
 
@@ -148,7 +176,7 @@ for (const [label, clients, active, want] of [
     ["in use", [client("0xa", "firefox", 0)], "0xa", "in-use"],
     ["the last focus, on an empty workspace", [client("0xa", "firefox", 0)], "", "running"],
     ["every window minimized", [client("0xa", "firefox", 0, AWAY)], "", "running"],
-    ["only in a scratchpad", [client("0xa", "firefox", 0, "special:vgs-pad-web")], "0xa", "none"]
+    ["only in a scratchpad", [client("0xa", "firefox", 0, "special:vgs-pad-web")], "0xa", "in-use"]
 ]) check(`mark: ${label}`, at(items(clients, { active }), "app:firefox").mark, want);
 
 // -------------------------------------------------- the clicks and the menu
@@ -160,6 +188,21 @@ const unlisted = [client("0xa", "acme.unlisted", 0)];
 const open = { id: "open", entry: "firefox" };
 const web = "vgs-webapp-mail";
 const webWindow = client("0xa", `chrome-${WebApps.classKey(mail.url)}-Default`, 0);
+const special = client("0xa", "firefox", 0, "special:spotify");
+const pad = client("0xa", "firefox", 0, "special:vgs-pad-web");
+for (const [label, windows, active, want, mark] of [
+    ["hidden special workspace", [special], "", { id: "focus", address: "0xa" }, "running"],
+    ["in front", [special], "0xa", { id: "toggle-special", name: "spotify" }, "in-use"],
+    ["hidden with a stale active address", [Object.assign({}, special, { visible: false })], "0xa", { id: "focus", address: "0xa" }, "running"],
+    ["pad hidden", [pad], "", { id: "toggle-pad", name: "web" }, "running"],
+    ["pad shown", [pad], "0xa", { id: "toggle-pad", name: "web" }, "in-use"],
+    ["cycle out of a scratchpad", [special, two[1]], "0xa", { id: "focus", address: "0xb" }, "in-use"],
+    ["cycle into a scratchpad", [special, two[1]], "0xb", { id: "focus", address: "0xa" }, "in-use"]
+]) {
+    const item = at(items(windows, { active }), "app:firefox");
+    check("scratchpad click: " + label, model.click(item), want);
+    check("scratchpad mark: " + label, item.mark, mark);
+}
 for (const [label, clients, active, key, left, middle, menu] of [
     ["a running Web Apps site", [webWindow], "0xa", "app:" + web, { id: "focus", address: "0xa" }, null,
         [[{ id: "keep", entry: web }], [{ id: "close", address: "0xa" }]]],
@@ -341,22 +384,22 @@ check("menu: a missing last pin offers no move", model.menu(trailing[0], trailin
 
 // ------------------------------------------------- when the dock is out
 
-const OUT = { shown: true, strip: false, reserve: false };
+check("visibility: new docks reserve space and offer two choices", [manifest.settings.when, manifest.schema.when], [
+    "always", { type: "enum", label: "Visibility", options: [
+        { value: "always", label: "Always show" }, { value: "edge", label: "Hidden" }
+    ] }
+]);
 const WAITS = { shown: false, strip: true, reserve: false };
 const PULLED = { shown: true, strip: true, reserve: false };
 const GONE = { shown: false, strip: false, reserve: false };
 for (const [label, state, want] of [
-    ["always, with a window", { when: "always", occupied: true }, { shown: true, strip: false, reserve: true }],
-    ["until a window opens, on an empty workspace", { when: "until-window" }, PULLED],
-    ["until a window opens, with a window", { when: "until-window", occupied: true }, WAITS],
-    ["until a window opens, the pointer at the edge", { when: "until-window", occupied: true, atEdge: true }, PULLED],
-    ["until a window opens, its menu open", { when: "until-window", occupied: true, menuOpen: true }, PULLED],
-    ["only at the edge, on an empty workspace", { when: "edge" }, WAITS],
-    ["only at the edge, the pointer there", { when: "edge", atEdge: true }, PULLED],
-    ["only at the edge, its menu open", { when: "edge", menuOpen: true }, PULLED],
-    ["always, with nothing to show", { when: "always", empty: true }, GONE],
-    ["at the edge, with nothing to show", { when: "edge", empty: true, atEdge: true }, GONE]
-]) check(`out: ${label}`, model.presence(Object.assign({ empty: false, occupied: false, atEdge: false, menuOpen: false }, state)), want);
+    ["Always show", { when: "always" }, { shown: true, strip: false, reserve: true }],
+    ["Hidden, on an empty workspace", { when: "edge" }, WAITS],
+    ["Hidden, the pointer there", { when: "edge", atEdge: true }, PULLED],
+    ["Hidden, its menu open", { when: "edge", menuOpen: true }, PULLED],
+    ["Always show, with nothing to show", { when: "always", empty: true }, GONE],
+    ["Hidden, with nothing to show", { when: "edge", empty: true, atEdge: true }, GONE]
+]) check(`out: ${label}`, model.presence(Object.assign({ empty: false, atEdge: false, menuOpen: false }, state)), want);
 
 // ------------------------------------------------------------ the length
 

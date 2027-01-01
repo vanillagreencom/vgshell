@@ -460,7 +460,9 @@ Item {
             const item = createTemporaryObject(barItem, root);
             const shown = () => openTooltips(item).length;
             mouseMove(root, root.width - 1, root.height - 1);
-            item.forceActiveFocus(Qt.TabFocusReason);
+            root.forceActiveFocus();
+            keyClick(Qt.Key_Tab);
+            compare(item.activeFocus, true);
             verify(item.visualFocus);
             tryVerify(() => shown() === 1);
             data.press(item);
@@ -469,9 +471,10 @@ Item {
             compare(openedOnPress, 0, "the press closes the tooltip");
             wait(4 * Theme.tooltip.delay);
             compare(shown(), 0, "it stays closed after release");
-            root.forceActiveFocus();
             mouseMove(root, root.width - 1, root.height - 1);
-            item.forceActiveFocus(Qt.TabFocusReason);
+            root.forceActiveFocus();
+            keyClick(Qt.Key_Tab);
+            compare(item.activeFocus, true);
             tryVerify(() => shown() === 1);
         }
 

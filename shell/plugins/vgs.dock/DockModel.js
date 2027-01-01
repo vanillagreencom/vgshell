@@ -24,12 +24,21 @@ function siteKey(text) {
 // that starts it. The first entry of a StartupWMClass has it. An app id that
 // several commands give their windows names none of them.
 function index(entries) {
-    const out = { ids: new Map(), classes: new Map(), appIds: new Map(), sites: [] };
+    const out = { ids: new Map(), classes: new Map(), appIds: new Map(), sites: [], programs: new Map() };
     entries.forEach(entry => {
         const id = entry.id.toLowerCase();
         const windowClass = entry.startupClass.toLowerCase();
         out.ids.set(id, entry);
         if (windowClass !== "" && !out.classes.has(windowClass)) out.classes.set(windowClass, entry);
+        // A special launch of a browser or terminal must not stand in for
+        // the browser or terminal itself when all we have is its executable.
+        const program = (entry.command[0] || "").split("/").pop();
+        if (program && !entry.command.some(word => /^--(?:app|app-id|class)=/.test(word)) &&
+            !/^(?:chrome|chromium|brave)-[^_]+\./.test(windowClass)) {
+            const prior = out.programs.get(program);
+            if (prior === undefined || id === program || windowClass === program && prior.id !== program)
+                out.programs.set(program, entry);
+        }
         entry.command.concat(id.indexOf(WEB_APP) === 0 ? [entry.comment] : []).forEach(word => {
             const named = /^--(?:app-id|class)=(.+)$/.exec(word.toLowerCase());
             const site = siteKey(word);
@@ -43,12 +52,41 @@ function index(entries) {
 // The entry a window of class WINDOWCLASS belongs to, or null.
 function entryOf(index, windowClass) {
     const name = windowClass.toLowerCase();
+    const exact = index.ids.get(name) || index.classes.get(name) || index.appIds.get(name);
+    if (exact) return exact;
+    // A profile and path can follow a StartupWMClass naming just the
+    // browser and host. Match the complete host up to the first separator.
+    const host = /^((?:chrome|chromium|brave)-[^_]+)__(?:.*)-.+$/.exec(name);
+    if (host && index.classes.has(host[1])) return index.classes.get(host[1]);
     const site = index.sites.find(site => name.indexOf(site.key) !== -1);
-    return index.ids.get(name) || index.classes.get(name) || index.appIds.get(name) || (site ? site.entry : null);
+    return site ? site.entry : null;
 }
 
-// The dock shows no scratchpad (shell/Core/HyprlandLayer.js, PADS).
-var SCRATCHPAD = "special:vgs-pad-";
+// A fallback icon never changes which app a window belongs to. Chromium
+// also uses the chrome- prefix, so prefer the program we actually read.
+function iconOf(index, windowClass, program) {
+    const app = index.programs.get(program);
+    if (app && app.icon) return app.icon;
+    const browser = /^(chrome|chromium|brave)-[^_]+__/.exec(windowClass.toLowerCase());
+    if (!browser) return "";
+    const name = browser[1] === "brave" ? "brave-browser" : program === "chrome" ? "google-chrome" : "chromium";
+    const entry = index.ids.get(name) || index.programs.get(name);
+    return entry && entry.icon ? entry.icon : name;
+}
+
+function glyphOf(windowClass, program) {
+    if (windowClass === "org.vgs.shell") return "VGS";
+    if (/^(?:chrome|chromium|brave)-[^_]+__/.test(windowClass.toLowerCase())) return "globe";
+    if (program === "ghostty") return "terminal";
+    return "";
+}
+
+// Use the compositor's screen test for a special workspace. The last
+// active address can still name a window after its workspace was hidden.
+function specialOf(client) {
+    const place = client.workspace.name;
+    return place.startsWith("special:") ? place.slice("special:".length) : "";
+}
 
 // NOW in the order BEFORE had, with what is new at the end. Hyprland's own
 // list is no order to show: a raise moves a window to its end
@@ -86,21 +124,32 @@ function focused(clients, address) {
 
 // The windows of one app: ENTRY's, or those of CLASS, which has none.
 function emptyGroup(entry, windowClass) {
-    return { entry: entry === null ? "" : entry.id, name: entry === null ? windowClass : entry.name, open: [], away: [] };
+    return { entry: entry === null ? "" : entry.id, name: entry === null ? windowClass : entry.name, open: [], away: [], icons: new Map() };
 }
 
-function appItem(key, group, kept, active, before) {
-    const inUse = group.open.some(client => client.address === active);
+function appItem(key, group, kept, state, before) {
+    const active = state.active;
+    const inUse = group.open.some(client => client.address === active && (!specialOf(client) || state.onScreen(client, state.monitors)));
     const drawn = before.find(item => item.key === key);
     const windows = group.open.length > 0 ? group.open : group.away;
     const recent = inUse ? active : lastUsed(windows);
     const title = group.entry === "" ? windows.find(client => client.address === recent).title : "";
-    return {
+    const item = {
         key: key, kind: "app", entry: group.entry, name: title || group.name, kept: kept,
         mark: inUse ? "in-use" : group.open.length + group.away.length > 0 ? "running" : "none",
         windows: steady(drawn === undefined ? [] : drawn.windows, group.open.map(client => client.address)),
         recent: recent
     };
+    const fallback = group.icons.get(recent);
+    if (fallback) Object.assign(item, fallback);
+    if (group.open.length === 1) {
+        const special = specialOf(group.open[0]);
+        if (special) {
+            item.special = special;
+            if (group.open[0].workspace.name.startsWith(state.padPrefix)) item.pad = group.open[0].workspace.name.slice(state.padPrefix.length);
+        }
+    }
+    return item;
 }
 
 // items(STATE, BEFORE): the dock's items in order. STATE holds `kept`, the
@@ -120,17 +169,26 @@ function items(state, before) {
     const groups = new Map();
     const away = [];
     state.clients.forEach(client => {
-        const place = client.workspace.name;
-        if (!client.mapped || place.indexOf(SCRATCHPAD) === 0) return;
-        const terminal = state.terminals.get(client.address);
-        const app = terminal !== undefined && terminal.pid === client.pid ? state.index.ids.get(terminal.entry.toLowerCase()) : undefined;
-        const entry = app || entryOf(state.index, client.class);
-        const key = entry === null ? "class:" + client.class.toLowerCase() : "app:" + entry.id;
+        if (!client.mapped) return;
+        const reading = state.terminals.get(client.address);
+        const terminal = reading && reading.pid === client.pid && reading.class === client.class ? reading : null;
+        const app = terminal && state.index.ids.get(terminal.entry.toLowerCase());
+        // AppWindow.qml gives every VGS window the shell app ID and its
+        // plugin's title. Each window needs its own named slot.
+        const shellWindow = client.class === "org.vgs.shell";
+        const entry = shellWindow ? null : app || entryOf(state.index, client.class);
+        const key = shellWindow ? "shell:" + client.address : entry === null ? "class:" + client.class.toLowerCase() : "app:" + entry.id;
         if (!groups.has(key)) groups.set(key, emptyGroup(entry, client.class));
         const group = groups.get(key);
+        const program = terminal ? terminal.program : "";
+        const fallback = shellWindow || entry && entry.icon ? "" : iconOf(state.index, client.class, program);
+        const glyph = glyphOf(client.class, program);
+        if (fallback || glyph) group.icons.set(client.address, { fallbackIcon: fallback, glyph: glyph });
         if (state.isMinimized(client)) {
             group.away.push(client);
-            away.push({ key: "window:" + client.address, kind: "window", entry: group.entry, name: client.title || group.name, address: client.address });
+            const item = { key: "window:" + client.address, kind: "window", entry: group.entry, name: client.title || group.name, address: client.address };
+            if (fallback || glyph) Object.assign(item, group.icons.get(client.address));
+            away.push(item);
         } else group.open.push(client);
     });
     const drawn = before.map(item => item.key);
@@ -139,10 +197,10 @@ function items(state, before) {
         const entry = state.index.ids.get(row.app.toLowerCase());
         const key = entry === undefined ? "" : "app:" + entry.id;
         if (entry === undefined || kept.some(item => item.key === key)) return;
-        kept.push(appItem(key, groups.get(key) || emptyGroup(entry), true, state.active, before));
+        kept.push(appItem(key, groups.get(key) || emptyGroup(entry), true, state, before));
     });
     const others = Array.from(groups.keys()).filter(key => groups.get(key).open.length > 0 && !kept.some(item => item.key === key));
-    const running = steady(drawn, others).map(key => appItem(key, groups.get(key), false, state.active, before));
+    const running = steady(drawn, others).map(key => appItem(key, groups.get(key), false, state, before));
     const minimized = steady(drawn, away.map(item => item.key)).map(key => away.find(item => item.key === key));
     const apps = kept.concat(running);
     const byKey = new Map(apps.map(item => [item.key, item]));
@@ -183,22 +241,27 @@ function pinAt(row, key) {
     return next ? next.entry : "";
 }
 
-// An action the view runs, one of { id, entry } or { id, address }:
+// An action the view runs, one of { id, entry }, { id, address } or { id, name }:
 //   open        start the app, a new window when it runs (New window)
 //   keep        Pin to dock
 //   remove      Unpin from dock
 //   focus       go to the window
+//   toggle-special  put the active special workspace away
+//   toggle-pad      show or hide the plugin's scratchpad
 //   bring-back  show a minimized window again
 //   minimize    Minimize window
 //   close       Close window
 // click(ITEM), middleClick(ITEM) and menu(ITEM) answer them for an app or a
 // minimized window.
 
-// An app in use goes to its next window in the fixed order of `windows`.
+// With several windows the normal cycle includes the scratchpad. With
+// only a scratchpad, put it away when it has focus and is shown.
 function click(item) {
     if (item.kind === "window") return { id: "bring-back", address: item.address };
     if (item.recent === "") return { id: "open", entry: item.entry };
     if (item.windows.length === 0) return { id: "bring-back", address: item.recent };
+    if (item.pad) return { id: "toggle-pad", name: item.pad };
+    if (item.special && item.mark === "in-use") return { id: "toggle-special", name: item.special };
     const step = item.mark === "in-use" ? 1 : 0;
     return { id: "focus", address: item.windows[(item.windows.indexOf(item.recent) + step) % item.windows.length] };
 }
@@ -377,14 +440,13 @@ function gridPoint(edge, screen, reserved, length, depth, reserve, x, y) {
 
 // presence(STATE): what the edge window does, { shown, strip, reserve } of
 // its content. STATE holds `when`, the setting; `empty`, no item to show;
-// `occupied`, a window on the workspace this screen shows; `atEdge`; and
+// `atEdge`, the pointer at the edge; and
 // `menuOpen`, whose pointer is off the dock. A window with nothing in it
 // would have no length, so none is asked for.
 function presence(state) {
     const always = state.when === "always";
     if (state.empty) return { shown: false, strip: false, reserve: false };
-    const free = state.when === "until-window" && !state.occupied;
-    return { shown: always || free || state.atEdge || state.menuOpen, strip: !always, reserve: always };
+    return { shown: always || state.atEdge || state.menuOpen, strip: !always, reserve: always };
 }
 
 // layout(ITEMS, MEASURES, ROOM): the sizes to draw with and the dock's

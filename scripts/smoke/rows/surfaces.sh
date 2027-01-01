@@ -1584,9 +1584,7 @@ for surf_help_mode in pointer key; do
   expect_poll "$surf_help_mode menu help closes with Escape" false ipc smoke popupRead surface-help opened
   expect_poll "$surf_help_mode Escape releases the menu-help modal" 0 layer_count vgs:dialog
   expect_poll "$surf_help_mode Escape returns focus to More" true surf_help_key openerFocused
-  surf_help_visual=false
-  [[ $surf_help_mode != key ]] || surf_help_visual=true
-  expect_poll "$surf_help_mode Escape restores More's focus indication" "$surf_help_visual" surf_help_key openerVisual
+  expect_poll "$surf_help_mode Escape returns to More without a focus indication" false surf_help_key openerVisual
 done
 expect "the real menu-help fixture is destroyed" ok ipc smoke popupDrop surface-help
 expect_poll "menu-help destruction leaves no modal surface" 0 layer_count vgs:dialog
@@ -1697,6 +1695,8 @@ expect "the focus control enables its fixture" ok ipc shell setPluginEnabled acm
 expect "the focus control opens its window" ok ipc shell summon window acme.surfaces '{}'
 expect_poll "the focus control window maps" 1 window_count Surfaces
 expect_poll "the focus control window holds the keyboard" true ipc smoke windowFocused window acme.surfaces
+type_keys -k Tab || fail "sending Tab before the focus control's second open failed"
+expect_poll "the focus control has keyboard navigation before reopening" '["Control", "Next", true, true, true]' surface_focused window
 expect "the focus control repeats its open after activation" ok ipc shell summon window acme.surfaces '{}'
 surface_no_ring() { expect "an opened window has no ring" '["Control", "Initial focus", false, false, true]' surface_focused window; }
 surface_no_ring_control() { (failures=0 behaviour_failures=0; surface_no_ring >"$sandbox/focus-keyboard-open-control.log"; echo "$failures"); }

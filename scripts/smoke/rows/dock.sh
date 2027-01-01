@@ -5,8 +5,8 @@
 # a keyboard pin and a dragged app in order across a restart. Dock drags
 # reorder apps without changing pins and unpin on leaving. The motion
 # checks read actual icon sizes, bounce state and the dock window's swaps
-# under the pointer, away from it and with motion off. Under a window
-# the dock leaves the strip, and set to Always it stands at the bottom.
+# under the pointer, away from it and with motion off. Hidden leaves
+# the strip, and Always show puts the dock at the bottom.
 # A right click opens the menu from a window
 # that never takes the keyboard: the menu holds the keys, gives them back and
 # runs its entries, by key and by pointer. A left click goes to an app and
@@ -20,6 +20,8 @@
 # position and size changes reach the mapped dock on all four edges.
 # A direct terminal program takes its desktop entry's dock item without
 # changing the native window. A program below a shell leaves the terminal.
+# A second click hides a special workspace. An app with a profile
+# suffix takes the named site's local PNG at the dock's grown size.
 # While the dock is hidden the strip draws no frame, and a focus change asks Hyprland for no
 # reading. State polls run every 200 ms and the idle window lasts 5 s; frames
 # and readings are counted, never a time.
@@ -44,6 +46,17 @@ Exec=/usr/bin/sleep 60
 Icon=firefox
 Terminal=true
 DESKTOP
+printf '[Desktop Entry]\nType=Application\nName=Dock site\nStartupWMClass=chrome-dock.example\nExec=true\nIcon=%s\n' \
+  "$sandbox/dock-site.png" >"$home/.local/share/applications/smoke.dock-site.desktop"
+# A local 256 × 256 PNG, independent of the machine's icon theme.
+python3 - "$sandbox/dock-site.png" <<'PY'
+import pathlib, struct, sys, zlib
+def chunk(name, body):
+    return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+header = struct.pack(">IIBBBBB", 256, 256, 8, 2, 0, 0, 0)
+pixels = (b"\0" + b"\x28\x7a\xdb" * 256) * 256
+pathlib.Path(sys.argv[1]).write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+PY
 dock_observer="$sandbox/DockObserver.qml"
 cat >"$dock_observer" <<'QML'
 import QtQuick
@@ -535,6 +548,30 @@ print(int(x + w / 2), int(y + h / 2))' "$1"
 }
 dock_keys() { grep -c '^key .* pressed$' "$1" || true; }
 dock_started() { if [[ -e $sandbox/dock-started-$1 ]]; then echo started; else echo absent; fi; }
+dock_special() {
+  hypr -j monitors | py_reply 'import json,sys
+print("shown" if any(m["specialWorkspace"]["name"] == "special:dock-test" for m in json.load(sys.stdin)) else "hidden")'
+}
+dock_special_click() {
+  local address normal started
+  address="$(toplevel_address "$dock_one_pid")" || return 1
+  normal="$(hypr -j activeworkspace | py_reply 'import json,sys; print(json.load(sys.stdin)["id"])')" || return 1
+  started="$(stat -c %y -- "$sandbox/dock-started-one")" || return 1
+  expect "keep the second app in front" ok hypr dispatch "hl.dsp.focus({ window = \"address:$(toplevel_address "$dock_two_pid")\" })"
+  expect "put the first app on a special workspace" ok hypr dispatch "hl.dsp.window.move({ workspace = \"special:dock-test\", window = \"address:$address\", follow = false })"
+  expect_poll "the special workspace starts hidden" hidden dock_special
+  expect_poll "the hidden app is still running" "app:smoke.dock-one=running app:smoke.dock-two=in-use" dock_read items
+  dock_press click app:smoke.dock-one
+  expect_poll "the first click shows the special workspace" shown dock_special
+  expect_poll "the app in front is marked in use" "app:smoke.dock-one=in-use app:smoke.dock-two=running" dock_read items
+  dock_press click app:smoke.dock-one
+  expect_poll "the second click puts the special workspace away" hidden dock_special
+  expect_poll "the app stays running" "app:smoke.dock-one=running app:smoke.dock-two=in-use" dock_read items
+  expect "the click did not launch another copy" "$started" stat -c %y -- "$sandbox/dock-started-one"
+  expect "return the first app to its workspace" ok hypr dispatch "hl.dsp.window.move({ workspace = \"$normal\", window = \"address:$address\", follow = false })"
+  expect "the first app takes focus again" ok hypr dispatch "hl.dsp.focus({ window = \"address:$address\" })"
+  expect_poll "the first app is in use again" "app:smoke.dock-one=in-use app:smoke.dock-two=running" dock_read items
+}
 dock_two_windows() {
   hypr -j clients | py_reply '
 import json, sys
@@ -565,6 +602,22 @@ dock_terminal_icon() {
 import json, sys
 print(any(row["modelData"] == "app:smoke.dock-sleep" and "firefox" in row["source"]
           for _, _, row in json.load(sys.stdin)))'
+}
+dock_site_icon() {
+  ipc smoke layerItems vgs.dock DockItem modelData,source,imageSize,drawnSize | py_reply '
+import json,sys
+items = [row for _,_,row in json.load(sys.stdin) if row["modelData"] == "app:smoke.dock-site"]
+print(len(items) == 1 and items[0]["source"] == "file://" + sys.argv[1] and items[0]["imageSize"] >= items[0]["drawnSize"])' "$sandbox/dock-site.png"
+}
+dock_site_case() {
+  local pid address
+  open_toplevel "$sandbox/dock-site.log" chrome-dock.example__-Scratch "Dock site fixture" || return 1
+  pid="$toplevel_pid"
+  address="$(toplevel_address "$pid")" || return 1
+  expect_poll "the profile window takes the site's entry" '[["smoke.dock-site", "Dock site", false]]' dock_terminal_item "$address"
+  expect_poll "the site takes its local PNG at grown size" True dock_site_icon
+  close_toplevel "$pid" "the site fixture exits" cleanup || return 1
+  expect_poll "the profile window closes" clients=0 toplevel_address "$pid"
 }
 dock_terminal_shell_ready() {
   if [[ -f $sandbox/dock-terminal-shell.ready ]]; then cat -- "$sandbox/dock-terminal-shell.ready"; else echo waiting; fi
@@ -642,9 +695,8 @@ dock_page() {
   local -a positions=(bottom left right top)
   local -a speeds=(slow normal fast)
   expect "Dock's Settings page opens" ok ipc shell summon window vgs.settings '{"plugin":"vgs.dock","tab":"Settings"}'
-  expect_poll "When it shows offers three live modes" 'always until-window edge' dock_page_choices when
-  expect "the selected mode switches to Always" chosen dock_page_control when chooseField 0
-  expect_poll "Always brings out the dock beside the Settings window" out dock_box
+  expect_poll "Visibility offers two live modes" 'always edge' dock_page_choices when
+  expect_poll "Always show keeps the dock out beside the Settings window" out dock_box
   expect_poll "Position offers the four edges" 'bottom left right top' dock_page_choices position
   expect_poll "Size is shown as a slider" 48 ipc smoke scopedItemRead window vgs.settings NumberSettingField "Size (px)" Slider value
   geometry read_bar_settled "the bar is settled before moving the dock through Settings"
@@ -692,13 +744,13 @@ dock_page() {
   expect_poll "the running dock removes the app at once" False dock_page_pin
   expect_poll "the removal clears the saved pin" '[]' dock_saved_apps
   expect "restore the All apps button" ok dock_page_apply allApps true
-  expect "Only at the edge can be selected in Settings" chosen dock_page_control when chooseField 2
+  expect "Hidden can be selected in Settings" chosen dock_page_control when chooseField 1
   expect "hide the Settings window to empty the workspace" ok ipc shell hide window vgs.settings
   hover "$((mon_w / 2))" "$((mon_h / 2))" || fail "moving away from the dock failed"
-  geometry expect_poll "Only at the edge hides the dock on an empty workspace" strip dock_box
+  geometry expect_poll "Hidden leaves a strip on an empty workspace" strip dock_box
   expect "the Dock page can be opened again" ok ipc shell summon window vgs.settings '{"plugin":"vgs.dock","tab":"Settings"}'
-  expect_poll "the reopened page has the When it shows control" 'always until-window edge' dock_page_choices when
-  expect "the original mode is selected in Settings" chosen dock_page_control when chooseField 1
+  expect_poll "the reopened page has the Visibility control" 'always edge' dock_page_choices when
+  expect "select Always show in Settings" chosen dock_page_control when chooseField 0
   expect "hide the Settings window after the page checks" ok ipc shell hide window vgs.settings
   geometry expect_poll "the default mode brings the dock out on an empty workspace" out dock_box
   expect "the observer finds the dock after closing Settings" ok ipc smoke popupCallWith dock watch vgs.dock
@@ -835,7 +887,9 @@ hover "$((mon_w / 2))" "$((mon_h / 2))" || fail "parking after the grid failed"
 open_toplevel "$sandbox/dock-one.log" smoke.dock-one "First window" || { fail "the first app maps"; return 1; }
 dock_one_pid="$toplevel_pid"
 expect_poll "an open app shows as the one in use" "app:smoke.dock-one=in-use" dock_read items
-geometry expect_poll "under a window the dock leaves its strip" strip dock_box
+geometry expect_poll "Always show keeps the dock out with a window open" out dock_box
+expect "set the dock to Hidden" "" dock_set when '"edge"'
+geometry expect_poll "Hidden leaves its strip with a window open" strip dock_box
 open_toplevel "$sandbox/dock-two.log" smoke.dock-two "Second window" || { fail "the second app maps"; return 1; }
 dock_two_pid="$toplevel_pid"
 expect_poll "the second app is in use beside the first" "app:smoke.dock-one=running app:smoke.dock-two=in-use" dock_read items
@@ -851,8 +905,9 @@ expect "the first app takes the focus" ok hypr dispatch "hl.dsp.focus({ window =
 expect_poll "the dock hears the focus change" "app:smoke.dock-one=in-use app:smoke.dock-two=running" dock_read items
 expect "a focus change asks for no reading" "$dock_readings" dock_read readings
 
-expect "the dock is set to Always" "" dock_set when '"always"'
+expect "the dock is set to Always show" "" dock_set when '"always"'
 geometry expect_poll "the dock stands at the bottom" out dock_box
+dock_special_click || return 1
 expect "ask for larger icons" "" dock_set grownSize 150
 expect "watch both icon requests before moving the pointer" ok ipc smoke popupCallWith dock beginPass now
 dock_press hover app:smoke.dock-one
@@ -961,6 +1016,7 @@ dock_other_edges || return 1
 for dock_pid in "$dock_one_pid" "$dock_two_pid" "$dock_more_pid"; do close_toplevel "$dock_pid" "a dock client is released" cleanup; done
 expect_poll "a kept app stays once its window closed" "app:smoke.dock-one=none" dock_read items
 dock_terminal_cases || fail "the terminal fixtures did not complete"
+dock_site_case || fail "the site fixture did not complete"
 expect "the observer detaches" ok ipc smoke popupDrop dock
 expect "turning the dock off is allowed" ok ipc shell setPluginEnabled vgs.dock false
 expect_poll "a dock that is off maps no window" 0 layer_count vgs:dock

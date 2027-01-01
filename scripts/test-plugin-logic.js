@@ -397,6 +397,9 @@ function reviewCommandMigration(configLogic, check) {
         check("retired command migration runs once: " + command, migrate(result.config), { config: result.config, migrated: false });
         const old = { version: 2, plugins: [{ id: shipped.packageReviewSettingsSource, reviewCommand: command }] };
         check("retired command after transfer: " + command, migrate(old).config.packages.review, {});
+        const v14 = { ...saved, version: 14 };
+        check("version 14 keeps a deliberate review command: " + command, migrate(v14),
+            { config: { ...v14, version: configLogic.CONFIG_VERSION }, migrated: true });
         const recent = { ...saved, version: configLogic.CONFIG_VERSION };
         check("current deliberate selection: " + command, migrate(recent), { config: recent, migrated: false });
     }
@@ -430,6 +433,29 @@ function stayAwakeMigration(configLogic, check) {
         check("Stay awake migration: " + name, result, { config: expected, migrated: true });
         check("Stay awake migration runs once: " + name, configLogic.migrateConfig(result.config, shipped), { config: expected, migrated: false });
     }
+}
+
+function dockVisibilityMigration(configLogic, check) {
+    const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "config", "shell.json")));
+    const source = shipped.settingValueV15;
+    check("Dock visibility rejects a descriptor that rewrites a reserved key",
+        configLogic.configError({ settingValueV15: { ...source, field: "id" } }) === "", false);
+    const dock = { id: "vgs.dock" };
+    const previous = { ...dock, when: "until-window", size: 56 };
+    const hidden = { ...previous, when: "edge" };
+    const other = { id: "acme.dock", when: "until-window" };
+    const redirect = { settingValueV15: { ...source, id: other.id } };
+    const saved = { plugins: [previous, { ...dock, when: "always" }, other, dock, hidden, previous], ...redirect };
+    const expected = { ...saved, plugins: [hidden, saved.plugins[1], other, dock, hidden, hidden], version: configLogic.CONFIG_VERSION };
+    for (const input of [saved, { ...saved, version: 13 }, { ...saved, version: 14 }]) {
+        const result = configLogic.migrateConfig(input, shipped);
+        check("Dock visibility migrates every saved choice from " + input.version, result, { config: expected, migrated: true });
+        check("Dock visibility runs once from " + input.version, configLogic.migrateConfig(result.config, shipped),
+            { config: expected, migrated: false });
+    }
+    const current = { version: configLogic.CONFIG_VERSION, plugins: [previous] };
+    check("Dock visibility reads the retired value only in the migration",
+        configLogic.migrateConfig(current, shipped), { config: current, migrated: false });
 }
 
 function keyClashResets(ctx, check) {
@@ -732,6 +758,7 @@ function suite(ctx, configLogic, check) {
     settingRemoval(configLogic, check);
     stayAwakeMigration(configLogic, check);
     reviewCommandMigration(configLogic, check);
+    dockVisibilityMigration(configLogic, check);
     unplacedMounts(ctx, check);
     nmVpnRequirements(ctx, check);
     libraryRequirements(ctx, check);
@@ -5047,6 +5074,8 @@ const CONFIG_CONTROLS = [
     ["newer settings have a distinct refusal", "Number.isInteger(config.version) && config.version > CONFIG_VERSION", "Number.isInteger(config.version) && false", "configResult:"],
     ["conversation choices migrate", "if (!hasOwn(row, migration.holdToTalk)) row[migration.holdToTalk] = migration.modeValues[oldMode];", "if (!hasOwn(row, migration.holdToTalk)) row[migration.holdToTalk] = false;", "conversation migration:"],
     ["conversation destination wins", "if (!hasOwn(row, migration.holdToTalk)) row[migration.holdToTalk] = migration.modeValues[oldMode];", "row[migration.holdToTalk] = migration.modeValues[oldMode];", "conversation migration:"],
+    ["visibility reads only the shipped mapping", "var replacement = shipped.settingValueV15;", "var replacement = config.settingValueV15;", "Dock visibility migrates"],
+    ["visibility keeps other choices", "row[replacement.field] !== replacement.from", "false", "Dock visibility migrates"],
     ["retired conversation fields leave", "delete row[migration.mode];", "row[migration.mode] = oldMode;", "conversation migration:"],
     ["retired microphone keys leave", "delete row.keys[migration.retiredKey];", "row.keys[migration.retiredKey] = row.keys[migration.retiredKey];", "conversation migration:"],
     ["automatic voice keeps the prior Always mode", "oldMode !== \"always\" && typeof account === \"string\"", "typeof account === \"string\"", "conversation migration:"],

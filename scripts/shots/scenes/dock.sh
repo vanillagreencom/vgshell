@@ -84,8 +84,8 @@ dock_shot_settings() { # MODE
   local shot="dock-$1-settings" span top bottom scroll height before="$failures"
   expect "Dock Settings opens" ok ipc shell summon "$settings_kind" vgs.settings '{"plugin":"vgs.dock","tab":"Settings"}'
   expect_poll "the Dock Settings tab is shown" '"vgs.dock/Settings"' ipc smoke readInstance "$settings_kind" vgs.settings shownPage
-  expect "the page uses the default reveal mode" ok ipc smoke invokeInstance "$settings_kind" vgs.settings applySetting \
-    '{"id":"vgs.dock","key":"when","value":"until-window"}'
+  expect "the page uses the default visibility" ok ipc smoke invokeInstance "$settings_kind" vgs.settings applySetting \
+    '{"id":"vgs.dock","key":"when","value":"always"}'
   # The same scene takes the older page too, from before it had this list.
   if tree_has shell/plugins/vgs.dock/manifest.json '"keptApps"'; then
     expect_poll "Settings lists the five kept apps in order" "Firefox Files Ghostty Spotify VSCodium" dock_settings_kept

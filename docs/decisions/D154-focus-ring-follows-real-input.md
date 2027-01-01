@@ -4,7 +4,7 @@
 
 **Date**: 2026-12-10
 
-**Status**: Active
+**Status**: Active (Input before movement, resets and keyboard tooltips → [D173](D173-focus-indicators-follow-movement.md))
 
 **Research**: [VGS-2887](https://linear.app/vanillagreen/issue/VGS-2887)
 

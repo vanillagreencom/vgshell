@@ -79,6 +79,7 @@ BarWidget {
     // the focus leaves the item first and the row asks until it shows.
     function focusItem() {
         root.forceActiveFocus();
+        KeyNavLogic.noteNavigation();
         item.forceActiveFocus(Qt.TabFocusReason);
         return String(item.visualFocus);
     }

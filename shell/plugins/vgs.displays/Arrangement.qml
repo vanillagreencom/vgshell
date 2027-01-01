@@ -56,7 +56,7 @@ T.Control {
         radius: Theme.radius.md
         color: Theme.color.surface
         border.width: Theme.border.thin
-        border.color: root.visualFocus ? Theme.color.focus : Theme.color.border
+        border.color: focusRing.keyboardFocus ? Theme.color.focus : Theme.color.border
         // A tile dragged past the edge draws nothing outside the box.
         clip: true
 
@@ -171,6 +171,7 @@ T.Control {
     }
 
     FocusRing {
+        id: focusRing
         target: root
     }
 }

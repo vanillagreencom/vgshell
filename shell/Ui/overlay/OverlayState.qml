@@ -14,11 +14,14 @@ import qs.Commons
 // every overlay `open` counts, and a summoned popup, which registers only
 // here so a tooltip inside it still opens. A drag hold counts too, and only
 // delays a layer's unmap.
+// KeyNavLogic publishes the last input's navigation state here so a focus
+// border and a tooltip can both react while their item still has focus.
 QtObject {
     id: state
 
     property int open: 0
     property int grabs: 0
+    property bool navigating: false
     // Typed Item references clear when their item is destroyed (reasontip unit).
     property Item coveredReason: null
     // The tooltip that shows, or null: one shows at a time (Tooltip).

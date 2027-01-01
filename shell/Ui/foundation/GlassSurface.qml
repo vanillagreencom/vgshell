@@ -81,6 +81,10 @@ Item {
     property real radius: standard === raised ? Theme.radius.glass : standard.radius
     property Item follow: null
     property real padding: 0
+    // All apps takes the active window border from the same resolved
+    // tokens as HyprlandLayer.js. A zero width keeps the usual rim.
+    property bool activeWindowBorder: false
+    readonly property real activeBorder: activeWindowBorder ? Theme.hyprland.border.size : 0
     // `lit` blends only the edge lights to the theme's accent, leaving
     // the static rim neutral even on a critical notification; `edgeBoost`
     // multiplies both lights and `edgeSpin` adds orbits a second;
@@ -95,7 +99,7 @@ Item {
     // surface's short side.
     // Layouts that size the plate from its content reserve this width,
     // not the drawn rim, which depends on the resulting plate size.
-    readonly property real rimWidth: on ? look.rim.width : 0
+    readonly property real rimWidth: activeBorder > 0 ? activeBorder : on ? look.rim.width : 0
     readonly property real rim: on ? Math.min(rimWidth, Math.min(width, height) / 4) : 0
     // One pixel outside the surface holds the edge's antialiasing.
     // Jarvis's plate window reserves the same paint extent.
@@ -207,14 +211,15 @@ Item {
         clip: true
     }
 
-    // The standard border sits above the content, so no row covers it.
+    // The border sits above the content so no row covers it. With an
+    // active window border the pass draws just the glass beneath it.
     Rectangle {
-        visible: !glass.on
+        visible: !glass.on || glass.activeBorder > 0
         anchors.fill: parent
         radius: body.radius
         color: "transparent"
-        border.width: Theme.surface.border
-        border.color: glass.standard.border
+        border.width: glass.activeBorder > 0 ? glass.activeBorder : Theme.surface.border
+        border.color: glass.activeBorder > 0 ? Theme.color.accent : glass.standard.border
     }
 
     // The glass pass, built only while glass is on. Qt paints a lower `z`
@@ -236,7 +241,7 @@ Item {
             property real uMargin: pass.reach
             property real uRim: glass.rim
             property color uTint: glass.effectiveFill
-            property vector4d uRimLight: Qt.vector4d(glass.look.rim.glint, glass.look.rim.ambient, glass.look.rim.far, glass.look.edge.glow)
+            property vector4d uRimLight: Qt.vector4d(glass.activeBorder > 0 ? 0 : glass.look.rim.glint, glass.look.rim.ambient, glass.look.rim.far, glass.look.edge.glow)
             property vector2d uLightA: glass.lightA
             property vector2d uLightB: glass.lightB
             property vector4d uEdge: Qt.vector4d(glass.look.edge.strengthA * glass.edgeBoost, glass.look.edge.strengthB * glass.edgeBoost,

@@ -148,9 +148,15 @@ Item {
             backer.smooth: true
         }
         Icon {
-            visible: root.source === ""
-            name: "app-window"
+            visible: root.source === "" && root.item !== null && root.item.glyph !== "VGS"
+            name: visible && root.item.glyph ? root.item.glyph : "app-window"
             size: parent.width
+        }
+        Label {
+            visible: root.source === "" && root.item !== null && root.item.glyph === "VGS"
+            anchors.centerIn: parent
+            role: "item"
+            text: "VGS"
         }
     }
     Ink {

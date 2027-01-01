@@ -45,7 +45,7 @@ Item {
 
     readonly property var facts: shell === null ? null : ({
         kept: kept, clients: clients, active: active || "", index: index, isMinimized: shell.minimize.isMinimized,
-        terminals: terminals
+        terminals: terminals, monitors: monitors, onScreen: shell.compositor.onScreen, padPrefix: shell.compositor.padWorkspace("")
     })
     onFactsChanged: if (facts !== null) items = Model.items(facts, items)
 
@@ -73,17 +73,12 @@ Item {
         if (!shell.status.isOk(reply)) console.warn("dock: " + reply);
     }
 
-    function iconOf(id) {
-        const entry = index.ids.get(id.toLowerCase());
-        return entry === undefined || entry.icon === "" ? "" : Quickshell.iconPath(entry.icon, true);
-    }
-
-    // Whether a window is on the workspace OUTPUT shows; true for an output
-    // no reading names yet, so the dock never comes out over a window it has
-    // not heard of.
-    function occupied(output) {
-        const monitor = monitors.find(monitor => monitor.name === output);
-        return monitor === undefined || clients.some(client => client.mapped && client.monitor === monitor.id && shell.compositor.onScreen(client, monitors));
+    function iconOf(item) {
+        const entry = index.ids.get(item.entry.toLowerCase());
+        const icon = entry && entry.icon || item.fallbackIcon;
+        if (!icon) return "";
+        // Desktop entries can name an absolute PNG as well as a themed icon.
+        return icon.startsWith("/") ? "file://" + icon : Quickshell.iconPath(icon, true);
     }
 
     function read() {
@@ -119,6 +114,8 @@ Item {
         }
         case "focus":
         case "bring-back": return shell.compositor.reveal([action.address], false);
+        case "toggle-special": return shell.compositor.toggleSpecialWorkspace(action.name);
+        case "toggle-pad": return shell.compositor.togglePad(action.name, "");
         case "minimize": return shell.minimize.window(action.address);
         case "close": return shell.compositor.closeWindow(action.address);
         case "keep": return pin(action.entry, action.before);

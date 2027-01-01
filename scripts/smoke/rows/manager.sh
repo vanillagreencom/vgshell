@@ -209,7 +209,16 @@ type_keys probe || fail "typing the keyboard path filter failed"
 expect_poll "the keyboard path filters to the probe plugin" '["Probe"]' listed_names
 type_keys -k Return || fail "Return on the filtered Settings list failed"
 expect_poll "Return opens the highlighted plugin page" '"acme.probe"' settings_page
-expect_poll "the page's back button shows keyboard focus" '["IconButton","Back to the plugin list",true,true,true]' ipc smoke focused window vgs.settings
+expect_poll "Back takes the keyboard without a ring after search and Return" '["IconButton","Back to the plugin list",true,false,true]' ipc smoke focused window vgs.settings
+manager_tab_after_back() {
+  ipc smoke focused window vgs.settings | py_reply 'import json,sys
+row = json.load(sys.stdin)
+print(isinstance(row, list) and len(row) == 5 and row[1] != "Back to the plugin list" and row[2:] == [True, True, True])'
+}
+type_keys -k Tab || fail "Tab from the page back button failed"
+expect_poll "Tab moves on from Back and shows the next control's ring" True manager_tab_after_back
+type_keys -M shift -k Tab -m shift || fail "Shift+Tab to the page back button failed"
+expect_poll "Shift+Tab gives Back its ring" '["IconButton","Back to the plugin list",true,true,true]' ipc smoke focused window vgs.settings
 type_keys -k Escape || fail "Escape from the keyboard-opened page failed"
 expect_poll "Escape returns from the keyboard-opened page" '""' settings_page
 type_keys -k BackSpace -k BackSpace -k BackSpace -k BackSpace -k BackSpace || fail "clearing the keyboard path filter failed"

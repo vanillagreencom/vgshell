@@ -17,7 +17,7 @@
   },
   "startsOff": true,
   "settings": {
-    "when": "until-window",
+    "when": "always",
     "position": "bottom",
     "size": 48,
     "background": true,
@@ -29,11 +29,10 @@
     "kept": []
   },
   "schema": {
-    "when": { "type": "enum", "label": "When it shows", "options": [
-      { "value": "always", "label": "Always" },
-      { "value": "until-window", "label": "Until a window opens" },
-      { "value": "edge", "label": "Only at the edge" }
-    ], "info": "While the dock is hidden, rest the pointer at its edge to bring it out." },
+    "when": { "type": "enum", "label": "Visibility", "options": [
+      { "value": "always", "label": "Always show" },
+      { "value": "edge", "label": "Hidden" }
+    ] },
     "position": { "type": "enum", "label": "Position", "options": [
       { "value": "bottom", "label": "Bottom" },
       { "value": "left", "label": "Left" },
