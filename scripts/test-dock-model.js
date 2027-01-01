@@ -101,7 +101,6 @@ const mixed = [client("0xa", "acme.unlisted", 2), client("0xb", "firefox", 1), c
 check("items: each section, an app once, a separator between", items(mixed, { active: "0xd" }), [
     { key: "app:firefox", kind: "app", entry: "firefox", name: "Firefox", kept: true, mark: "in-use", windows: ["0xb", "0xd"], recent: "0xd" },
     { key: "app:codium", kind: "app", entry: "codium", name: "VSCodium", kept: true, mark: "none", windows: [], recent: "" },
-    { key: "separator:running", kind: "separator" },
     { key: "class:acme.unlisted", kind: "app", entry: "", name: "Title 0xa", kept: false, mark: "running", windows: ["0xa"], recent: "0xa" },
     { key: "separator:minimized", kind: "separator" },
     { key: "window:0xc", kind: "window", entry: "btop", name: "Title 0xc", address: "0xc" },
@@ -176,7 +175,7 @@ for (const [label, clients, active, key, left, middle, menu] of [
     ["a running app that is not kept", [client("0xa", "btop", 0)], "0xa", "app:btop", { id: "focus", address: "0xa" }, { id: "open", entry: "btop" },
         [[{ id: "open", entry: "btop" }, { id: "keep", entry: "btop" }], [{ id: "close", address: "0xa" }]]],
     ["a window no entry matches", unlisted, "", "class:acme.unlisted", { id: "focus", address: "0xa" }, null,
-        [[{ id: "close", address: "0xa" }]]],
+        [[{ id: "keep", entry: "" }], [{ id: "close", address: "0xa" }]]],
     ["a minimized window", allAway, "", "window:0xa", { id: "bring-back", address: "0xa" }, open,
         [[{ id: "bring-back", address: "0xa" }, { id: "close", address: "0xa" }]]],
     ["a minimized window no entry matches", [client("0xa", "acme.unlisted", 0, AWAY)], "", "window:0xa", { id: "bring-back", address: "0xa" }, null,
@@ -194,11 +193,12 @@ for (const [label, clients, key, target] of [
     ["last used window", two, "app:firefox", "0xb"],
     ["open window beside a minimized one", [one[0], allAway[1]], "app:firefox", "0xa"],
     ["unlisted app", unlisted, "class:acme.unlisted", "0xa"],
+    ["last used on a special workspace", [client("0xa", "firefox", 0, "special:magic"), client("0xb", "firefox", 1)], "app:firefox", ""],
     ["kept app with no open window", allAway, "app:firefox", ""],
     ["minimized window", allAway, "window:0xa", ""]
 ]) {
     const list = items(clients);
-    const actions = model.menu(at(list, key), list, true).reduce((all, group) => all.concat(group), []);
+    const actions = model.menu(at(list, key), list, true, clients).reduce((all, group) => all.concat(group), []);
     check("minimize: " + label, actions.filter(action => action.id === "minimize"),
         target ? [{ id: "minimize", address: target }] : []);
 }
@@ -277,7 +277,6 @@ const overfull = full.concat({ name: "app-65", app: "test-64" });
 check("keep: the 64th app fits", model.keep(full.slice(0, 63), full[63].app), full);
 for (const list of [full, overfull]) {
     check(`keep: a new app is refused with ${list.length} already kept`, model.keep(list, "firefox"), null);
-    check(`drag: pinning a new app is refused with ${list.length} already kept`, model.move(list, "firefox", list[1].app), null);
 }
 check("keep: a repeated choice at 64 keeps the same apps", model.keep(full, full[0].app), full);
 check("drag: an existing pin can move at 64", model.move(full, full[0].app), full.slice(1).concat(full[0]));
@@ -303,12 +302,36 @@ check("grid: up from the last row", model.gridStep(9, -8, 10), 1);
 check("drag: move to the front", model.move(pins, "codium", "firefox"), [pins[1], pins[0]]);
 check("drag: move to the end", model.move(pins, "firefox", ""), [pins[1], pins[0]]);
 check("drag: stay in place", model.move(pins, "firefox", "firefox"), pins);
-check("drag: pin a running app", model.move(pins, "btop", "codium"), [pins[0], { name: "app-3", app: "btop" }, pins[1]]);
+{
+    const clients = [client("0xa", "btop", 0), client("0xb", "calendar", 1)];
+    const row = items(clients, { kept: pins });
+    const moved = model.reorder(row, "app:codium", "app:calendar");
+    check("moving right opens the next gap at the midpoint", [29, 30, 59, 60].map(x => model.dragGap(x, 60, 4)), [0, 1, 1, 1]);
+    check("moving left uses the same midpoint", [150, 149, 90, 89].map(x => model.dragGap(x, 60, 4)), [3, 2, 2, 1]);
+    check("the gap stops before the minimized windows", model.dragGap(500, 60, 4), 3);
+    check("a pin can sit between running apps", keys(moved), ["app:firefox", "app:btop", "app:codium", "app:calendar"]);
+    check("the mixed order holds across a focus change", keys(items(clients.slice().reverse(), { kept: pins }, moved)), keys(moved));
+    const dragged = model.reorder(moved, "app:calendar", "app:firefox");
+    check("a running app moves without gaining a pin", dragged.map(item => item.kept), [false, true, false, true]);
+    check("pinning in place saves the gap between pins", model.pinBefore(moved, "app:btop"), "codium");
+    const shifted = model.shift(pins, moved, "firefox", 1);
+    check("a menu move crosses a running neighbour", keys(shifted.items), ["app:btop", "app:firefox", "app:codium", "app:calendar"]);
+    check("crossing a running app leaves the saved pins in order", shifted.kept, pins);
+    const swapped = model.shift(shifted.kept, shifted.items, "firefox", 1);
+    check("a menu move also changes the live pin order", keys(swapped.items), ["app:btop", "app:codium", "app:firefox", "app:calendar"]);
+    check("the saved order survives restart", keys(items([], { kept: swapped.kept })), ["app:codium", "app:firefox"]);
+    const dropped = model.reorder(moved, "app:codium", "app:firefox");
+    const savedDrop = model.move(pins, "codium", model.pinBefore(dropped, "app:codium"));
+    check("a grid drop across a running app saves the new pin order", keys(items([], { kept: savedDrop })), ["app:codium", "app:firefox"]);
+    check("a new running app joins the end of the mixed row",
+        keys(items(clients.concat(client("0xc", "org.gnome.Nautilus", 0)), { kept: pins }, moved)),
+        keys(moved).concat("app:org.gnome.Nautilus"));
+}
 const removed = { name: "app-3", app: "removed-web-app" };
 const saved = [pins[0], removed, pins[1]];
 const visible = items([], { kept: saved });
-check("menu: skip a removed app but keep its saved slot", model.shift(saved, visible, "firefox", 1), [pins[1], removed, pins[0]]);
-check("menu: first cannot move left", model.shift(saved, visible, "firefox", -1), saved);
+check("menu: skip a removed app but keep its saved slot", model.shift(saved, visible, "firefox", 1).kept, [pins[1], removed, pins[0]]);
+check("menu: first cannot move left", model.shift(saved, visible, "firefox", -1).kept, saved);
 check("menu: first app can move right only", model.menu(visible[0], visible)[0].map(a => a.id),
     ["open", "remove", "right"]);
 check("menu: final app can move left only", model.menu(visible[1], visible)[0].map(a => a.id),

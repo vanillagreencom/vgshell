@@ -3,7 +3,7 @@
 # new world and maps nothing until it is on. The All apps button works on
 # an empty dock. The grid takes keys, launches the selected app, and saves
 # a keyboard pin and a dragged app in order across a restart. Dock drags
-# rearrange kept apps, unpin on leaving, and keep a running app. The motion
+# reorder apps without changing pins and unpin on leaving. The motion
 # checks read actual icon sizes, bounce state and the dock window's swaps
 # under the pointer, away from it and with motion off. Under a window
 # the dock leaves the strip, and set to Always it stands at the bottom.
@@ -62,9 +62,11 @@ QtObject {
     readonly property bool atEdge: dock !== null && dock.atEdge
     readonly property string edge: dock === null ? "" : dock.edge
     readonly property int iconSize: dock === null ? 0 : dock.iconSize
+    readonly property int duration: dock === null ? -1 : dock.duration
     readonly property bool background: dock !== null && reader.descendants(dock).some(child => child.surface === "dock" && child.span !== undefined && child.visible)
     readonly property var settings: [service.settings.when, service.settings.grow]
     readonly property var entries: menu === null ? [] : menu.items().filter(entry => entry.visible).map(entry => entry.text)
+    readonly property var checked: menu === null ? [] : menu.items().filter(entry => entry.visible && entry.checked).map(entry => entry.text)
     readonly property string items: service.items.map(item => item.kind === "separator" ? "|" : item.kind === "window" ? item.key : item.key + "=" + item.mark).join(" ")
     readonly property int secondAppWindows: service.items.find(item => item.key === "app:smoke.dock-two")?.windows.length ?? 0
     // The centre of each item's icon, and the corner of the menu's place, in
@@ -72,6 +74,26 @@ QtObject {
     property var points: ({})
     property var hits: []
     property var place: []
+    property int barX: -1
+    // The centre widgets can change width between rows. Use the bar's own
+    // hit test at both heights of the pointer path, inside the live strip.
+    function findFreeBarPoint(host) {
+        const bar = reader.instance(host, "vgs.bar");
+        barX = -1;
+        if (!bar || !dock) return;
+        const left = Math.ceil((bar.width - dock.length) / 2);
+        const right = Math.floor((bar.width + dock.length) / 2);
+        let start = left;
+        let widest = 0;
+        for (let x = left; x <= right; x++) {
+            if (x < right && !bar.overWidget(x, 0) && !bar.overWidget(x, Math.floor(bar.height / 2))) continue;
+            if (x - start > widest) {
+                widest = x - start;
+                barX = Math.floor((start + x) / 2);
+            }
+            start = x + 1;
+        }
+    }
     // The readings of Hyprland's windows, and the frames the strip's window
     // has swapped since it mapped.
     property int readings: 0
@@ -157,7 +179,7 @@ print("ready" if x <= px < x+w and y <= py < y+h and key in json.loads(hits) els
 # the bottom, centred within the pixel an odd remainder leaves, else the
 # windows. Only the strip is 2 deep.
 dock_box() {
-  layers_of vgs:edge | py_reply '
+  layers_of vgs:dock | py_reply '
 import json, sys
 boxes, w, h = json.load(sys.stdin), *map(int, sys.argv[1:])
 if len(boxes) != 1: print(json.dumps(boxes)); sys.exit()
@@ -169,7 +191,7 @@ print(("strip" if bh == 2 else "out") if y + bh == h and abs(2 * x + bw - w) <= 
 dock_at() {
   local box points place
   ipc smoke popupCallWith dock look now >/dev/null || return 1
-  box="$(layers_of vgs:edge)" && points="$(dock_read points)" && place="$(dock_read place)" || return 1
+  box="$(layers_of vgs:dock)" && points="$(dock_read points)" && place="$(dock_read place)" || return 1
   python3 -c '
 import json, sys
 box, p, q, a = json.loads(sys.argv[2])[0], json.loads(sys.argv[3]), json.loads(sys.argv[4]), sys.argv[5]
@@ -192,7 +214,7 @@ dock_drag() { # SOURCE TARGET-EXPRESSION TARGET-KEY
   drag "$x" "$y" "$tx" "$ty" || fail "dragging $1 to $tx,$ty failed"
 }
 dock_edge_box() {
-  layers_of vgs:edge | py_reply '
+  layers_of vgs:dock | py_reply '
 import json, sys
 boxes = json.load(sys.stdin)
 edge = sys.argv[1]
@@ -203,9 +225,49 @@ touches = {"top": y == top, "left": x == 0, "right": x + bw == w}[edge]
 centred = abs(2 * x + bw - w) <= 1 if edge == "top" else abs(2 * y + bh - h - top) <= 1
 print("out" if touches and centred and min(bw, bh) > 2 else boxes)' "$1" "$mon_w" "$mon_h" "$bar_reserved"
 }
+dock_top_reveal() {
+  local x
+  expect "hide the dock before moving it to the top" "" dock_set when '"edge"'
+  geometry expect_poll "the bottom dock is hidden before the move" strip dock_box
+  expect "place the hidden dock above the workspace" "" dock_set position '"top"'
+  geometry expect_poll "the hidden strip stands below the bar" ready dock_top_strip
+  expect "observe the hidden top dock" ok ipc smoke popupCallWith dock watch vgs.dock
+  expect "find the free part of the bar" ok ipc smoke popupCallWith dock findFreeBarPoint "$(bar_key)"
+  x="$(dock_read barX)" || return 1
+  if [[ ! $x =~ ^[0-9]+$ ]]; then
+    fail "no free part of the bar lies above the dock strip"
+    return 1
+  fi
+  hover "$x" "$((bar_reserved / 2))" || return 1
+  sleep 0.3
+  geometry expect "the middle of the bar alone leaves the dock hidden" ready dock_top_strip
+  hover "$x" 0 || return 1
+  geometry expect_poll "the free outer edge of the bar reveals the dock" out dock_edge_box top
+  hover "$x" "$((bar_reserved / 2))" || return 1
+  sleep 0.3
+  geometry expect "the dock stays out while crossing the bar" out dock_edge_box top
+  hover "$x" "$((bar_reserved + 5))" || return 1
+  geometry expect_poll "the pointer passes into the top dock" out dock_edge_box top
+  hover "$((mon_w / 2))" "$((mon_h / 2))" || return 1
+  geometry expect_poll "the dock goes back to the strip" ready dock_top_strip
+  expect "restore the bottom edge" "" dock_set position '"bottom"'
+  expect "restore the visible dock" "" dock_set when '"always"'
+  geometry expect_poll "the bottom dock returns" out dock_box
+}
+dock_top_strip() {
+  layers_of vgs:dock | py_reply 'import json,sys
+boxes=json.load(sys.stdin)
+print("ready" if len(boxes)==1 and boxes[0][1]==int(sys.argv[1]) and boxes[0][3]==2 else boxes)' "$bar_reserved"
+}
 dock_other_edges() {
   local edge target fx fy tx ty
   geometry read_bar_settled "the bar is settled before moving the dock"
+  # The Settings row leaves the long date and time format on the centre
+  # clock. Give this two-app dock room beside it for the bar crossing.
+  expect "use large icons for the crossing beside the clock" "" dock_set size 80
+  expect_poll "the larger icons reach the dock" 80 dock_read iconSize
+  dock_top_reveal || return 1
+  expect "restore the usual icon size after crossing" "" dock_set size 48
   for edge in top left right; do
     expect "move the dock to the $edge" "" dock_set position "\"$edge\""
     geometry expect_poll "the dock stands at the $edge beside the bar" out dock_edge_box "$edge"
@@ -317,6 +379,31 @@ import json, sys
 print(" ".join(sorted(c["address"] for c in json.load(sys.stdin)
                       if c["mapped"] and c["workspace"]["name"] == "special:vgs-away")))'
 }
+dock_visibility_menu() {
+  local x y
+  read -r x y < <(dock_at '((p["apps"][0] + p[a][0]) / 2, p[a][1])' app:smoke.dock-one) || return 1
+  hover "$x" "$y" && right_click "$x" "$y" || return 1
+  expect_poll "the gap opens the dock menu" true dock_read menuOpen
+  expect "the dock menu offers the page and both modes" '["Dock settings", "Always show", "Hidden"]' dock_read entries
+  expect "Always show is marked" '["Always show"]' dock_read checked
+  type_keys -k End -k Return || return 1
+  expect_poll "Hidden changes the dock setting" '["edge", false]' dock_read settings
+  hover "$((mon_w / 2))" "$((mon_h / 2))" || return 1
+  geometry expect_poll "Hidden leaves the strip" strip dock_box
+  hover "$x" "$((mon_h - 1))" || return 1
+  geometry expect_poll "the edge reveals the dock" out dock_box
+  hover "$x" "$y" && right_click "$x" "$y" || return 1
+  expect_poll "the dock menu opens again" true dock_read menuOpen
+  expect "Hidden is marked" '["Hidden"]' dock_read checked
+  type_keys -k Home -k Down -k Return || return 1
+  expect_poll "Always show restores the dock setting" '["always", false]' dock_read settings
+  hover "$x" "$y" && right_click "$x" "$y" || return 1
+  expect_poll "the gap opens the menu for Settings" true dock_read menuOpen
+  type_keys -k Home -k Return || return 1
+  expect_poll "the menu opens Dock settings" '"vgs.dock/Settings"' ipc smoke readInstance window vgs.settings shownPage
+  expect "close the Dock page" ok ipc shell hide window vgs.settings
+  expect_poll "the dock menu closes" false dock_read menuOpen
+}
 dock_minimize_checks() {
   local first second
   first="$(toplevel_address "$dock_one_pid")" && second="$(toplevel_address "$dock_two_pid")" || return 1
@@ -331,7 +418,7 @@ dock_minimize_checks() {
   expect_poll "the dock regains Super+Z" '[[64, "Z"]]' dock_bind vgs.dock:minimize
   dock_press right_click app:smoke.dock-two
   expect_poll "the second app offers Minimize" true dock_read menuOpen
-  expect "Minimize follows the two app actions" '["New window", "Keep in dock", "Minimize window", "Close window"]' dock_read entries
+  expect "Minimize follows the two app actions" '["New window", "Pin to dock", "Minimize window", "Close window"]' dock_read entries
   type_keys -k Down -k Down -k Down -k Return || fail "choosing Minimize window failed"
   expect_poll "only the second window goes away" "$second" dock_hidden_windows
   expect_poll "the second window has a separate place" "app:smoke.dock-one=in-use | window:$second" dock_read items
@@ -345,8 +432,8 @@ dock_minimize_checks() {
   expect_poll "its sibling stays hidden" "$second" dock_hidden_windows
   dock_press right_click "window:$second"
   expect_poll "the minimized window opens its menu" true dock_read menuOpen
-  expect "the minimized window offers Bring back and Close" '["Bring back", "Close window"]' dock_read entries
-  type_keys -k Down -k Return || fail "choosing Bring back failed"
+  expect "the minimized window offers Restore window and Close" '["Restore window", "Close window"]' dock_read entries
+  type_keys -k Down -k Return || fail "choosing Restore window failed"
   expect_poll "the menu brings the second window back" '["smoke.dock-two", "Second window"]' active_window
   expect_poll "the hidden workspace is empty" "" dock_hidden_windows
   type_keys -M logo -k z -m logo || fail "minimizing before disable failed"
@@ -355,7 +442,7 @@ dock_minimize_checks() {
   expect "disable with a window minimized" ok ipc shell setPluginEnabled vgs.dock false
   expect_poll "disable returns the minimized window" "" dock_hidden_windows
   expect_poll "disable releases the shortcut" 0 hold_native vgs.dock:minimize
-  expect_poll "disable releases the dock" 0 layer_count vgs:edge
+  expect_poll "disable releases the dock" 0 layer_count vgs:dock
   expect_poll "disable keeps the active window in front" '["smoke.dock-one", "First window"]' active_window
   expect "enable again with both windows open" ok ipc shell setPluginEnabled vgs.dock true
   expect_poll "the dock is rebuilt" True record_exists vgs.dock
@@ -367,6 +454,7 @@ dock_minimize_checks() {
   geometry expect_poll "the rebuilt dock is out" out dock_box
 }
 dock_running() { dock_read items | py_reply 'import sys; print(" ".join(sorted(sys.stdin.read().split())))'; }
+dock_order() { dock_read items | py_reply 'import sys; print(" ".join(item.split("=")[0] for item in sys.stdin.read().split()))'; }
 dock_minimize() {
   local status=0
   hypr_lua_save dock || return 1
@@ -550,8 +638,9 @@ row = next(row for row in json.load(open(sys.argv[1]))["plugins"] if row["id"] =
 print(json.dumps(row.get("kept", [])))' "$home/.config/vgshell/shell.json"
 }
 dock_page() {
-  local index size edge
+  local index size edge speed
   local -a positions=(bottom left right top)
+  local -a speeds=(slow normal fast)
   expect "Dock's Settings page opens" ok ipc shell summon window vgs.settings '{"plugin":"vgs.dock","tab":"Settings"}'
   expect_poll "When it shows offers three live modes" 'always until-window edge' dock_page_choices when
   expect "the selected mode switches to Always" chosen dock_page_control when chooseField 0
@@ -579,6 +668,12 @@ dock_page() {
   expect "the Settings background switch turns on" ok dock_page_apply background true
   expect_poll "the dock plate returns at once" true dock_read background
   expect "restore the usual icon size" ok dock_page_apply size 48
+  expect_poll "the Motion group offers all three speeds" 'slow normal fast' dock_page_choices speed
+  for index in 0 2 1; do
+    speed="${speeds[index]}"
+    expect "select $speed on the Dock page" chosen dock_page_control speed chooseField "$index"
+    expect_poll "the dock uses the theme's $speed duration" "$(ipc smoke themeValue "motion.duration.$speed")" dock_read duration
+  done
 
   expect "hide the All apps button before adding from Settings" ok dock_page_apply allApps false
   settings_press --type NavigationRow "Add app" || { fail "the kept apps list has no Add app control"; return 1; }
@@ -611,7 +706,7 @@ dock_page() {
 
 expect "the dock is off in a new world" False plugin_enabled vgs.dock
 expect "no dock is built while it is off" False record_exists vgs.dock
-expect "no window stands at an edge while the dock is off" 0 layer_count vgs:edge
+expect "no window stands at an edge while the dock is off" 0 layer_count vgs:dock
 hover "$((mon_w / 2))" "$((mon_h / 2))" || fail "parking the pointer failed"
 expect "turning the dock on is allowed" ok ipc shell setPluginEnabled vgs.dock true
 expect_poll "the dock's service is built" True record_exists vgs.dock
@@ -682,6 +777,25 @@ dock_grid_closed "dropping the app" || return 1
 expect "turn growth off for fixed drag targets" "" dock_set grow false
 dock_drag app:smoke.dock-two '(p[a][0] + 12, p[a][1])' app:smoke.dock-one
 expect_poll "a dock drag moves the second app to the end" "app:smoke.dock-one=none app:smoke.dock-two=none" dock_read items
+dock_press right_click app:smoke.dock-one
+expect_poll "the first pin opens its menu" true dock_read menuOpen
+expect "the first pin can move right" '["New window", "Unpin from dock", "Move right"]' dock_read entries
+type_keys -k End -k Return || return 1
+expect_poll "the menu moves the pin on screen" "app:smoke.dock-two=none app:smoke.dock-one=none" dock_read items
+expect_poll "the menu saves that order" '[{"name":"app-2","app":"smoke.dock-two"},{"name":"app-1","app":"smoke.dock-one"}]' dock_kept
+dock_press click apps
+dock_ready "the grid for moving an existing pin" || return 1
+dock_search
+if read -r dock_from_x dock_from_y < <(dock_grid_point smoke.dock-one) &&
+   read -r dock_to_x dock_to_y < <(dock_at '(p[a][0] - 12, p[a][1])' app:smoke.dock-two); then
+  drag "$dock_from_x" "$dock_from_y" "$dock_to_x" "$dock_to_y" || return 1
+else
+  fail "the grid or the dock has no drag point for the existing pin"
+fi
+expect_poll "the grid moves the existing pin on screen" "app:smoke.dock-one=none app:smoke.dock-two=none" dock_read items
+expect_poll "the grid saves the existing pin's new place" '[{"name":"app-1","app":"smoke.dock-one"},{"name":"app-2","app":"smoke.dock-two"}]' dock_kept
+type_keys -k Escape || return 1
+dock_grid_closed "moving an existing pin" || return 1
 expect "restore growth" "" dock_set grow true
 expect "the observer detaches for restart" ok ipc smoke popupDrop dock
 stop_shell || return 1
@@ -689,16 +803,17 @@ start_shell "$repo" "$smoke_log_dir/dock-restart.log" || return 1
 expect_poll "the dock restores the drag order" '[{"name":"app-1","app":"smoke.dock-one"},{"name":"app-2","app":"smoke.dock-two"}]' dock_kept
 expect "the observer loads again" ok ipc smoke popupLoad dock "$dock_observer" service vgs.dock '{"reader":"@reader","service":"@instance"}'
 expect "the observer finds the new dock" ok ipc smoke popupCallWith dock watch vgs.dock
+expect_poll "the restored pins stand in saved order" "app:smoke.dock-one=none app:smoke.dock-two=none" dock_read items
 expect "the first drop starts with no kept apps" "" dock_set kept '[]'
 expect_poll "the dock is empty again" "" dock_read items
 expect "hide the All apps button" "" dock_set allApps false
-expect_poll "the empty dock has no window without the button" 0 layer_count vgs:edge
+expect_poll "the empty dock has no window without the button" 0 layer_count vgs:dock
 dock_shortcut || return 1
 dock_search
 geometry expect_poll "the grid reveals a first drop slot" out dock_box
 type_keys -k Escape || fail "closing the grid without a drop failed"
 dock_grid_closed Escape || return 1
-expect_poll "closing the grid removes the unused slot" 0 layer_count vgs:edge
+expect_poll "closing the grid removes the unused slot" 0 layer_count vgs:dock
 dock_shortcut || return 1
 dock_search
 geometry expect_poll "the first slot comes back" out dock_box
@@ -759,6 +874,7 @@ expect "restore growth" "" dock_set grow true
 expect "restore bounce" "" dock_set bounce true
 expect "request reduced motion" "" dock_motion '{"scale":0}'
 expect_poll "the theme disables motion" 0 ipc smoke themeValue motion.scale
+expect_poll "motion off makes the dock immediate" 0 dock_read duration
 dock_press middle_click app:smoke.dock-one
 expect "reduced motion prevents growth" 0 dock_read growth
 expect "reduced motion prevents bounce" false dock_read bouncing
@@ -766,11 +882,12 @@ expect "restore motion" "" dock_motion_restore
 expect_poll "the theme restores motion" 1 ipc smoke themeValue motion.scale
 expect "keep drag targets still for menu and drag checks" "" dock_set grow false
 dock_minimize || return 1
+dock_visibility_menu || return 1
 
 # The menu opens from a window that never takes the keyboard.
 dock_press right_click app:smoke.dock-one
 expect_poll "a right click opens the menu" true dock_read menuOpen
-expect "the menu names what an open app takes" '["New window", "Keep in dock", "Minimize window", "Close window"]' dock_read entries
+expect "the menu names what an open app takes" '["New window", "Pin to dock", "Minimize window", "Close window"]' dock_read entries
 dock_typed="$(dock_keys "$sandbox/dock-one.log")"
 type_keys a || fail "typing with the menu open failed"
 type_keys -k Escape || fail "Escape in the menu failed"
@@ -780,9 +897,9 @@ type_keys b || fail "typing after the menu failed"
 expect_poll "the app has the keys again" "$((dock_typed + 1))" dock_keys "$sandbox/dock-one.log"
 dock_press right_click app:smoke.dock-one
 expect_poll "the menu opens again" true dock_read menuOpen
-type_keys -k Down -k Down -k Return || fail "choosing Keep in dock by key failed"
-expect_poll "Keep in dock keeps the app" '[{"name":"app-1","app":"smoke.dock-one"}]' dock_kept
-expect_poll "the kept app stands before the others" "app:smoke.dock-one=in-use | app:smoke.dock-two=running" dock_read items
+type_keys -k Down -k Down -k Return || fail "choosing Pin to dock by key failed"
+expect_poll "Pin to dock keeps the app" '[{"name":"app-1","app":"smoke.dock-one"}]' dock_kept
+expect_poll "the pinned app keeps its place" "app:smoke.dock-one=in-use app:smoke.dock-two=running" dock_read items
 expect "the choice closes the menu" false dock_read menuOpen
 
 dock_press click app:smoke.dock-two
@@ -830,7 +947,12 @@ expect_poll "the click closes the menu" false dock_read menuOpen
 expect_poll "Close window leaves only the third window of the second app" "$dock_more_address" dock_two_windows
 
 dock_drag app:smoke.dock-two '(p[a][0] - 12, p[a][1])' app:smoke.dock-one
-expect_poll "dragging the running app into the kept section pins it" '[{"name":"app-2","app":"smoke.dock-two"},{"name":"app-1","app":"smoke.dock-one"}]' dock_kept
+expect_poll "the running app moves before the pinned app" "app:smoke.dock-two app:smoke.dock-one" dock_order
+expect "moving a running app leaves it unpinned" '[{"name":"app-1","app":"smoke.dock-one"}]' dock_kept
+dock_press right_click app:smoke.dock-two
+expect_poll "the running app opens its menu" true dock_read menuOpen
+type_keys -k Down -k Down -k Return || return 1
+expect_poll "the new pin takes its place in the saved order" '[{"name":"app-2","app":"smoke.dock-two"},{"name":"app-1","app":"smoke.dock-one"}]' dock_kept
 dock_drag app:smoke.dock-two '(p[a][0], p[a][1] - 180)' app:smoke.dock-two
 expect_poll "dragging out unpins the app without closing it" '[{"name":"app-1","app":"smoke.dock-one"}]' dock_kept
 expect "the running app still has its window" "$dock_more_address" dock_two_windows
@@ -841,6 +963,6 @@ expect_poll "a kept app stays once its window closed" "app:smoke.dock-one=none" 
 dock_terminal_cases || fail "the terminal fixtures did not complete"
 expect "the observer detaches" ok ipc smoke popupDrop dock
 expect "turning the dock off is allowed" ok ipc shell setPluginEnabled vgs.dock false
-expect_poll "a dock that is off maps no window" 0 layer_count vgs:edge
+expect_poll "a dock that is off maps no window" 0 layer_count vgs:dock
 expect "a dock that is off is not built" False record_exists vgs.dock
 expect "the user file is put back" "" user_config_restore "$sandbox/dock-user-config.json"

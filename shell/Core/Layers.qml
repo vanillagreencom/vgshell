@@ -44,6 +44,16 @@ Singleton {
 
     function setBarFrame(host, rows) { barFrames = withHostRows(barFrames, host, rows); }
 
+    // Only a waiting edge window asks its bar for the free outer pixel.
+    property var barEdgeRequests: ({})
+    property var barEdgePoints: ({})
+    function setBarEdgeRequest(host, rows) {
+        barEdgeRequests = withHostRows(barEdgeRequests, host, rows);
+    }
+    function setBarEdgePoint(host, rows) {
+        barEdgePoints = withHostRows(barEdgePoints, host, rows);
+    }
+
     // The boxes bar widgets draw below their bar, written only by BarHost:
     // host key -> [{ output, x, width, top, bottom }]. `x` and `width` are
     // in the output's logical pixels; `top` and `bottom` count down from

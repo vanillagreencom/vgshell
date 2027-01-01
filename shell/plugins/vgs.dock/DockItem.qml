@@ -188,7 +188,7 @@ Item {
         }
         // The same platform threshold as the grid (QStyleHints.startDragDistance).
         onPositionChanged: mouse => {
-            if (!(pressedButtons & Qt.LeftButton) || !root.item || root.item.kind !== "app" || !root.item.entry) return;
+            if (!(pressedButtons & Qt.LeftButton) || !root.item || root.item.kind !== "app") return;
             // A moving hit box must not count as movement of the pointer.
             const at = mapToItem(root, mouse.x, mouse.y);
             const threshold = Application.styleHints.startDragDistance;

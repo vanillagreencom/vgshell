@@ -107,9 +107,8 @@ function appItem(key, group, kept, active, before) {
 // setting's list; `clients`, Hyprland's j/clients reply; `active`, the
 // address of the window that has the focus or ""; `isMinimized`, the core's
 // decision for a client; and `index`. BEFORE is the
-// last answer, which gives running apps, windows and minimized windows their
-// order. The three sections are the kept apps, the other apps with an open
-// window and the minimized windows. An item is one of
+// last answer, which gives apps and minimized windows their order. Pinned
+// and running apps share a row, with minimized windows at the end.
 //   { key, kind: "app", entry, name, kept, mark, windows, recent }: `entry`
 //     the entry's id, "" when no entry matches, and `name` then the title
 //     of the window used last; `mark` in-use, running or
@@ -145,16 +144,49 @@ function items(state, before) {
     const others = Array.from(groups.keys()).filter(key => groups.get(key).open.length > 0 && !kept.some(item => item.key === key));
     const running = steady(drawn, others).map(key => appItem(key, groups.get(key), false, state.active, before));
     const minimized = steady(drawn, away.map(item => item.key)).map(key => away.find(item => item.key === key));
-    return [["kept", kept], ["running", running], ["minimized", minimized]].reduce((all, section) => {
-        const line = all.length > 0 && section[1].length > 0 ? [{ key: "separator:" + section[0], kind: "separator" }] : [];
-        return all.concat(line, section[1]);
-    }, []);
+    const apps = kept.concat(running);
+    const byKey = new Map(apps.map(item => [item.key, item]));
+    const row = steady(drawn, apps.map(item => item.key)).map(key => byKey.get(key));
+    if (row.length && minimized.length) row.push({ key: "separator:minimized", kind: "separator" });
+    return row.concat(minimized);
+}
+
+// The gap moves at the midpoint between resting centres, independent of
+// the icon offsets that open it. Keep the final gap before the divider.
+function dragGap(distance, stride, count) {
+    return Math.max(0, Math.min(count - 1, Math.round(distance / stride)));
+}
+
+// Move one app in memory. A drag never changes which apps are pinned.
+function reorder(row, key, before) {
+    const from = row.findIndex(item => item.kind === "app" && item.key === key);
+    if (from < 0 || before === key) return row;
+    const next = row.slice();
+    const item = next.splice(from, 1)[0];
+    const to = next.findIndex(other => other.key === before || other.kind !== "app");
+    next.splice(to < 0 ? next.length : to, 0, item);
+    return next;
+}
+
+// Only the relative order of pins survives a restart. The next visible
+// pin is the anchor even when running apps stand in between.
+function pinBefore(row, key) {
+    const at = row.findIndex(item => item.key === key);
+    if (at < 0) return "";
+    return pinAt(row, row[at + 1] && row[at + 1].key);
+}
+
+function pinAt(row, key) {
+    const at = row.findIndex(item => item.key === key);
+    if (at < 0) return "";
+    const next = row.slice(at).find(item => item.kept);
+    return next ? next.entry : "";
 }
 
 // An action the view runs, one of { id, entry } or { id, address }:
 //   open        start the app, a new window when it runs (New window)
-//   keep        Keep in dock
-//   remove      Remove from dock
+//   keep        Pin to dock
+//   remove      Unpin from dock
 //   focus       go to the window
 //   bring-back  show a minimized window again
 //   minimize    Minimize window
@@ -179,9 +211,9 @@ function middleClick(item) {
 
 // The menu's groups in order, a separator between two. With several windows
 // it speaks of the one used last.
-function menu(item, visible, available) {
+function menu(item, visible, available, clients) {
     if (item.kind === "window") return [[{ id: "bring-back", address: item.address }, { id: "close", address: item.address }]];
-    const app = item.entry === "" ? [] : [{ id: item.kept ? "remove" : "keep", entry: item.entry }];
+    const app = [{ id: item.kept ? "remove" : "keep", entry: item.entry }];
     if (item.kept && visible) {
         if (neighbour(visible, item.entry, -1)) app.push({ id: "left", entry: item.entry });
         if (neighbour(visible, item.entry, 1)) app.push({ id: "right", entry: item.entry });
@@ -190,7 +222,9 @@ function menu(item, visible, available) {
     if (open !== null) app.unshift(open);
     const windows = [];
     if (item.windows.length > 0) {
-        if (available) windows.push({ id: "minimize", address: item.recent });
+        const recent = available && clients.find(client => client.address === item.recent);
+        if (recent && !recent.workspace.name.startsWith("special:"))
+            windows.push({ id: "minimize", address: item.recent });
         windows.push({ id: "close", address: item.recent });
     }
     return [app, windows].filter(group => group.length > 0);
@@ -263,7 +297,7 @@ function remove(list, app) {
 function move(list, app, before) {
     const id = app.toLowerCase();
     const from = list.findIndex(row => row.app.toLowerCase() === id);
-    if (from < 0) return keep(list, app, before);
+    if (from < 0) return list;
     const target = before ? list.findIndex(row => row.app.toLowerCase() === before.toLowerCase()) : -1;
     const to = target < 0 ? list.length : target;
     if (to === from || to === from + 1) return list;
@@ -273,24 +307,29 @@ function move(list, app, before) {
     return next;
 }
 
-// The visible kept section is contiguous. A saved row whose desktop entry
-// has gone is absent from this section and keeps its place in the file.
+// A menu move takes one place in the mixed row. A missing launcher still
+// keeps its slot in the saved list.
 function neighbour(visible, app, direction) {
     const index = visible.findIndex(item => item.kept && item.entry === app);
     const other = visible[index + direction];
-    return index >= 0 && other && other.kept ? other.entry : "";
+    return index >= 0 && other && other.kind === "app" ? other : null;
 }
 
 function shift(list, visible, app, direction) {
     const other = neighbour(visible, app, direction);
-    if (!other) return list;
+    if (!other) return { kept: list, items: visible };
+    const from = visible.findIndex(item => item.kept && item.entry === app);
+    const items = visible.slice();
+    items[from] = other;
+    items[from + direction] = visible[from];
+    if (!other.kept) return { kept: list, items: items };
     const index = list.findIndex(row => row.app.toLowerCase() === app.toLowerCase());
-    const target = list.findIndex(row => row.app.toLowerCase() === other.toLowerCase());
-    if (index < 0 || target < 0) return list;
+    const target = list.findIndex(row => row.app.toLowerCase() === other.entry.toLowerCase());
+    if (index < 0 || target < 0) return { kept: list, items: visible };
     const next = list.slice();
     next[index] = list[target];
     next[target] = list[index];
-    return next;
+    return { kept: next, items: items };
 }
 
 // X is measured from the resting row's left edge, including its padding.

@@ -43,6 +43,7 @@ Item {
     readonly property int thickness: inset + plateDepth + margin
     readonly property int iconTop: reversed ? margin + below : inset + above
     readonly property bool motion: Theme.motion.scale > 0
+    readonly property int duration: motion ? Theme.motion.duration[service.settings.speed] : 0
     readonly property int rise: motion && service.settings.grow ? Math.round(iconSize * (service.settings.grownSize - 100) / 100) : 0
     readonly property int hop: motion && service.settings.bounce && Theme.motion.duration.slow > 0 ? Theme.space.lg : 0
     // Keep the window and the resting slots still. Each icon carries its
@@ -50,15 +51,23 @@ Item {
     readonly property int spare: screen && sizes ? Math.max(0, span - 2 * margin - sizes.length - 2 * plate.paintOutset) : 0
     readonly property int room: Math.min(spare, 2 * rise)
     readonly property int length: sizes ? sizes.length + 2 * plate.paintOutset + room : 0
-    readonly property var pose: rise && room && hover.hovered && !dragging && !menu.opened && !gridOpen
-        ? Model.spread(slots, sizes, along(hover.point.position) - (length - sizes.length) / 2, rise, room) : null
+    // Ease only the entry and exit. Motion inside follows the pointer directly.
+    readonly property bool growing: rise > 0 && room > 0 && hover.hovered && !dragging && !menu.opened && !gridOpen
+    property real growthAmount: growing ? 1 : 0
+    Behavior on growthAmount {
+        enabled: dock.duration > 0 && !dock.dragging && !dock.gridOpen
+        NumberAnimation { duration: dock.duration; easing.type: Theme.motion.easing.standard }
+    }
+    readonly property var pose: growthAmount > 0 && rise && room && !dragging && !gridOpen
+        ? Model.spread(slots, sizes, along(hover.point.position) - (length - sizes.length) / 2, rise * growthAmount, room) : null
     readonly property real growth: pose ? pose.extra : 0
     readonly property int leading: allApps || firstDrop ? 1 : 0
     property string draggedKey: ""
     property point dragPoint
     readonly property bool dragging: draggedKey !== ""
+    readonly property int dragIndex: dragging ? service.items.findIndex(item => item.key === draggedKey) : -1
     onVisibleChanged: if (!visible) draggedKey = ""
-    readonly property int dragSlot: dragging && inside(dragPoint) ? slotAt(along(dragPoint)) : -1
+    readonly property int dragSlot: dragging && inside(dragPoint) ? gapAt(along(dragPoint)) : -1
 
     readonly property var presence: Model.presence({
         when: service.settings.when, empty: slots.length === 0,
@@ -67,7 +76,20 @@ Item {
     })
     readonly property bool shown: presence.shown
     readonly property bool strip: presence.strip
+    readonly property bool barEdge: true
     readonly property bool reserve: presence.reserve
+    readonly property bool ownsMotion: true
+    readonly property bool leaving: !shown && opacity > 0 && duration > 0
+    opacity: shown ? 1 : 0
+    Behavior on opacity {
+        enabled: dock.duration > 0
+        NumberAnimation { duration: dock.duration; easing.type: Theme.motion.easing.standard }
+    }
+    transform: Translate {
+        readonly property real travel: (1 - dock.opacity) * dock.thickness * (dock.reversed ? -1 : 1)
+        x: dock.vertical ? travel : 0
+        y: dock.vertical ? 0 : travel
+    }
 
     function itemOf(key) { return service.items.find(item => item.key === key) || null; }
 
@@ -80,7 +102,7 @@ Item {
     }
     function slotAt(at) {
         let i = 0;
-        while (i < service.items.length && service.items[i].kept) {
+        while (i < service.items.length && service.items[i].kind === "app") {
             const item = entries.itemAt(i);
             if (!item || at < row.start + along(item) + iconSize / 2) break;
             i++;
@@ -89,13 +111,27 @@ Item {
     }
     function before(slot) {
         const item = service.items[slot];
-        return item && item.kept ? item.entry : "";
+        return item && item.kind === "app" ? item.key : "";
+    }
+    function gapAt(at) {
+        const stride = iconSize + row.spacing;
+        const first = row.start + leading * stride + iconSize / 2;
+        return Model.dragGap(at - first, stride, service.items.filter(item => item.kind === "app").length);
+    }
+    function dragOffset(index) {
+        if (dragSlot < 0) return 0;
+        const stride = iconSize + row.spacing;
+        if (index < dragIndex && index >= dragSlot) return stride;
+        if (index > dragIndex && index <= dragSlot) return -stride;
+        return 0;
     }
     function finishDrag(point) {
         const item = itemOf(draggedKey);
+        const gap = inside(point) ? gapAt(along(point)) : -1;
+        const anchor = before(gap > dragIndex ? gap + 1 : gap);
         draggedKey = "";
         if (!item) return;
-        if (inside(point)) service.run({ id: "move", entry: item.entry, before: before(slotAt(along(point))) });
+        if (gap >= 0) service.run({ id: "move", key: item.key, before: anchor });
         else if (item.kept) service.run({ id: "remove", entry: item.entry });
     }
     HoverHandler {
@@ -137,6 +173,25 @@ Item {
         y: dock.vertical ? start : depth
         width: dock.vertical ? dock.plateDepth : span
         height: dock.vertical ? span : dock.plateDepth
+    }
+
+    // The gaps and the ends of the row take the same right click with or
+    // without a background. The icons above them take their own clicks.
+    // keyboard-path: Dock settings opens from Settings and the menu takes keys once open
+    MouseArea {
+        x: plate.x
+        y: plate.y
+        width: plate.width
+        height: plate.height
+        acceptedButtons: Qt.RightButton
+        enabled: dock.shown && !dock.dragging && !dock.gridOpen
+        PointerCursor {}
+        onClicked: mouse => {
+            menuPlace.key = "";
+            menuPlace.start = dock.along(mapToItem(dock, mouse.x, mouse.y));
+            menuPlace.span = Theme.divider.thickness;
+            menu.open("pointer");
+        }
     }
 
     // No explicit width or height, so Flow keeps one run in either direction.
@@ -207,9 +262,11 @@ Item {
                 reversed: dock.reversed
                 iconTop: dock.iconTop
                 drawnSize: dock.pose && slot < dock.pose.sizes.length ? Math.round(dock.pose.sizes[slot]) : size
-                offset: dock.draggedKey === modelData ? dock.along(dock.dragPoint) - row.start - dock.along(entry) - size / 2
+                offset: dock.draggedKey === modelData && dock.dragSlot >= 0 ? (dock.dragSlot - index) * (dock.iconSize + row.spacing)
+                    : dock.dragging ? dock.dragOffset(index)
                     : dock.pose && slot < dock.pose.offsets.length ? dock.pose.offsets[slot] : 0
-                lift: dock.draggedKey === modelData ? (iconTop + size / 2 - dock.across(dock.dragPoint)) * (reversed ? -1 : 1) : 0
+                lift: dock.draggedKey === modelData && dock.dragSlot >= 0 ? (iconTop + size / 2 - dock.across(dock.dragPoint)) * (reversed ? -1 : 1) : 0
+                opacity: dock.draggedKey === modelData && dock.dragSlot < 0 && item && item.kept ? 0 : 1
                 hop: dock.hop
                 z: dock.draggedKey === modelData ? 1 : 0
                 room: dock.below
@@ -232,15 +289,14 @@ Item {
         }
     }
 
-    Rectangle {
-        visible: dock.dragSlot >= 0
-        readonly property real start: row.start + (dock.leading + dock.dragSlot) * (dock.iconSize + row.spacing)
-            - (row.spacing + Theme.divider.thickness) / 2
-        width: dock.vertical ? dock.iconSize : Theme.divider.thickness
-        height: dock.vertical ? Theme.divider.thickness : dock.iconSize
-        color: Theme.color.accent
-        x: dock.vertical ? dock.iconTop : start
-        y: dock.vertical ? start : dock.iconTop
+    Label {
+        readonly property var pin: dock.dragIndex < 0 ? null : dock.service.items[dock.dragIndex]
+        visible: dock.dragging && dock.dragSlot < 0 && pin !== null && pin.kept
+        role: "item"
+        text: "Unpin"
+        readonly property real centre: row.start + (dock.leading + dock.dragIndex) * (dock.iconSize + row.spacing) + dock.iconSize / 2
+        x: (dock.vertical ? dock.iconTop + dock.iconSize / 2 : centre) - width / 2
+        y: (dock.vertical ? centre : dock.iconTop + dock.iconSize / 2) - height / 2
     }
 
     // The menu's place is no item's child: an app that quits takes its item
@@ -251,11 +307,11 @@ Item {
         property string key: ""
         readonly property var item: dock.itemOf(key)
         readonly property var groups: item === null || item.kind === "separator" ? []
-            : Model.menu(item, dock.service.items, dock.service.shell.minimize.available)
+            : Model.menu(item, dock.service.items, dock.service.shell.minimize.available, dock.service.clients)
         readonly property var actions: groups.reduce((all, group) => all.concat(group), [])
 
         function action(id) { return actions.find(action => action.id === id) || null; }
-        onActionsChanged: if (actions.length === 0 && menu.opened) menu.close();
+        onActionsChanged: if (key !== "" && actions.length === 0 && menu.opened) menu.close();
 
         // Menu opens below and to the right of this box. At the right
         // or bottom edge the compositor flips it to the other side.
@@ -276,14 +332,40 @@ Item {
             id: menu
             objectName: "dockMenu"
 
+            MenuItem {
+                visible: menuPlace.key === ""
+                text: "Dock settings"
+                iconName: "settings"
+                opensDialog: true
+                onTriggered: dock.service.shell.surfaces.openPage("vgs.dock", "Settings")
+            }
+            MenuDivider { visible: menuPlace.key === "" }
+            MenuItem {
+                visible: menuPlace.key === ""
+                text: "Always show"
+                checked: dock.service.settings.when === "always"
+                onTriggered: dock.service.run({ id: "visibility", when: "always" })
+            }
+            MenuItem {
+                visible: menuPlace.key === ""
+                text: "Hidden"
+                checked: dock.service.settings.when === "edge"
+                onTriggered: dock.service.run({ id: "visibility", when: "edge" })
+            }
+
             Entry { does: "open"; iconName: "plus"; text: "New window" }
-            Entry { does: "keep"; iconName: "pin"; text: "Keep in dock" }
-            Entry { does: "remove"; iconName: "pin-off"; text: "Remove from dock" }
+            Entry {
+                does: "keep"
+                iconName: "pin"
+                text: "Pin to dock"
+                disabledReason: menuPlace.item && menuPlace.item.entry === "" ? "This app needs a launcher to open from the dock." : ""
+            }
+            Entry { does: "remove"; iconName: "pin-off"; text: "Unpin from dock" }
             Entry { does: "left"; iconName: dock.vertical ? "arrow-up" : "arrow-left"; text: dock.vertical ? "Move up" : "Move left" }
             Entry { does: "right"; iconName: dock.vertical ? "arrow-down" : "arrow-right"; text: dock.vertical ? "Move down" : "Move right" }
             MenuDivider { visible: menuPlace.groups.length > 1 }
             Entry { does: "minimize"; iconName: "arrow-down-to-line"; text: "Minimize window" }
-            Entry { does: "bring-back"; iconName: "app-window"; text: "Bring back" }
+            Entry { does: "bring-back"; iconName: "app-window"; text: "Restore window" }
             Entry { does: "close"; iconName: "x"; text: "Close window" }
         }
     }

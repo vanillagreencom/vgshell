@@ -43,6 +43,8 @@ Scope {
         property string edge: "bottom"
         property int along: 1
         property int depth: 1
+        property bool leaving: false
+        property string layerName: "vgs:edge"
         // Mapped past `wanted` while a popup is open, drawing nothing and
         // with an empty mask.
         readonly property bool hiding: hold.held && !wanted
@@ -52,9 +54,9 @@ Scope {
         // `visible` reads `output`, not the window's own screen: Quickshell
         // 0.3.1 emits the window's screenChanged as it maps
         // (ProxyWindowBase::completeWindow), which would re-enter the binding.
-        visible: output !== null && (wanted || hold.held)
+        visible: output !== null && (wanted || leaving || hold.held)
         contentItem.visible: !hiding
-        mask: hiding ? nothing : null
+        mask: hiding || leaving ? nothing : null
         anchors {
             bottom: edge === "bottom"
             left: edge === "left"
@@ -69,7 +71,7 @@ Scope {
         exclusiveZone: 0
         color: "transparent"
         WlrLayershell.layer: WlrLayer.Top
-        WlrLayershell.namespace: "vgs:edge"
+        WlrLayershell.namespace: layerName
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
         Region { id: nothing }
@@ -118,10 +120,22 @@ Scope {
                     readonly property var covers: wanted && !reserving && output !== null
                         ? [{ output: output.name, edge: edge, depth: Math.ceil(depth) }] : []
                     property bool atEdge: false
-                    readonly property bool pointed: stripHover.hovered || hover.hovered
+                    readonly property var barRequest: usable && output !== null && content.strip === true && content.barEdge === true
+                        ? [{ output: output.name, edge: edge }] : []
+                    onBarRequestChanged: if (builtOn !== "") Layers.setBarEdgeRequest(coversKey(), barRequest)
+                    // Only the outer pixel starts a reveal. Once open, the
+                    // free part of the bar carries the pointer to the dock.
+                    readonly property var barPoint: barRequest.length === 0 ? null : Layers.allRows(Layers.barEdgePoints).find(point => {
+                        if (point.output !== output.name || point.edge !== edge) return false;
+                        const span = horizontal ? output.width : output.height;
+                        return Math.abs(point.at - span / 2) < along / 2;
+                    }) || null
+                    readonly property bool pointed: stripHover.hovered || hover.hovered || barPoint !== null
 
                     output: onScreen.modelData
                     wanted: usable && content.shown === true
+                    leaving: usable && !wanted && content.leaving === true
+                    layerName: content !== null && content.ownsMotion === true ? "vgs:" + entry.pluginId.slice(4) : "vgs:edge"
                     edge: content === null ? "bottom" : content.edge
                     along: content === null ? 1 : content.length
                     depth: content === null ? 1 : content.thickness
@@ -146,11 +160,10 @@ Scope {
                         onHoveredChanged: if (hovered) win.atEdge = true
                     }
 
-                    // The one timer, and it runs only while the pointer is
-                    // on the strip.
+                    // The one timer runs only at the strip or the outer pixel.
                     Timer {
                         interval: host.restMs
-                        running: stripHover.hovered && !win.atEdge
+                        running: (stripHover.hovered || (win.barPoint !== null && win.barPoint.outer)) && !win.atEdge
                         onTriggered: win.atEdge = true
                     }
 
@@ -171,6 +184,7 @@ Scope {
                         output: win.output
                         wanted: win.usable && win.content.strip === true && (!win.wanted || stripHover.hovered)
                         edge: win.edge
+                        layerName: win.layerName
                         along: win.along
                         depth: 2
 
@@ -204,6 +218,7 @@ Scope {
                         if (item === null) return;
                         builtOn = name;
                         content = item;
+                        Layers.setBarEdgeRequest(coversKey(), barRequest);
                     }
 
                     function drop() {
@@ -212,6 +227,7 @@ Scope {
                         const name = builtOn;
                         content = null;
                         Layers.setEdgeCovers(coversKey(), []);
+                        Layers.setBarEdgeRequest(coversKey(), []);
                         builtOn = "";
                         Layers.unbuild(entry, name, item);
                     }

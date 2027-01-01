@@ -23,6 +23,7 @@
     "background": true,
     "allApps": true,
     "grow": true,
+    "speed": "normal",
     "grownSize": 120,
     "bounce": true,
     "kept": []
@@ -40,8 +41,13 @@
       { "value": "top", "label": "Top" }
     ] },
     "size": { "type": "number", "label": "Size (px)", "min": 32, "max": 80, "step": 4 },
-    "background": { "type": "boolean", "label": "Background", "description": "Its glass follows the [Glass page](page:vgs.glass)" },
+    "background": { "type": "boolean", "label": "Background", "description": "Show a background behind the icons. Choose its style on the [Glass page](page:vgs.glass)." },
     "allApps": { "type": "boolean", "label": "All apps button" },
+    "speed": { "type": "enum", "label": "Speed", "group": "Motion", "options": [
+      { "value": "slow", "label": "Slow" },
+      { "value": "normal", "label": "Normal" },
+      { "value": "fast", "label": "Fast" }
+    ] },
     "grow": { "type": "boolean", "label": "Icons grow under the pointer", "group": "Motion" },
     "grownSize": { "type": "number", "label": "Grown size", "group": "Motion", "min": 110, "max": 200, "step": 10, "unit": "%",
       "shownWhen": { "setting": "grow", "in": [true] } },
@@ -63,7 +69,7 @@
       { "shortcut": "all-apps", "key": "SUPER+ALT+SPACE" }
     ],
     "layerRules": [
-      { "namespace": "^vgs:edge$", "blur": true, "ignoreAlpha": 0.7 },
+      { "namespace": "^vgs:dock$", "blur": true, "ignoreAlpha": 0.7, "noAnimation": true },
       { "namespace": "^vgs:overlay-glass$", "blur": true, "ignoreAlpha": 0.7 }
     ]
   }

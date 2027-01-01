@@ -55,6 +55,7 @@ function assertCurrentLua(out) {
 
 const service = { schemaVersion: 1, id: "acme.keys", name: "K", version: "1.0.0", author: "a", description: "d", kinds: ["service"], entryPoints: { service: "S.qml" }, capabilities: ["shortcut"] };
 const overlayRule = { namespace: "^vgs:overlay$", blur: true, ignoreAlpha: 0.6 };
+const dockRule = { namespace: "^vgs:dock$", blur: true, ignoreAlpha: 0.7, noAnimation: true };
 const toggle = { shortcut: "toggle", key: "SUPER+SPACE" };
 // The border colours as Theme publishes them, `#aarrggbb`.
 const colours = { accent: "#ff5a3659", border: "#80112233", borderSubtle: "#ff222222", surfaceRaised: "#ff333333", onAccent: "#ff000000", text: "#ffeeeeee" };
@@ -716,6 +717,8 @@ const MANIFESTS = [
     ["binds and a layer rule", { hyprland: { binds: [toggle], layerRules: [overlayRule] } }, null],
     ["a layer rule alone, with no shortcut capability", { capabilities: [], hyprland: { layerRules: [{ namespace: "^vgs:layer$", blur: true }] } }, null],
     ["a rule setting ignoreAlpha alone", { hyprland: { layerRules: [{ namespace: "^vgs:layer$", ignoreAlpha: 0 }] } }, null],
+    ["the dock controls its own motion", { hyprland: { layerRules: [dockRule] } }, null],
+    ["the animation flag needs a boolean", { hyprland: { layerRules: [{ ...dockRule, noAnimation: "yes" }] } }, "hyprland.layerRules.0.noAnimation must be a boolean"],
     ["hyprland not an object", { hyprland: [] }, "hyprland must be an object"],
     ["hyprland with an unknown key", { hyprland: { binds: [toggle], windowRules: [] } }, "hyprland has unknown key \"windowRules\""],
     ["binds not a list", { hyprland: { binds: toggle } }, "hyprland.binds must be a list"],
@@ -2504,6 +2507,12 @@ function verifyAppearanceLayer(layer) {
     }
 }
 verifyAppearanceLayer(load(layerFile));
+{
+    const layer = load(layerFile);
+    same(layer.ruleLine("vgs.dock", dockRule), 'hl.layer_rule({ name = "vgs.dock:dock", match = { namespace = "^vgs:dock$" }, blur = true, ignore_alpha = 0.7, no_anim = true })',
+        "only the dock's layer disables compositor animation");
+    assert.notEqual(layer.ruleKey(dockRule), layer.ruleKey({ ...dockRule, noAnimation: false }));
+}
 function verifyLayerGlass(layer) {
     const input = (enabled, load, permit) => Object.assign({}, theme, { layerGlass: enabled, layerGlassLoad: load, layerGlassPermit: permit, layerGlassUser: "test-user" });
     const render = (enabled, load, permit) => layer.render([], input(enabled, load, permit), "vgs", 1);
@@ -2768,7 +2777,7 @@ const CONTROLS = [
     [logicFile, "rule keys", "if (HYPRLAND_RULE_KEYS.indexOf(ruleKeys[q]) === -1)", "if (false)"],
     [logicFile, "namespace anchored", "var HYPRLAND_NAMESPACE = /^\\^vgs:[a-z][a-z0-9-]*\\$$/;", "var HYPRLAND_NAMESPACE = /vgshell:/;"],
     [logicFile, "namespace once", "if (namespaces.indexOf(rule.namespace) !== -1)", "if (false)"],
-    [logicFile, "rule has an effect", "if (rule.blur === undefined && rule.ignoreAlpha === undefined)", "if (false)"],
+    [logicFile, "rule has an effect", "if (rule.blur === undefined && rule.ignoreAlpha === undefined && rule.noAnimation === undefined)", "if (false)"],
     [logicFile, "blur boolean", "if (rule.blur !== undefined && typeof rule.blur !== \"boolean\")", "if (false)"],
     [logicFile, "ignoreAlpha range", "rule.ignoreAlpha < 0 || rule.ignoreAlpha > 1))", "false))"],
     [logicFile, "appearance object", "if (!isPlainObject(appearance) || Object.keys(appearance).length === 0)", "if (false)"],

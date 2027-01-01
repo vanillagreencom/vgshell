@@ -248,7 +248,7 @@ Item {
                 id: menu
                 MenuItem {
                     iconName: "pin"
-                    text: "Keep in dock"
+                    text: "Pin to dock"
                     onTriggered: root.activate(true)
                 }
             }

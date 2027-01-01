@@ -109,6 +109,7 @@ Item {
 
     function perform(action) {
         switch (action.id) {
+        case "visibility": return shell.configure.set("when", action.when);
         case "open": {
             const entry = DesktopEntries.byId(action.entry);
             if (entry === null) return "refused: entry=" + action.entry + " gone";
@@ -120,13 +121,41 @@ Item {
         case "bring-back": return shell.compositor.reveal([action.address], false);
         case "minimize": return shell.minimize.window(action.address);
         case "close": return shell.compositor.closeWindow(action.address);
-        case "keep": return save(Model.keep(kept, action.entry, action.before));
-        case "move": return save(Model.move(kept, action.entry, action.before));
-        case "left": return save(Model.shift(kept, items, action.entry, -1));
-        case "right": return save(Model.shift(kept, items, action.entry, 1));
+        case "keep": return pin(action.entry, action.before);
+        case "move": return moveApp(action.key, action.before);
+        case "left": return shiftApp(action.entry, -1);
+        case "right": return shiftApp(action.entry, 1);
         case "remove": return shell.configure.set("kept", Model.remove(kept, action.entry));
         }
         throw new Error("dock: action " + JSON.stringify(action.id) + " unknown");
+    }
+
+    function moveApp(key, before) {
+        const row = Model.reorder(items, key, before);
+        const item = row.find(app => app.key === key);
+        if (!item || row === items) return "ok";
+        const reply = item.kept ? save(Model.move(kept, item.entry, Model.pinBefore(row, key))) : "ok";
+        if (reply === "ok") items = row;
+        return reply;
+    }
+
+    function shiftApp(entry, direction) {
+        const change = Model.shift(kept, items, entry, direction);
+        const reply = save(change.kept);
+        if (reply === "ok") items = change.items;
+        return reply;
+    }
+
+    function pin(entry, before) {
+        const key = "app:" + entry;
+        if (before !== undefined && items.some(item => item.key === key && item.kept))
+            return moveApp(key, before);
+        const row = before === undefined ? items : Model.reorder(items, key, before);
+        const anchor = row.some(item => item.key === key) ? Model.pinBefore(row, key)
+            : Model.pinAt(row, before);
+        const reply = save(Model.keep(kept, entry, anchor));
+        if (reply === "ok" && before !== undefined) items = Model.reorder(items, key, before);
+        return reply;
     }
 
     function save(next) {

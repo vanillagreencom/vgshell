@@ -84,6 +84,20 @@ Item {
             onCandidateKeyChanged: invalidateFrame()
             readonly property var covers: observeCovers()
             onCoversChanged: Layers.setBarCovers(observationHost, covers)
+            readonly property string barEdge: anchors.top ? "top" : anchors.bottom ? "bottom" : anchors.left ? "left" : "right"
+            readonly property bool watchEdge: visible && host.screenPresent && Layers.allRows(Layers.barEdgeRequests)
+                .some(row => row.output === host.screen.name && row.edge === barEdge)
+            readonly property var edgePoint: {
+                if (!watchEdge || !around.containsMouse || barPress.active) return [];
+                const point = around.mapToItem(contentItem, around.mouseX, around.mouseY);
+                const horizontal = barEdge === "top" || barEdge === "bottom";
+                const depth = horizontal ? point.y : point.x;
+                const extent = horizontal ? height : width;
+                if (!contentItem.contains(point) || pluginAt(slot.instance, point) !== null) return [];
+                const outer = Math.floor(depth) === (barEdge === "top" || barEdge === "left" ? 0 : extent - 1);
+                return [{ output: host.screen.name, edge: barEdge, at: horizontal ? point.x : point.y, outer: outer }];
+            }
+            onEdgePointChanged: Layers.setBarEdgePoint(observationHost, edgePoint)
             onVisibleChanged: widgetSetChanged()
             onBackingWindowVisibleChanged: widgetSetChanged()
             onScreenChanged: widgetSetChanged()
@@ -103,6 +117,7 @@ Item {
                 PopupGrab.removeBar(barWindow);
                 invalidateFrame();
                 Layers.setBarCovers(observationHost, []);
+                Layers.setBarEdgePoint(observationHost, []);
             }
 
             function invalidateFrame() {
@@ -306,6 +321,7 @@ Item {
                 // release to the exclusive grabber first
                 // (deliverUpdatedPoints).
                 PointHandler {
+                    id: barPress
                     property string plugin: "none"
                     acceptedButtons: Qt.AllButtons
                     onActiveChanged: {

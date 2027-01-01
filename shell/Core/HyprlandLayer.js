@@ -1661,7 +1661,8 @@ function padSweepLines() {
 // A layer rule as data: its namespace and effects, which two plugins
 // declaring the same rule share.
 function ruleKey(rule) {
-    return JSON.stringify([rule.namespace, rule.blur === undefined ? null : rule.blur, rule.ignoreAlpha === undefined ? null : rule.ignoreAlpha]);
+    return JSON.stringify([rule.namespace, rule.blur === undefined ? null : rule.blur, rule.ignoreAlpha === undefined ? null : rule.ignoreAlpha,
+        rule.noAnimation === undefined ? null : rule.noAnimation]);
 }
 
 function ruleLine(id, rule) {
@@ -1669,6 +1670,7 @@ function ruleLine(id, rule) {
     var fields = ["name = \"" + name + "\"", "match = { namespace = \"" + rule.namespace + "\" }"];
     if (rule.blur !== undefined) fields.push("blur = " + (rule.blur ? "true" : "false"));
     if (rule.ignoreAlpha !== undefined) fields.push("ignore_alpha = " + String(rule.ignoreAlpha));
+    if (rule.noAnimation !== undefined) fields.push("no_anim = " + (rule.noAnimation ? "true" : "false"));
     return "hl.layer_rule({ " + fields.join(", ") + " })";
 }
 

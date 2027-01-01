@@ -394,7 +394,7 @@ var SECRET_REASONS = ["undeclared", "disabled", "unlisted", "not-offered", "valu
 // compositor's Lua.
 var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "pads", "monitors", "permissions", "shadows", "textKeyboard"];
 var HYPRLAND_BIND_KEYS = ["shortcut", "key", "hold", "tap", "info"];
-var HYPRLAND_RULE_KEYS = ["namespace", "blur", "ignoreAlpha"];
+var HYPRLAND_RULE_KEYS = ["namespace", "blur", "ignoreAlpha", "noAnimation"];
 // A layer rule matches one core host's namespace, anchored: `^vgs:<name>$`.
 var HYPRLAND_NAMESPACE = /^\^vgs:[a-z][a-z0-9-]*\$$/;
 var HYPRLAND_APPEARANCE_GROUPS = HyprlandLayer.APPEARANCE_GROUPS;
@@ -2644,8 +2644,10 @@ function hyprlandError(hyprland, capabilities, schema) {
         if (namespaces.indexOf(rule.namespace) !== -1)
             return where + ".namespace " + rule.namespace + " has a rule already";
         namespaces.push(rule.namespace);
-        if (rule.blur === undefined && rule.ignoreAlpha === undefined)
+        if (rule.blur === undefined && rule.ignoreAlpha === undefined && rule.noAnimation === undefined)
             return where + " sets neither blur nor ignoreAlpha";
+        if (rule.noAnimation !== undefined && typeof rule.noAnimation !== "boolean")
+            return where + ".noAnimation must be a boolean";
         if (rule.blur !== undefined && typeof rule.blur !== "boolean")
             return where + ".blur must be a boolean";
         if (rule.ignoreAlpha !== undefined && (typeof rule.ignoreAlpha !== "number" || !isFinite(rule.ignoreAlpha) || rule.ignoreAlpha < 0 || rule.ignoreAlpha > 1))
