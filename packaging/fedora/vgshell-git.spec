@@ -89,6 +89,7 @@ Recommends:     cronie
 Recommends:     ddcutil
 Recommends:     libcap
 Recommends:     polkit
+Recommends:     passt
 Recommends:     tailscale
 Recommends:     openssh-clients
 Recommends:     nm-connection-editor

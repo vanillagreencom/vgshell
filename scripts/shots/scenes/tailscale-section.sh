@@ -73,6 +73,8 @@ tailscale_section_shots() { # MODE DIR
     type_keys -k Escape || fail "closing the gateway menu failed"
   fi
 
+  if [[ -f $dir/original-helper ]]; then tailscale_second_shots window "$mode" "$dir"; fi
+
   device_reply tailscale 0 "$(<"$(tailscale_fixture logged-out.json)")" status --json
   device_reply tailscale 0 "$(<"$(tailscale_fixture accounts-signed-out.json)")" switch --list --json
   expect "the section reads signed out" ok ipc vgs.tailscale invoke refresh ""
@@ -120,6 +122,11 @@ TSSECTION
   device_reply tailscale 0 "$(id -un)" get operator
   device_reply systemctl 0 "" is-active --quiet tailscaled.service
   device_reply systemctl 0 loaded show --property=LoadState --value tailscaled.service
+  device_reply systemctl 0 $'LoadState=not-found\nActiveState=inactive' --user show \
+    --property=LoadState,ActiveState,InvocationID,ControlGroup,ExecStart,PartOf,Transient,Triggers vgs-tailscale-second.service
+  if [[ $repo == "$sandbox/repo" && -f $repo/shell/plugins/vgs.tailscale/bin/second-network ]]; then
+    tailscale_second_fixture "$dir" || { fail "the second network fixture could not be installed"; return; }
+  fi
   shots_baseline_safety expect "the section shots resolve system steps in the fakes' tree" prefixed devices_system_tree
   ln -sfn -- "$shim/tailscale" "$link"
   expect "Tailscale enables for its section shots" ok ipc shell setPluginEnabled vgs.tailscale true
@@ -142,6 +149,7 @@ TSSECTION
   mv -- "$dir/hidden-tailscale" "$shim/tailscale"
   expect "System closes after the section shots" ok ipc shell hide window vgs.system
   tailscale_shot_finish
+  if [[ -f $dir/original-helper ]]; then tailscale_second_restore "$dir"; fi
   device_reply_clear systemctl
   tree_rescan "the section shots release their system-step fixtures"
 }

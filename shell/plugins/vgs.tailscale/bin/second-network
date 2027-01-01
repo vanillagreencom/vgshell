@@ -1,0 +1,591 @@
+#!/usr/bin/python3 -I
+"""Start the isolated network from the plugin's private unit directory."""
+import base64
+import fcntl
+import hashlib
+import http.client
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import resource
+import secrets
+import select
+import shlex
+import shutil
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import time
+
+# pasta 2026_12_23.4f22a85, conf.c and pasta.c. Use an explicit child,
+# and disable every mapping and forwarding direction, including auto.
+PASTA = shutil.which("pasta")
+DAEMON = shutil.which("tailscaled")
+NAMESPACES = ("net", "user", "pid", "mnt", "uts")
+HOSTNAME = "vgs-second"
+OPTIONS = (
+    "--foreground", "--quiet", "--config-net", "--hostname", HOSTNAME,
+    "--no-map-gw", "--map-host-loopback", "none", "--map-guest-addr", "none",
+    "--no-splice", "--no-dhcp", "--no-dhcpv6", "--no-ra",
+    "-t", "none", "-u", "none", "-T", "none", "-U", "none",
+)
+# Tailscale v1.106.6 ipn/conf.go. Locked would also prevent logout.
+CONFIG = b"""{
+  "Version": "alpha0",
+  "Locked": false,
+  "ShieldsUp": true,
+  "acceptDNS": false,
+  "acceptRoutes": false,
+  "exitNode": "",
+  "allowLANWhileUsingExitNode": false,
+  "AdvertiseRoutes": [],
+  "AdvertiseExitNode": false,
+  "AdvertiseServices": [],
+  "RunSSHServer": false,
+  "RunWebClient": false,
+  "RemoteConfig": false
+}
+"""
+
+
+def private(path, mode):
+    info = path.lstat()
+    if info.st_uid != os.getuid() or info.st_mode != mode:
+        raise SystemExit(1)
+    if stat.S_ISREG(mode) and info.st_nlink != 1:
+        raise SystemExit(1)
+
+
+def namespaces():
+    return [os.readlink("/proc/self/ns/" + name) for name in NAMESPACES]
+
+
+def socket_path():
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    if not runtime.is_absolute() or runtime.resolve(strict=True) != runtime:
+        raise SystemExit(1)
+    private(runtime, stat.S_IFDIR | 0o700)
+    path = runtime / "vgs-second" / "daemon.sock"
+    # Linux include/uapi/linux/un.h reserves 108 bytes including the NUL.
+    if len(os.fsencode(path)) >= 108:
+        raise SystemExit(1)
+    return path
+
+
+def tool_path(*tools):
+    # Resolve the caller's installed commands before entering systemd.
+    # Pass only their absolute directories, even on NixOS.
+    directories = []
+    for tool in tools:
+        if not tool or not Path(tool).is_absolute() or not Path(tool).is_file() or not os.access(tool, os.X_OK):
+            raise ValueError
+        directories.append(str(Path(tool).parent))
+    return ":".join(dict.fromkeys(directories))
+
+
+def start(root):
+    if not root.is_absolute() or root.resolve(strict=True) != root:
+        raise SystemExit(1)
+    private(root, stat.S_IFDIR | 0o700)
+    socket_path().parent.mkdir(mode=0o700, exist_ok=True)
+    private(socket_path().parent, stat.S_IFDIR | 0o700)
+    os.chdir(root)
+    config = Path("alpha0.json")
+    if not config.exists():
+        with config.open("xb") as stream:
+            stream.write(CONFIG)
+    child = [str(Path(__file__).resolve(strict=True)), "child", *namespaces()]
+    env = {"PATH": tool_path(DAEMON), "HOME": str(root), "XDG_RUNTIME_DIR": os.environ["XDG_RUNTIME_DIR"]}
+    os.execve(PASTA, [PASTA, *OPTIONS, "--", *child], env)
+
+
+def child(parent):
+    # pasta.c warns on a failed proc mount or hostname change. Refuse
+    # before tailscaled can read an existing profile and log in.
+    current = namespaces()
+    if len(parent) != len(current) or any(a == b for a, b in zip(parent, current)):
+        raise SystemExit(1)
+    if os.getpid() != 2 or os.readlink("/proc/self") != "2":
+        raise SystemExit(1)
+    if os.readlink("/proc/1/ns/pid") != current[2] or os.uname().nodename != HOSTNAME:
+        raise SystemExit(1)
+    if any(os.path.exists("/proc/self/fd/" + fd) for fd in os.listdir("/proc/self/fd") if int(fd) > 2):
+        raise SystemExit(1)
+    private(Path.cwd(), stat.S_IFDIR | 0o700)
+    config = Path("alpha0.json")
+    private(config, stat.S_IFREG | 0o600)
+    if config.read_bytes() != CONFIG:
+        raise SystemExit(1)
+    state = Path("state")
+    if state.exists() or state.is_symlink():
+        private(state, stat.S_IFREG | 0o600)
+    socket = socket_path()
+    private(socket.parent, stat.S_IFDIR | 0o700)
+    if os.path.lexists(socket):
+        raise SystemExit(1)
+    # Tailscale v1.106.6 cmd/tailscaled/tailscaled.go and
+    # ipn/ipnlocal/local.go (TS_USE_CACHED_NETMAP).
+    root = os.getcwd()
+    env = {
+        "PATH": tool_path(DAEMON), "HOME": root, "TMPDIR": root,
+        "TS_LOGS_DIR": root, "TS_USE_CACHED_NETMAP": "false",
+    }
+    os.execve(DAEMON, [
+        DAEMON, "--tun=userspace-networking", "--port=0", "--no-logs-no-support",
+        "--state=" + str(state.absolute()), "--statedir=" + root,
+        "--socket=" + str(socket), "--config=" + str(config.absolute()),
+    ], env)
+
+
+UNIT = "vgs-tailscale-second.service"
+TIMER = "vgs-tailscale-expiry.timer"
+EXPIRY = "vgs-tailscale-expiry.service"
+SESSION = "graphical-session.target"
+SCRIPT = Path(__file__).resolve()
+TICKET = "vgs-second-[0-9a-f]{32}\\.invalid"
+VPN_FILES = tuple(map(Path, (
+    "/usr/local/bin/vgs-kill-switch", "/var/lib/vgshell/system/vpn-kill-switch",
+    "/var/lib/vgshell/kill-switch", "/etc/systemd/system/vgs-kill-switch.service",
+    "/run/vgs-kill-switch.sock",
+)))
+
+
+def run(*args):
+    return subprocess.check_output(args, timeout=5, stderr=subprocess.DEVNULL, text=True).strip()
+
+
+def vpn():
+    # D129 kernel_status: only complete, healthy readings permit a launch.
+    # vgshell-system writes the setup record before installing the helper
+    # and removes it last. A partial installation is unreadable, never off.
+    try:
+        for path in VPN_FILES:
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if path != VPN_FILES[0] or not stat.S_ISREG(info.st_mode):
+                return "unknown"
+            break
+        else:
+            return "off"
+        line = run(str(VPN_FILES[0]), "status")
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    if line == "state=off reason=disarmed blocked=0 tunnel= profile= peers=":
+        return "off"
+    match = re.fullmatch(
+        r"state=(passing|holding) reason=tunnel-(up|down) blocked=[0-9]{1,20} "
+        r"tunnel=[a-zA-Z0-9_.-]{1,15} profile=[a-fA-F0-9-]{36} peers=\S*", line)
+    if match and match.groups() in (("passing", "up"), ("holding", "down")):
+        return match[1]
+    return "unknown"
+
+
+def login_url(url):
+    # Tailscale cmd/tailscale/cli/up.go's AuthURL field only.
+    return isinstance(url, str) and re.fullmatch(r"https://login\.tailscale\.com/a/[a-zA-Z0-9_-]{1,128}", url)
+
+
+def upgraded(status, headers):
+    return (status == 101 and headers.get("Upgrade") == "ts-dial"
+            and headers.get("Connection") == "upgrade" and "Dial-Self" not in headers)
+
+
+def storage():
+    root = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    if not root.is_absolute():
+        raise ValueError
+    return root / "vgshell" / "tailscale-second"
+
+
+def runtime():
+    path = socket_path().parent
+    path.mkdir(mode=0o700, exist_ok=True)
+    private(path, stat.S_IFDIR | 0o700)
+    return path
+
+
+def control(*args):
+    return run("systemctl", "--user", *args)
+
+
+def properties(name):
+    raw = control("show", "--property=LoadState,ActiveState,InvocationID,ControlGroup,ExecStart,PartOf,Transient,Triggers", name)
+    props = dict(line.split("=", 1) for line in raw.splitlines())
+    if props["LoadState"] == "not-found" and props["ActiveState"] == "inactive":
+        return None
+    if props["LoadState"] != "loaded" or props["Transient"] != "yes" or props["PartOf"] != SESSION:
+        raise ValueError
+    return props
+
+
+def owns_command(props, command):
+    # systemctl-show.c prints each ExecStart record as { path=… ; argv[]=… ; … }.
+    argv = f"{{ path={SCRIPT} ; argv[]={SCRIPT} {command} ; "
+    return props["ExecStart"].startswith(argv) and props["ExecStart"].count("{ path=") == 1
+
+
+def unit():
+    # The unit is the owner across shell restarts. Require the exact start
+    # command and bind the private socket to its current invocation.
+    props = properties(UNIT)
+    if props is None:
+        return None
+    if (props["ActiveState"] != "active" or not owns_command(props, "start " + str(storage()))
+            or not props["ControlGroup"].endswith("/" + UNIT)
+            or not re.fullmatch("[0-9a-f]{32}", props["InvocationID"])):
+        raise ValueError
+    return props
+
+
+def api(owner, endpoint, post=False, headers=None):
+    # Tailscale v1.106.6 ipn/localapi/localapi.go. Only the dedicated socket
+    # can answer. No DNS, HTTP redirects, proxy variables or default socket.
+    path = socket_path()
+    # safesocket/unixsocket.go chmods Linux sockets to 0666. The existing
+    # private directory and SO_PEERCRED are the access checks.
+    private(path.parent, stat.S_IFDIR | 0o700)
+    if not path.is_socket() or path.is_symlink() or path.lstat().st_uid != os.getuid():
+        raise ValueError
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(4)
+        conn.connect(str(path))
+        pid, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if uid != os.getuid() or Path(f"/proc/{pid}/cgroup").read_text().strip() != "0::" + owner["ControlGroup"]:
+            raise ValueError
+        request = http.client.HTTPConnection("local-tailscaled.sock")
+        request.sock = conn
+        request.request("POST" if post else "GET", "/localapi/v0/" + endpoint, headers=headers or {})
+        reply = request.getresponse()
+        if headers:
+            if not upgraded(reply.status, reply.headers):
+                raise ValueError
+            relay(conn, reply)
+            return
+        if reply.status != (204 if post else 200):
+            raise ValueError
+        if not post:
+            return json.loads(reply.read(4 * 1024 * 1024))
+
+
+def live(owner):
+    status = api(owner, "status")
+    prefs = api(owner, "prefs")
+    if (status.get("TUN") is not False or prefs.get("ShieldsUp") is not True
+            or any(prefs.get(k) for k in ("CorpDNS", "RouteAll", "ExitNodeIP", "ExitNodeID",
+                "RunSSH", "RunWebClient", "RemoteConfig", "AdvertiseRoutes", "AdvertiseServices"))):
+        raise ValueError
+    return status
+
+
+def view():
+    owner = unit()
+    if not owner:
+        return {"state": "saved" if (storage() / "state").exists() else "off"}
+    status = live(owner)
+    if status["BackendState"] in ("Starting", "NeedsLogin", "NeedsMachineAuth"):
+        return {"state": "waiting"}
+    if status["BackendState"] != "Running":
+        return {"state": "failed"}
+    peers = []
+    for peer in (status.get("Peer") or {}).values():
+        peers.append({k: peer.get(k) for k in ("ID", "DNSName", "HostName", "OS", "Online", "TailscaleIPs", "Tags")})
+        if len(peers) == 40:
+            break
+    return {"state": "running", "vpn": vpn(), "network": status["CurrentTailnet"]["Name"], "peers": peers}
+
+
+def stop_loaded(name):
+    props = properties(name)
+    if props is None:
+        return
+    if name == TIMER:
+        if props.get("Triggers") != EXPIRY:
+            raise ValueError
+        pending = runtime() / "pending"
+        private(pending, stat.S_IFREG | 0o600)
+        token = pending.read_text()
+        expiry = properties(EXPIRY)
+        if (not re.fullmatch("[0-9a-f]{32}", token)
+                or not expiry or not owns_command(expiry, "expire " + token)):
+            raise ValueError
+    elif name != UNIT or not owns_command(props, "start " + str(storage())):
+        raise ValueError
+    control("stop", name)
+
+
+def stop():
+    # A fired timer can outlive its worker. Invalidate its token even if
+    # it could not be stopped. Never stop an unidentified unit by name.
+    try:
+        stop_loaded(TIMER)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        pass
+    stop_loaded(UNIT)
+    if unit() is not None:
+        raise ValueError
+    for name in ("pending", "ticket"):
+        (runtime() / name).unlink(missing_ok=True)
+
+
+def connect():
+    if vpn() not in ("off", "passing"):
+        return {"state": "blocked"}
+    if unit() is not None:
+        return view()
+    path = tool_path(PASTA, DAEMON)
+    if control("is-active", SESSION) != "active":
+        raise ValueError
+    root = storage()
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    private(root, stat.S_IFDIR | 0o700)
+    pending = runtime() / "pending"
+    stop_loaded(TIMER)
+    token = secrets.token_hex(16)
+    pending.unlink(missing_ok=True)
+    pending.write_text(token)
+    # systemd-run(1): a transient monotonic timer outlives the shell.
+    # Its token prevents an earlier expiry from stopping a new connection.
+    common = ("systemd-run", "--user", "--quiet", "--collect", "--property=PartOf=" + SESSION,
+              "--setenv=XDG_RUNTIME_DIR=" + os.environ["XDG_RUNTIME_DIR"],
+              "--setenv=XDG_STATE_HOME=" + str(root.parent.parent))
+    run(*common, "--unit=" + TIMER.removesuffix(".timer"), "--on-active=5min",
+        "--timer-property=RemainAfterElapse=no",
+        "--timer-property=PartOf=" + SESSION, "--", SCRIPT, "expire", token)
+    try:
+        run(*common, "--unit=" + UNIT, "--service-type=exec", "--property=Restart=no",
+            "--property=KillMode=control-group", "--property=StandardOutput=null",
+            "--property=StandardError=null", "--setenv=PATH=" + path,
+            "--", SCRIPT, "start", root)
+        owner = unit()
+        for _ in range(50):
+            if socket_path().is_socket():
+                break
+            time.sleep(0.1)
+        status = live(owner)
+        for _ in range(20):
+            if status["BackendState"] != "Starting":
+                break
+            time.sleep(0.1)
+            status = live(owner)
+        if status["BackendState"] == "NeedsLogin":
+            api(owner, "login-interactive", True)
+            for _ in range(50):
+                status = live(owner)
+                if login_url(status.get("AuthURL")):
+                    return {"state": "waiting", "url": status["AuthURL"]}
+                if status["BackendState"] == "Running":
+                    break
+                time.sleep(0.1)
+            else:
+                raise ValueError
+        result = view()
+        if result["state"] == "failed":
+            raise ValueError
+        return result
+    except Exception:
+        stop()
+        raise
+
+
+def expire(token):
+    pending = runtime() / "pending"
+    if not pending.exists() or pending.read_text() != token:
+        return
+    try:
+        if live(unit())["BackendState"] == "Running":
+            pending.unlink()
+            return
+    except Exception:
+        pass
+    stop()
+
+
+def confirmed(owner):
+    # ipn/store/stores.go serializes byte slices as base64. A 204 alone
+    # can be a no-op without a key. Match the active persisted profile.
+    if not owner:
+        return False
+    path = storage() / "state"
+    private(path, stat.S_IFREG | 0o600)
+    data = json.loads(path.read_bytes())
+    profile = base64.b64decode(data["_current-profile"], validate=True).decode()
+    saved = json.loads(base64.b64decode(data[profile], validate=True))["Config"]
+    live_id = api(owner, "status")["Self"]["ID"]
+    key = saved["PrivateNodeKey"]
+    if (not live_id or saved["NodeID"] != live_id
+            or not re.fullmatch("privkey:[a-f0-9]{64}", key) or key == "privkey:" + "0" * 64):
+        return False
+    api(owner, "logout", True)
+    return True
+
+
+def remove():
+    signed_out = False
+    try:
+        signed_out = confirmed(unit())
+    except Exception:
+        pass
+    stop()
+    root = storage()
+    if root.exists():
+        private(root, stat.S_IFDIR | 0o700)
+        # Validate the entire tree before unlinking any part of it.
+        allowed = {"alpha0.json", "state", "known_hosts", "tailscaled.log.conf",
+                   "derpmap.cached.json", "dns-cache"}
+        for entry in root.iterdir():
+            if entry.name not in allowed:
+                raise ValueError
+            private(entry, stat.S_IFDIR | 0o700 if entry.name == "dns-cache" else stat.S_IFREG | 0o600)
+        for path in sorted(root.rglob("*"), reverse=True):
+            if path.is_dir() and not path.is_symlink():
+                private(path, stat.S_IFDIR | 0o700)
+                path.rmdir()
+            else:
+                private(path, stat.S_IFREG | 0o600)
+                path.unlink()
+        root.rmdir()
+    return {"state": "removed" if signed_out else "unconfirmed"}
+
+
+def target(peer_id):
+    if vpn() not in ("off", "passing"):
+        raise ValueError
+    owner = unit()
+    status = live(owner)
+    if status["BackendState"] != "Running":
+        raise ValueError
+    peer, = [p for p in status["Peer"].values() if p["ID"] == peer_id]
+    ip = ipaddress.ip_address(peer["TailscaleIPs"][0])
+    if ip not in ipaddress.ip_network("100.64.0.0/10") and ip not in ipaddress.ip_network("fd7a:115c:a1e0::/48"):
+        raise ValueError
+    identity = [status["CurrentTailnet"]["Name"], peer_id]
+    alias = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    return [owner["InvocationID"], alias, peer_id, str(ip)]
+
+
+def launch(peer_id):
+    record = target(peer_id)
+    handle = "vgs-second-" + secrets.token_hex(16) + ".invalid"
+    ticket = runtime() / "ticket"
+    ticket.unlink(missing_ok=True)
+    ticket.write_text(json.dumps([handle, time.monotonic(), record]))
+    return {"handle": handle}
+
+
+def ticket_for(handle, consume):
+    path = runtime() / "ticket"
+    private(path, stat.S_IFREG | 0o600)
+    saved, issued, record = json.loads(path.read_text())
+    if saved != handle or not 0 <= time.monotonic() - issued <= 60:
+        raise ValueError
+    if consume:
+        path.unlink()
+    if target(record[2]) != record:
+        raise ValueError
+    return record
+
+
+def terminal(handle):
+    _, alias, _, _ = ticket_for(handle, False)
+    known = storage() / "known_hosts"
+    if not known.exists():
+        known.touch(mode=0o600, exist_ok=False)
+    private(known, stat.S_IFREG | 0o600)
+    if "%" in str(SCRIPT) or "%" in str(known):
+        raise ValueError
+    proxy = shlex.join([str(SCRIPT), "proxy", handle])
+    os.execvp("ssh", ["ssh", "-F", "/dev/null", "-o", "ProxyCommand=" + proxy,
+        "-o", "HostKeyAlias=" + alias, "-o", "UserKnownHostsFile=" + str(known),
+        "-o", "GlobalKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=ask",
+        "-o", "CheckHostIP=no", "-o", "UpdateHostKeys=no", "-o", "ClearAllForwardings=yes",
+        "-o", "ForwardAgent=no", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+        "--", handle])
+
+
+def proxy(record):
+    invocation, _, _, address = record
+    owner = unit()
+    if owner["InvocationID"] != invocation:
+        raise ValueError
+    api(owner, "dial", True, {"Connection": "upgrade", "Upgrade": "ts-dial",
+        "Dial-Network": "tcp", "Dial-Host": address, "Dial-Port": "22"})
+
+
+def relay(conn, reply):
+    # Preserve any initial SSH bytes buffered with the HTTP 101 header.
+    conn.setblocking(False)
+    initial = reply.fp.peek(65536)
+    conn.settimeout(None)
+    while True:
+        ready = [conn] if initial else select.select([0, conn], [], [])[0]
+        initial = b""
+        if conn in ready:
+            chunk = reply.fp.read1(65536)
+            if not chunk:
+                return
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+        if 0 in ready:
+            chunk = os.read(0, 65536)
+            if not chunk:
+                return
+            conn.sendall(chunk)
+
+
+def action(args):
+    if args == ["read"]:
+        return view()
+    if args == ["connect"]:
+        return connect()
+    if args == ["remove"]:
+        return remove()
+    if args == ["cancel"]:
+        stop()
+        return {"state": "saved"}
+    if args == ["launch"]:
+        return launch(sys.stdin.readline(256).strip())
+    if len(args) == 2 and args[0] == "expire":
+        return expire(args[1])
+    if len(args) == 2 and re.fullmatch(TICKET, args[1]):
+        if args[0] == "terminal":
+            return terminal(args[1])
+        if args[0] == "proxy":
+            return ticket_for(args[1], True)
+    raise ValueError
+
+
+def main():
+    os.umask(0o077)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    args = sys.argv[1:]
+    if args[:1] in (["start"], ["child"]):
+        with open("/dev/null", "r+b", buffering=0) as null:
+            for fd in range(3):
+                os.dup2(null.fileno(), fd)
+        if len(args) == 2 and args[0] == "start":
+            start(Path(args[1]))
+        elif args[0] == "child":
+            child(args[1:])
+        raise SystemExit(1)
+    # The unit, expiry, and terminal share one lock. Never keep it across
+    # an SSH session or the proxy would block Remove.
+    with (runtime() / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        result = action(args)
+    if args[:1] == ["proxy"]:
+        proxy(result)
+    elif result is not None:
+        print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        raise SystemExit(1) from None

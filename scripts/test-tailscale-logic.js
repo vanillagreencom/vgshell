@@ -9,6 +9,7 @@
 // made up. Every mutation changes production behavior; the suite must
 // turn red on it.
 // loads: scripts/fixtures/tailscale/* -- the cases name their fixtures
+// loads: shell/plugins/vgs.tailscale/bin/second-network -- the test runs the plugin helper
 "use strict";
 const fs = require("fs");
 const os = require("os");
@@ -711,6 +712,214 @@ function openerPrivacy(service) {
 openerPrivacy(serviceSource);
 loginStop(serviceSource);
 suite(load(file, commons));
+// Evaluate the helper binding as two shell snapshots with one installed tree.
+const helper = /readonly property string secondHelper: (.+)/.exec(serviceSource)[1];
+const installed = path.resolve(__dirname, "../shell");
+for (const snapshot of ["old", "new"]) {
+    const resolved = new Function("Quickshell", "Qt", "return " + helper)(
+        { shellDir: installed }, { resolvedUrl: relative => "file:///snapshots/" + snapshot + "/" + relative });
+    assert.equal(resolved, path.join(installed, "plugins/vgs.tailscale/bin/second-network"));
+}
+const second = load(file, commons);
+const secondView = plain(second.secondView({ state: "running", vpn: "passing", network: "other.example",
+    peers: [{ ID: "nA", DNSName: "desk.other.example.", OS: "linux", Online: true }] }));
+assert.equal(secondView.rows[0].secondary, "other.example");
+assert.equal(secondView.rows[0].dnsName, "desk.other.example");
+assert.equal(secondView.rows[0].connects, true);
+assert.equal(secondView.rows[0].starred, false);
+assert.equal(second.secondView({ state: "running", vpn: "unknown", network: "other.example",
+    peers: [{ ID: "nA", DNSName: "desk.other.example.", OS: "linux" }] }).rows[0].connects, false);
+assert.equal(second.secondView({ state: "removed" }).rows.length, 0);
+assert.equal(second.secondView({ state: "unknown", url: "https://login.tailscale.com/a/123" }).url, undefined);
+assert.equal(second.secondView({ state: "running", peers: [] }).rows.length, 0);
+assert.equal(second.secondPoll(0, false), false);
+assert.equal(second.secondPoll(1, false), true);
+assert.equal(second.secondPoll(1, true), false);
+// No production process or network. The fixed service and LocalAPI edges
+// are replaced before the driver sees the synthetic account.
+execFileSync("/usr/bin/python3", ["-I", "-B", "-c", String.raw`
+import importlib.machinery, json, os, pathlib, tempfile, sys
+from unittest.mock import Mock
+with tempfile.TemporaryDirectory(dir=os.environ["XDG_RUNTIME_DIR"]) as scratch:
+    for tool in ("pasta", "tailscaled"):
+        stub = pathlib.Path(scratch) / tool
+        stub.write_text("#!/bin/sh\nexit 1\n")
+        stub.chmod(0o700)
+    os.environ["PATH"] = scratch
+    d = importlib.machinery.SourceFileLoader("second", sys.argv[1]).load_module()
+    assert d.PASTA == scratch + "/pasta" and d.DAEMON == scratch + "/tailscaled"
+    os.environ["XDG_RUNTIME_DIR"] = os.environ["XDG_STATE_HOME"] = scratch
+    os.umask(0o077)
+    d.run = Mock()
+    d.VPN_FILES = [pathlib.Path(scratch) / name for name in ("helper", "record", "cache", "unit")]
+    d.run.side_effect = FileNotFoundError
+    assert d.vpn() == "off" and not d.run.called
+    d.VPN_FILES[1].touch()
+    assert d.vpn() == "unknown" and not d.run.called
+    d.VPN_FILES[0].touch()
+    assert d.vpn() == "unknown" and d.run.called
+    d.run.side_effect = None
+    for line, expected in [
+        ("state=off reason=disarmed blocked=0 tunnel= profile= peers=", "off"),
+        ("state=off reason=rule-missing blocked=0 tunnel= profile= peers=", "unknown"),
+        ("state=passing reason=tunnel-up blocked=4 tunnel=wg0 profile=11111111-1111-1111-1111-111111111111 peers=", "passing"),
+        ("state=holding reason=tunnel-down blocked=0 tunnel=wg0 profile=11111111-1111-1111-1111-111111111111 peers=", "holding"),
+        ("state=passing reason=portal-open blocked=1 tunnel=wg0 profile=11111111-1111-1111-1111-111111111111 peers=", "unknown"),
+        ("state=passing reason=tunnel-up", "unknown"),
+        ("", "unknown"),
+    ]:
+        d.run.return_value = line
+        assert d.vpn() == expected
+    d.run.reset_mock()
+    d.run.return_value = "state=off reason=rule-missing blocked=0 tunnel= profile= peers="
+    assert d.connect()["state"] == "blocked"
+    assert all("systemd-run" not in str(call) for call in d.run.call_args_list)
+    for url in ("http://login.tailscale.com/a/abc", "https://login.tailscale.com.evil/a/abc",
+                "https://login.tailscale.com/a/abc?next=x", "https://login.tailscale.com/a/abc\n"):
+        assert not d.login_url(url)
+    assert d.login_url("https://login.tailscale.com/a/0123456789abcdef")
+    for status, headers, ok in [
+        (101, {"Upgrade": "ts-dial", "Connection": "upgrade"}, True),
+        (200, {"Dial-Self": "true"}, False), (302, {}, False),
+        (101, {"Upgrade": "other", "Connection": "upgrade"}, False),
+        (101, {"Upgrade": "ts-dial", "Connection": "upgrade", "Dial-Self": "true"}, False),
+    ]:
+        assert d.upgraded(status, headers) == ok
+    d.vpn = Mock(return_value="off")
+    owner = {"InvocationID": "a" * 32, "ControlGroup": "/user/" + d.UNIT}
+    missing = "LoadState=not-found\nActiveState=inactive"
+    sysunit = "\n".join(["LoadState=loaded", "Transient=yes", "ActiveState=active", "PartOf=" + d.SESSION,
+        "ControlGroup=" + owner["ControlGroup"], "InvocationID=" + owner["InvocationID"],
+        "ExecStart={ path=" + str(d.SCRIPT) + " ; argv[]=" + str(d.SCRIPT) + " start " + str(d.storage()) + " ; ignore_errors=no }"])
+    d.control = Mock(return_value=sysunit)
+    assert d.unit()["InvocationID"] == owner["InvocationID"]
+    d.control.return_value = sysunit.replace("start ", "other ")
+    try:
+        d.unit()
+        raise AssertionError("wrong unit")
+    except ValueError:
+        pass
+    for name in (d.UNIT, d.TIMER):
+        d.control.reset_mock()
+        d.control.side_effect = lambda *args: "loaded" if "--value" in args else sysunit.replace("start ", "other ")
+        try:
+            d.stop_loaded(name)
+            raise AssertionError("foreign unit accepted")
+        except ValueError:
+            assert not any(call.args[0] == "stop" for call in d.control.call_args_list)
+    token = "c" * 32
+    (d.runtime() / "pending").write_text(token)
+    expiry = sysunit.replace("start " + str(d.storage()), "expire " + token)
+    timer = sysunit + "\nTriggers=" + d.EXPIRY
+    d.control.side_effect = [timer, expiry.replace(token, "d" * 32)]
+    try:
+        d.stop_loaded(d.TIMER)
+        raise AssertionError("stale expiry accepted")
+    except ValueError:
+        assert d.control.call_args.args[-1] == d.EXPIRY
+    d.control.side_effect = [timer, expiry, ""]
+    d.stop_loaded(d.TIMER)
+    assert d.control.call_args.args == ("stop", d.TIMER)
+    d.control.side_effect = [sysunit.replace("ActiveState=active", "ActiveState=failed"), ""]
+    d.stop_loaded(d.UNIT)
+    assert d.control.call_args.args == ("stop", d.UNIT)
+    d.unit = Mock(return_value=owner)
+    d.control = Mock(return_value=missing)
+    status = {"BackendState": "Running", "TUN": False, "CurrentTailnet": {"Name": "private.example"},
+              "Self": {"ID": "nSelf"}, "Peer": {"nodekey:private": {
+              "ID": "nTest", "TailscaleIPs": ["100.64.1.2"], "DNSName": "private.example."}}}
+    d.api = Mock(side_effect=lambda unit, method, *args: status if method == "status" else {"ShieldsUp": True})
+    d.unit.side_effect = [None, owner]
+    d.control.side_effect = ["active", missing]
+    d.run.reset_mock()
+    d.run.return_value = ""
+    d.socket_path = Mock()
+    d.socket_path.return_value.parent = pathlib.Path(scratch) / "vgs-second"
+    status.update(BackendState="NeedsLogin", AuthURL="https://login.tailscale.com/a/0123456789abcdef")
+    assert d.connect() == {"state": "waiting", "url": status["AuthURL"]}
+    assert "--on-active=5min" in d.run.call_args_list[0].args
+    assert "--timer-property=RemainAfterElapse=no" in d.run.call_args_list[0].args
+    assert "--property=PartOf=" + d.SESSION in d.run.call_args_list[1].args
+    assert "--property=Restart=no" in d.run.call_args_list[1].args
+    assert "--setenv=PATH=" + scratch in d.run.call_args_list[1].args
+    assert d.api.call_args_list[-3].args[1:] == ("login-interactive", True)
+    assert "private.example" not in str(d.run.call_args_list)
+    d.unit.side_effect = d.control.side_effect = None
+    d.control.reset_mock()
+    d.unit.return_value = owner
+    status.update(BackendState="Running", AuthURL="")
+    assert d.view()["network"] == "private.example"
+    assert "nodekey" not in json.dumps(d.view())
+    marker = d.launch("nTest")["handle"]
+    assert "nTest" not in marker and "private" not in marker
+    d.os.execvp = Mock()
+    d.terminal(marker)
+    argv = d.os.execvp.call_args.args[1]
+    assert all(value not in str(argv) for value in ("nTest", "private.example", "100.64.1.2"))
+    assert any(value.startswith("ProxyCommand=") and marker in value for value in argv)
+    assert "ClearAllForwardings=yes" in argv and "ControlPath=none" in argv and "/dev/null" in argv
+    record = d.ticket_for(marker, True)
+    assert record[-1] == "100.64.1.2"
+    d.proxy(record)
+    assert d.api.call_args.args[1:3] == ("dial", True)
+    assert d.api.call_args.args[3]["Dial-Port"] == "22"
+    assert d.api.call_args.args[3]["Dial-Host"] == "100.64.1.2"
+    try:
+        d.ticket_for(marker, True)
+        raise AssertionError("replayed ticket")
+    except FileNotFoundError:
+        pass
+    marker = d.launch("nTest")["handle"]
+    owner["InvocationID"] = "b" * 32
+    try:
+        d.ticket_for(marker, True)
+        raise AssertionError("stale ticket")
+    except ValueError:
+        pass
+    pending = d.runtime() / "pending"
+    pending.write_text("new")
+    d.expire("old")
+    assert pending.exists() and not d.control.called
+    d.expire("new")
+    assert not pending.exists() and not d.control.called
+    root = d.storage()
+    root.mkdir(parents=True, exist_ok=True)
+    import base64
+    def saved(key, node="nSelf"):
+        prefs = json.dumps({"Config": {"PrivateNodeKey": key, "NodeID": node}}).encode()
+        entry = {"_current-profile": base64.b64encode(b"profile-test").decode(),
+                 "profile-test": base64.b64encode(prefs).decode()}
+        (root / "state").write_text(json.dumps(entry))
+    saved("privkey:" + "0" * 64)
+    assert not d.confirmed(owner)
+    saved("privkey:" + "1" * 64, "nMismatch")
+    assert not d.confirmed(owner)
+    saved("privkey:" + "1" * 64)
+    assert d.confirmed(owner)
+    assert d.api.call_args.args[1:] == ("logout", True)
+    (root / "known_hosts").write_text("test")
+    d.unit.return_value = None
+    # A fired timer may still be visible while the expiry service is gone.
+    d.control.side_effect = [timer + "\nSubState=elapsed", missing]
+    assert d.remove()["state"] == "unconfirmed" and not root.exists()
+    assert d.control.call_args.args[-1] == d.UNIT
+    root.mkdir()
+    (root / "known_hosts").write_text("test")
+    pending.write_text(token)
+    d.control.side_effect = [timer, expiry, OSError("timer stop failed"), missing]
+    assert d.remove()["state"] == "unconfirmed" and not root.exists() and not pending.exists()
+    d.control.side_effect = None
+    root.mkdir()
+    (root / "foreign").write_text("preserve")
+    try:
+        d.remove()
+        raise AssertionError("foreign file cleanup")
+    except ValueError:
+        assert (root / "foreign").exists()
+`, path.join(__dirname, "../shell/plugins/vgs.tailscale/bin/second-network")], {
+    env: { PATH: "/usr/bin", TMPDIR: os.tmpdir(), HOME: os.tmpdir(), XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR }, timeout: 10000,
+    stdio: ["ignore", "pipe", "inherit"]
+});
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "tailscale-logic-"));
 try {
     const source = fs.readFileSync(file, "utf8");

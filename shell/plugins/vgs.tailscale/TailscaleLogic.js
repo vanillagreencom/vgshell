@@ -934,6 +934,31 @@ function devicesLine(value) {
     return value.online + " of " + value.count + " online";
 }
 
+// Only views lease this read. The first network keeps its own schedule.
+function secondPoll(leases, busy) {
+    return leases > 0 && !busy;
+}
+
+// The second helper returns a private, bounded device list. The login
+// address and the terminal handle have separate, one-shot consumers.
+function secondView(data, hiddenTags) {
+    var network = line(data.network);
+    var vpn = ["passing", "off", "holding"].indexOf(data.vpn) !== -1 ? data.vpn : "unknown";
+    var rows = [];
+    if (data.state === "running" && network !== "" && Array.isArray(data.peers)) {
+        var filtered = connectFilter(devices(peerRows(data.peers), []), hiddenTags || "");
+        rows = deviceRows(filtered.devices, []).map(function (row) {
+            row.secondary = network + (row.secondary.indexOf("Offline") === -1 ? "" : " · Offline");
+            row.connects = row.connects && (vpn === "passing" || vpn === "off");
+            delete row.address;
+            return row;
+        });
+    }
+    var view = { state: data.state, vpn: vpn, network: network, rows: rows };
+    while (bytes(view) > 8192 && rows.length > 0) rows.pop();
+    return view;
+}
+
 // The Exit node row's secondary line.
 function exitLine(tailscale) {
     return tailscale.exit === null ? "None" : tailscale.exit.name;

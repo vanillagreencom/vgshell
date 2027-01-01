@@ -85,6 +85,37 @@
   },
   "requirements": [
     {
+      "command": "pasta",
+      "packages": {"pacman": "passt", "dnf": "passt", "apt": "passt", "nix": "passt"},
+      "optional": true,
+      "purpose": "Keeps the second network separate"
+    },
+    {
+      "command": "tailscaled",
+      "packages": {"pacman": "tailscale", "dnf": "tailscale", "nix": "tailscale"},
+      "optional": true,
+      "purpose": "Connects the second network",
+      "floor": "1.104.1"
+    },
+    {
+      "command": "python3",
+      "packages": {"pacman": "python", "dnf": "python3", "apt": "python3", "nix": "python3"},
+      "optional": true,
+      "purpose": "Controls the second network"
+    },
+    {
+      "command": "systemd-run",
+      "packages": {"pacman": "systemd", "dnf": "systemd", "apt": "systemd", "nix": "systemd"},
+      "optional": true,
+      "purpose": "Keeps the second network connected while you are signed in"
+    },
+    {
+      "command": "systemctl",
+      "packages": {"pacman": "systemd", "dnf": "systemd", "apt": "systemd", "nix": "systemd"},
+      "optional": true,
+      "purpose": "Checks and stops the second network"
+    },
+    {
       "command": "tailscale",
       "packages": {
         "pacman": "tailscale",
@@ -146,6 +177,10 @@
     "tailscale-account-add"
   ],
   "status": {
+    "second": {
+      "type": "data",
+      "label": "Second network"
+    },
     "hideConnectTagsProblem": {
       "type": "text",
       "label": "Connect tag filter",

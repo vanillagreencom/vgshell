@@ -19,6 +19,7 @@
 # session-local status-right, a hostile
 # device name, and the prompt that keeps a failure on screen. No row opens
 # a terminal window or reaches a tmux server or ssh.
+# loads: shell/plugins/vgs.tailscale/bin/second-network -- the presenter invokes the second terminal helper
 set -euo pipefail
 
 source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/vgshell-rows.sh"
@@ -1221,6 +1222,22 @@ for row in "0|none" "130|none" "1|none" "255|failed" "127|failed"; do
   check "ssh-run with ssh exiting $code exits $code" test "$tty_status" == "$code"
 done
 check "ssh-run hands ssh -- and the host" test "$(paste -sd '|' "$sshdir/ssh-argv")" == "--|$host"
+ssh_reset
+marker=vgs-second-0123456789abcdef0123456789abcdef.invalid
+plain_run env PATH="$ssh_stubs:$stubs:$base_path" "$subject" ssh-run -- "$marker"
+check "a missing second-network ticket fails closed" test "$plain_status" != 0
+check "an opaque ticket never reaches ordinary ssh" test ! -e "$sshdir/ssh-argv"
+plain_run env PATH="$ssh_stubs:$stubs:$base_path" "$subject" ssh-run -- "${marker%.invalid}"
+check "an ordinary hostname stays ordinary" test "$(paste -sd '|' "$sshdir/ssh-argv")" == "--|${marker%.invalid}"
+(
+  host=$marker
+  for session in no yes; do
+    ssh_session_calls "$subject" "Second network" tmux "$session"
+    check "second network keeps the opaque marker in tmux ($session)" \
+      test "${ssh_calls#*|ssh-run|--|$marker}" != "$ssh_calls"
+    check "tmux leaves second-network SSH in the terminal" test "$ssh_argv" == none
+  done
+)
 ssh_reset
 : >"$sshdir/tmux-session"; : >"$sshdir/tmux-fail"
 on_tty env PATH="$tmux_stubs:$ssh_stubs:$stubs:$base_path" "$subject" ssh-session --name n --host "$host"

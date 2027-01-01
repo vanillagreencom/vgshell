@@ -302,6 +302,9 @@ open_split_voice_open() { click_item window:Jarvis window vgs.jarvis RowAction "
 open_split_voice_close() { open_split_hide window vgs.settings; }
 open_split_vpn_open() { open_split_summon panel vgs.vpn '{}'; }
 open_split_vpn_close() { open_split_hide panel vgs.vpn; }
+open_split_second_state() {
+  ipc smoke statusValues vgs.tailscale | py_reply 'import json,sys; print((json.load(sys.stdin).get("second") or {}).get("state", "unpublished"))'
+}
 open_split_tailscale_open() { open_split_summon panel vgs.tailscale '{}'; }
 open_split_tailscale_state() {
   ipc smoke statusValues vgs.tailscale | py_reply 'import json,sys; print(json.load(sys.stdin).get("tailscale", {}).get("state", "unpublished"))'
@@ -312,7 +315,7 @@ open_split_reply_waiting() { if [[ -s $1 ]]; then echo waiting; else echo pendin
 open_split_tailscale() { # PLACE TREE EXPECTED_FRAME
   local place="$1" tree="$2" expected="$3" marker="open-split-$1" saved="$sandbox/$1-tailscale.json"
   local fixture="$source_repo/scripts/fixtures/tailscale" reply="$devices_dir/replies/tailscale.json"
-  local status_doc
+  local status_doc system_reply="$devices_dir/replies/systemctl.json"
   open_split_shell "$place" "$tree" || return 1
   if [[ -f $open_split_motion_theme ]]; then
     cp -- "$open_split_motion_theme" "$open_split_saved_theme" || return 1
@@ -324,6 +327,9 @@ open_split_tailscale() { # PLACE TREE EXPECTED_FRAME
   expect "open-split: $place: reset the Tailscale service" ok ipc shell setPluginEnabled vgs.tailscale false
   expect_poll "open-split: $place: Tailscale's old service is gone" False record_exists vgs.tailscale
   if [[ -f $reply ]]; then cp -- "$reply" "$saved" || return 1; fi
+  if [[ -f $system_reply ]]; then cp -- "$system_reply" "$saved.systemctl" || return 1; fi
+  device_reply systemctl 0 $'LoadState=not-found\nActiveState=inactive' --user show \
+    --property=LoadState,ActiveState,InvocationID,ControlGroup,ExecStart,PartOf,Transient,Triggers vgs-tailscale-second.service
   device_reply tailscale 0 '1.104.1' --version
   device_reply tailscale 0 "$(id -un)" get operator
   # loads: scripts/fixtures/tailscale/accounts.json -- the stand-in's saved-account list
@@ -360,9 +366,11 @@ PY
   expect_poll "open-split: $place: Tailscale publishes the released status" running open_split_tailscale_state
   expect_poll "open-split: $place: the connection line replaces loading" true \
     ipc smoke readMatchingDescendant panel vgs.tailscale Label objectName tailscale-state visible
+  expect_poll "open-split: $place: the second network is disconnected" off open_split_second_state
   expect "open-split: $place: Tailscale closes" ok ipc shell hide panel vgs.tailscale
   expect "open-split: $place: Tailscale disables" ok ipc shell setPluginEnabled vgs.tailscale false
   if [[ -f $saved ]]; then mv -- "$saved" "$reply"; else device_reply_clear tailscale; fi
+  if [[ -f $saved.systemctl ]]; then mv -- "$saved.systemctl" "$system_reply"; else device_reply_clear systemctl; fi
   open_split_restore_motion
 }
 open_split_system_open() { open_split_summon window vgs.system '{"pane":"vgs.displays"}'; }

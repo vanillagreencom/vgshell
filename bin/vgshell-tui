@@ -576,7 +576,13 @@ ssh_session() {
 # failure and a missing ssh alone.
 ssh_run() {
   local code=0
-  ssh -- "$ssh_host" || code=$?
+  # The Tailscale service passes an opaque one-use handle through both tmux
+  # paths. Only the plugin can consume it. A missing handle must never dial.
+  if [[ $ssh_host =~ ^vgs-second-[0-9a-f]{32}\.invalid$ ]]; then
+    "$root/shell/plugins/vgs.tailscale/bin/second-network" terminal "$ssh_host" || code=$?
+  else
+    ssh -- "$ssh_host" || code=$?
+  fi
   case "$code" in
     255|127) end_shown "$code" ;;
   esac

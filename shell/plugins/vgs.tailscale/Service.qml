@@ -172,6 +172,7 @@ Item {
         if (!registered) {
             registered = true;
             shell.ipc.handle("lease", arg => root.lease(arg));
+            shell.ipc.handle("second", arg => root.secondRequest(JSON.parse(arg)));
             shell.ipc.handle("action", arg => root.act(arg));
             shell.ipc.handle("refresh", () => root.refresh());
             shell.ipc.handle("suggest", () => root.suggest());
@@ -245,6 +246,130 @@ Item {
                 break;
             default:
                 throw new Error("tailscale: poll effect " + JSON.stringify(effect) + " is not one of start, arm, disarm, kill");
+            }
+        }
+    }
+
+    // Only an open view reads the second network. Its transient user unit
+    // owns the connection and login deadline across shell restarts.
+    // The timer and terminal can outlive the plugin snapshot. All callers
+    // use the same bundled installation as bin/vgshell-tui.
+    readonly property string secondHelper: Quickshell.shellDir + "/plugins/vgs.tailscale/bin/second-network"
+    property bool secondBrowser: false
+    property string secondNotice: ""
+    property var secondQueued: null
+    onLeaseCountChanged: {
+        if (leaseCount > 0) secondRead();
+        else {
+            secondNotice = "";
+            secondQueued = null;
+            if (secondProcess.running && secondProcess.kind === "read") secondProcess.running = false;
+            if (shell !== null) shell.status.set("second", null);
+        }
+    }
+
+    function secondRead() {
+        if (Logic.secondPoll(leaseCount, secondProcess.running || secondBrowser))
+            secondRequest({ kind: "read" });
+    }
+
+    function secondRequest(request) {
+        const kind = request.kind;
+        if (leaseCount === 0 || ["read", "connect", "cancel", "remove", "launch"].indexOf(kind) === -1)
+            return "refused";
+        if (secondProcess.running && secondProcess.kind === "read" && secondQueued === null) {
+            secondQueued = request;
+            return "ok";
+        }
+        if (secondProcess.running || secondBrowser || (kind === "connect" && (browser.running || signIn.running)))
+            return "busy";
+        if (kind === "launch" && !shell.status.values.second?.rows.some(row => row.key === request.id && row.connects))
+            return "refused";
+        if (kind === "connect" || kind === "launch") {
+            const tools = kind === "connect" ? ["pasta", "tailscaled", "python3", "systemctl", "systemd-run", "sh", "xdg-open"] : ["ssh"];
+            const absent = tools.filter(tool => shell.requirements.missing.indexOf(tool) !== -1);
+            if (absent.length > 0) return shell.requirements.offer(absent);
+        }
+        if (kind !== "read" && kind !== "cancel") secondNotice = "";
+        secondProcess.kind = kind;
+        secondProcess.peer = kind === "launch" ? request.id : "";
+        secondProcess.command = [secondHelper, kind];
+        secondProcess.stdinEnabled = kind === "launch";
+        secondProcess.completion = null;
+        secondProcess.running = true;
+        secondDeadline.restart();
+        return "ok";
+    }
+
+    function finishSecond(result, kind) {
+        if (kind === "launch") {
+            if (!/^vgs-second-[0-9a-f]{32}\.invalid$/.test(result.handle)
+                    || shell.tui.ssh("Second network", result.handle, end => root.secondTerminalEnded(end)) !== "ok")
+                secondTerminalEnded({ reason: "failed" });
+            return;
+        }
+        if (kind === "connect" && result.url) {
+            secondBrowser = true;
+            browser.completion = null;
+            browser.environment = ({ VGSHELL_RUNNER_PID: null, VGS_TAILSCALE_AUTH_URL: result.url });
+            browserDeadline.restart();
+            browser.running = true;
+        }
+        if (kind === "cancel" && secondNotice === "browser") result.state = "browser";
+        if (kind !== "read" || result.state === "running" || result.state === "waiting") secondNotice = result.state;
+        if (leaseCount === 0) return;
+        const display = Logic.secondView(result, shell.settings.hideConnectTags);
+        if (result.state === "off" && ["removed", "unconfirmed", "blocked", "browser"].indexOf(secondNotice) !== -1)
+            display.state = secondNotice;
+        if (result.state === "saved" && secondNotice === "browser") display.state = "browser";
+        if (!shell.status.isOk(shell.status.set("second", display))) shell.status.set("second", null);
+    }
+
+    function secondTerminalEnded(end) {
+        if (end.reason !== null && leaseCount > 0) {
+            const view = shell.status.values.second;
+            if (view && view.state === "running")
+                shell.status.set("second", Object.assign({}, view, { terminalFailed: true }));
+        }
+    }
+
+    Timer {
+        interval: 3000
+        repeat: true
+        running: root.leaseCount > 0
+        onTriggered: root.secondRead()
+    }
+    Timer {
+        id: secondDeadline
+        interval: 30000
+        onTriggered: secondProcess.signal(9)
+    }
+    Process {
+        id: secondProcess
+        property string kind: ""
+        property string peer: ""
+        property var completion: null
+        stdout: StdioCollector { id: secondOutput; waitForEnd: true }
+        onStarted: {
+            if (kind !== "launch") return;
+            write(peer + "\n");
+            peer = "";
+            stdinEnabled = false;
+        }
+        onExited: (code, status) => { completion = { code: code, status: status }; }
+        onRunningChanged: {
+            if (running) return;
+            secondDeadline.stop();
+            peer = "";
+            let result = { state: "failed" };
+            if (root.codeOf(completion) === 0) {
+                try { result = JSON.parse(secondOutput.text); } catch (error) {}
+            }
+            if (root.leaseCount > 0 || kind !== "read") root.finishSecond(result, kind);
+            if (root.secondQueued !== null) {
+                const next = root.secondQueued;
+                root.secondQueued = null;
+                root.secondRequest(next);
             }
         }
     }
@@ -543,7 +668,7 @@ Item {
     // `tailscale up` reconnects an authenticated profile directly, or
     // prints an address and waits for the user to finish in the browser.
     function startLogin(argv) {
-        if (signIn.running || browser.running) return "busy";
+        if (signIn.running || browser.running || (secondProcess.running && secondProcess.kind === "connect")) return "busy";
         const missing = ["sh", "xdg-open"].filter(command => shell.requirements.missing.indexOf(command) !== -1);
         if (missing.length > 0) {
             shell.requirements.offer(missing);
@@ -637,6 +762,14 @@ Item {
             if (running) return;
             browserDeadline.stop();
             browser.environment = ({});
+            if (root.secondBrowser) {
+                root.secondBrowser = false;
+                if (root.codeOf(completion) !== 0) {
+                    root.secondNotice = "browser";
+                    root.secondRequest({ kind: "cancel" });
+                }
+                return;
+            }
             // v0.3.1 Process emits exited before runningChanged; failed
             // startup emits only runningChanged. Both owners must stop
             // before action release, so no old completion crosses a retry.

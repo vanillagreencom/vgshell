@@ -65,6 +65,7 @@ FocusScope {
     signal exitChosen()
 
     readonly property var values: shell === null ? ({}) : shell.status.values
+    readonly property var second: values.second || { state: "checking", rows: [] }
     readonly property var tailscale: values.tailscale ? values.tailscale : Logic.unread()
     readonly property var devices: values.devices ? values.devices : Logic.devices([], [])
     readonly property var starred: Logic.starredList(shell === null ? [] : shell.settings.starred)
@@ -282,6 +283,81 @@ FocusScope {
         iconName: modelData.iconName
         text: modelData.text
         secondary: modelData.secondary
+    }
+
+    Component {
+        id: secondNetwork
+        Section {
+            objectName: "tailscale-second-network"
+            width: parent.width
+            title: "Second network"
+            Label {
+                visible: text !== ""
+                width: parent.width
+                role: "hint"
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: {
+                    switch (root.second.state) {
+                    case "checking": return "Checking connection"
+                    case "waiting": return "Sign in through your browser to continue."
+                    case "running":
+                        if (root.second.vpn === "holding") return "The VPN is down. Traffic is blocked."
+                        if (root.second.vpn === "unknown") return "Check the VPN kill switch before opening a terminal."
+                        return root.second.network + (root.second.vpn === "passing" ? " · VPN kill switch on" : " · Connected");
+                    case "blocked": return "Check the VPN kill switch before connecting."
+                    case "browser": return "Could not open the sign-in page."
+                    case "removed": return "Signed out."
+                    case "failed": return "Could not check the second network."
+                    case "unconfirmed": return ""
+                    default: return "Open a terminal on another network while this one stays connected.";
+                    }
+                }
+            }
+            Callout {
+                width: parent.width
+                visible: root.second.state === "unconfirmed"
+                tone: "warning"
+                text: "This device may still be listed on the second network."
+                linkText: "Open admin console"
+                onActivated: root.request("admin-console", "")
+            }
+            Callout {
+                width: parent.width
+                visible: root.second.terminalFailed === true
+                tone: "warning"
+                text: "Could not open the terminal."
+            }
+            RowAction {
+                visible: root.second.state !== "checking" && root.second.state !== "running"
+                text: root.second.state === "waiting" ? "Cancel" : "Connect second network"
+                onClicked: root.shell.ipc.call("second", JSON.stringify({ kind: root.second.state === "waiting" ? "cancel" : "connect" }))
+            }
+            RowAction {
+                visible: ["running", "waiting", "saved", "failed", "browser"].indexOf(root.second.state) !== -1
+                text: "Remove second network"
+                onClicked: root.shell.ipc.call("second", '{"kind":"remove"}')
+            }
+            DeviceList {
+                id: secondDevices
+                width: parent.width
+                visible: rows.length > 0
+                rows: root.second.rows
+                actionOf: row => row.connects ? { text: "Connect in terminal" } : null
+                iconActionsOf: row => row.dnsName === "" ? [] : [{
+                    key: "copy", iconName: root.copied("second-" + row.key) ? "check" : "copy",
+                    label: root.copied("second-" + row.key) ? "Copied" : "Copy name"
+                }]
+                onActed: key => {
+                    const row = rows.find(item => item.key === key);
+                    if (row && row.connects) root.shell.ipc.call("second", JSON.stringify({ kind: "launch", id: key }));
+                }
+                onChose: (key, entry) => {
+                    const row = rows.find(item => item.key === key);
+                    if (row && entry === "copy") root.copy("second-" + key, row.dnsName);
+                }
+            }
+        }
     }
 
     Component {
@@ -603,6 +679,11 @@ FocusScope {
                 }
             }
         }
+        Loader {
+            width: parent.width
+            active: !root.expanded
+            sourceComponent: secondNetwork
+        }
         Section {
             objectName: "tailscale-device-section"
             visible: root.expanded && root.deviceShown
@@ -726,6 +807,11 @@ FocusScope {
                 active: root.expanded
                 sourceComponent: networkContents
             }
+        }
+        Loader {
+            width: parent.width
+            active: root.expanded
+            sourceComponent: secondNetwork
         }
         Section {
             objectName: "tailscale-admin-section"

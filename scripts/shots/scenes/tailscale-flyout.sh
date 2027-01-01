@@ -88,6 +88,106 @@ tailscale_flyout_take() { # NAME [posed]
   if [[ ${2:-} == posed ]]; then take_posed "$1"; else take "$1"; fi
 }
 
+# Only the sandbox's copy of the read helper sees these replies. The
+# archived tree has no helper and takes its original pictures.
+tailscale_second_fixture() {
+  local helper="$repo/shell/plugins/vgs.tailscale/bin/second-network"
+  [[ -f $helper ]] || return 0
+  [[ $repo == "$sandbox/repo" && ! -L $repo && ! -L $helper ]] || return 1
+  printf '%s\n' '{"state":"off"}' >"$1/second.json"
+  {
+    printf '#!/usr/bin/env bash\nreply=%q\n' "$1/second.json"
+    printf '%s\n' '[[ $# == 1 && $1 == read ]] || exit 1' 'exec cat -- "$reply"'
+  } >"$1/second-helper"
+  chmod 755 "$1/second-helper"
+  mv -T -- "$helper" "$1/original-helper"
+  mv -T -- "$1/second-helper" "$helper"
+}
+
+tailscale_second_restore() {
+  [[ -f $1/original-helper ]] || return 0
+  mv -T -- "$1/original-helper" "$repo/shell/plugins/vgs.tailscale/bin/second-network"
+}
+
+tailscale_second_reading() {
+  ipc smoke statusValues vgs.tailscale | py_reply 'import json,sys
+v = json.load(sys.stdin).get("second") or {}
+print(v.get("state"), *[row["text"] + ":" + str(row["connects"]) for row in v.get("rows", [])])'
+}
+
+# The section must fit the viewport that actually holds its heading.
+# System Settings also has a sidebar viewport.
+tailscale_second_visible() { # HOST OWNER
+  local box view fade
+  box="$(ipc smoke namedWindowGeometry "$1" vgs.tailscale Section tailscale-second-network)" || return 1
+  view="$(ipc smoke viewHolding "$1" "$2" "Second network")" || return 1
+  fade="$(ipc smoke themeValue scrollArea.fadeHeight)" || return 1
+  python3 -c 'import json,sys
+box, view, fade = map(json.loads, sys.argv[1:])
+x,y,w,h = box
+vx,vy,vw,vh = view["box"]
+top = vy + (fade if view["contentY"] > 0 else 0)
+bottom = vy + vh - (fade if view["contentY"] + vh < view["contentHeight"] else 0)
+whole = w > 0 and h > 0 and vx <= x and x+w <= vx+vw+.5 and top <= y and y+h <= bottom+.5
+print("shown" if whole else "clipped: %s in %s" % (box, view))' "$box" "$view" "$fade"
+}
+
+tailscale_second_scroll() { # HOST OWNER
+  local view box fade y
+  if [[ $1 == panel ]]; then
+    local motion
+    motion="$(ipc smoke summonWindowState panel vgs.tailscale | py_reply 'import json,sys; print(json.load(sys.stdin).get("motionProgress"))')" || return 1
+    [[ $motion == 1 ]] || { echo opening; return; }
+    ipc smoke scrollTo panel vgs.tailscale 100000 >/dev/null || return 1
+    tailscale_second_visible "$1" "$2"
+    return
+  fi
+  ipc smoke revealText window vgs.system SectionHeader "Second network" >/dev/null || return 1
+  view="$(ipc smoke viewHolding "$1" "$2" "Second network")" || return 1
+  box="$(ipc smoke namedWindowGeometry "$1" vgs.tailscale Section tailscale-second-network)" || return 1
+  fade="$(ipc smoke themeValue scrollArea.fadeHeight)" || return 1
+  y="$(python3 -c 'import json,sys
+view,box,fade = map(json.loads,sys.argv[1:])
+print(max(0, view["contentY"] + box[1] - view["box"][1] - fade - 2))' "$view" "$box" "$fade")" || return 1
+  ipc smoke setViewY window vgs.system "Second network" "$y" >/dev/null || return 1
+  tailscale_second_visible "$1" "$2"
+}
+
+tailscale_second_shots() { # HOST MODE DIR
+  local host="$1" mode="$2" dir="$3" id=vgs.tailscale state reply want views
+  [[ -f $dir/original-helper ]] || return 0
+  if [[ $host == window ]]; then
+    id=vgs.system
+    views="$(ipc smoke scrollAreas window vgs.system)" || { fail "the System Settings scroll areas are unreadable"; return; }
+    printf 'System Settings scroll areas: %s\n' "$views"
+  fi
+  park_pointer
+  for state in off waiting running unconfirmed; do
+    reply="{\"state\":\"$state\"}"
+    want="$state"
+    if [[ $state == running ]]; then
+      reply='{"state":"running","network":"studio.example","vpn":"off","peers":[
+        {"ID":"nStudio1","DNSName":"build.studio.example.","OS":"linux","Online":true},
+        {"ID":"nStudio2","DNSName":"phone.studio.example.","OS":"android","Online":true}]}'
+      want="running build:True phone:False"
+    fi
+    printf '%s\n' "$reply" >"$dir/second.next"
+    mv -T -- "$dir/second.next" "$dir/second.json"
+    expect_poll "the second network reads $state" "$want" tailscale_second_reading
+    # The first read can precede the flyout's completed entrance. Reveal
+    # the heading in its own scroll area, then fit the section below it.
+    expect_poll "the second network heading is laid out for $state" true \
+      ipc smoke readMatchingDescendant "$host" vgs.tailscale Section objectName tailscale-second-network visible
+    expect_poll "the entire second network section is visible for $state" shown tailscale_second_scroll "$host" "$id"
+    if [[ $host == panel ]]; then
+      tailscale_flyout_take "tailscale-flyout-$mode-second-$state"
+    else
+      tailscale_section_take "$mode" "second-$state" "System Settings › Tailscale · Second network · $state"
+    fi
+    expect "the second network still fits after the $state capture" shown tailscale_second_visible "$host" "$id"
+  done
+}
+
 # The shots of scene_tailscale-flyout, over its stand-in and its DIR of
 # markers. A failed step stops them as one stops tailscale_shot_views.
 tailscale_flyout_shots() { # MODE DIR
@@ -327,6 +427,11 @@ EOF
   device_reply tailscale 0 "$(id -un)" get operator
   device_reply systemctl 0 "" is-active --quiet tailscaled.service
   device_reply systemctl 0 loaded show --property=LoadState --value tailscaled.service
+  device_reply systemctl 0 $'LoadState=not-found\nActiveState=inactive' --user show \
+    --property=LoadState,ActiveState,InvocationID,ControlGroup,ExecStart,PartOf,Transient,Triggers vgs-tailscale-second.service
+  if [[ $repo == "$sandbox/repo" && -f $repo/shell/plugins/vgs.tailscale/bin/second-network ]]; then
+    tailscale_second_fixture "$dir" || { fail "the second network fixture could not be installed"; return; }
+  fi
   shots_baseline_safety expect "the core's system steps resolve in the fakes' tree for the Tailscale flyout shots" prefixed devices_system_tree
   ln -sfn -- "$shim/tailscale" "$link"
   expect "Tailscale enables for its flyout shots" ok ipc shell setPluginEnabled vgs.tailscale true
@@ -337,11 +442,15 @@ EOF
   park_pointer
 
   tailscale_flyout_shots "$mode" "$dir"
+  if [[ -f $dir/original-helper ]]; then
+    tailscale_flyout_open "the second network shots" && tailscale_second_shots panel "$mode" "$dir"
+  fi
   expect "the Tailscale flyout hides after its shots" ok ipc shell hide panel vgs.tailscale
   expect "Tailscale disables after its flyout shots" ok ipc shell setPluginEnabled vgs.tailscale false
   rm -f -- "${link:?}" "${dir:?}/service-off"
   sentinel_restore "$shim/tailscale"
   device_reply_clear tailscale
+  if [[ -f $dir/original-helper ]]; then tailscale_second_restore "$dir"; fi
   device_reply_clear systemctl
   tree_rescan "a scan finds no Tailscale after its flyout shots"
 }

@@ -854,6 +854,7 @@ f share/vgshell/shell/plugins/vgs.tailscale/Service.qml
 f share/vgshell/shell/plugins/vgs.tailscale/TailscaleBody.qml
 f share/vgshell/shell/plugins/vgs.tailscale/TailscaleLogic.js
 f share/vgshell/shell/plugins/vgs.tailscale/Widget.qml
+f share/vgshell/shell/plugins/vgs.tailscale/bin/second-network
 f share/vgshell/shell/plugins/vgs.tailscale/manifest.json
 f share/vgshell/shell/plugins/vgs.themes/Background.qml
 f share/vgshell/shell/plugins/vgs.themes/Browser.qml
