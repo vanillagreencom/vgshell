@@ -271,7 +271,12 @@ Item {
             compare(shownFields(view).filter(label => label !== "Charge limit" && label !== "Stay awake"), data.fields);
             compare(descendants(view).filter(item => item instanceof LevelChart && item.visible).length, data.chart ? 1 : 0);
             if (data.says !== undefined) verify(displayedTextItems(view).some(item => displayedText(item) === data.says), "the chart's room says why it is empty");
-            if (data.fields.length === 3) compare(view.implicitHeight, whole.implicitHeight, "the chart's room keeps its height in every state");
+            const chartRoom = panel => descendants(panel).find(item => item instanceof LevelChart).parent.height;
+            compare(chartRoom(view), chartRoom(whole), "the chart's room keeps its height in every state");
+            // Compare flyout heights only when the chart alone changes.
+            // A dated sleep reading can wrap where "today" fits on one line.
+            if (Object.keys(data.changes).length === 0)
+                compare(view.implicitHeight, whole.implicitHeight, "changing the chart alone keeps the flyout height");
             // The cap fits a laptop screen of 768 lines under the bar.
             verify(whole.implicitHeight < Theme.size.panel.maxHeight, "the whole flyout stands without scrolling: " + whole.implicitHeight);
         }
