@@ -76,7 +76,7 @@ const STEP_PLACES = {
     "vgs.google-drive": { cloudKeys: "Attention", connection: "Google account", firstPair: "Attention", pairList: "Attention", initialization: "Attention", schedule: "Attention" },
     "vgs.greeter": { greeter: "Attention", unattendedRestart: "Extras", restartRecovery: "Extras" },
     "vgs.jarvis": { jarvisMain: "Home", clonedVoiceSetup: "clonedVoice", instructions: "home", sessionStart: "startAtBoot", browser: "Extras", screenSetup: "skydive",
-        input: "Extras", setupHome: "Attention", setupPackage: "home", startText: "home", setupModel: "Attention", setupVoice: "Attention", setupFleet: "Extras" },
+        input: "Extras", setupHome: "Attention", setupPackage: "home", startText: "home", localModel: "AI model", setupModel: "Attention", setupVoice: "Attention", setupFleet: "Extras" },
     "vgs.polkit": { agent: "Attention" },
     "vgs.power": { powerKey: "Attention", lidSwitch: "lidAction", diskSleep: "Extras", wakeSources: "Attention" },
     "vgs.printers": { printing: "Attention" },

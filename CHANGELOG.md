@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Under AI model in Jarvis Voice settings, Set up local model shows the download size and graphics memory Bonsai 2 27B needs. It asks before downloading, shows progress and tests the model on your computer. If it passes, Jarvis Voice uses it and keeps your previous choice as the first backup. Remove shows how much disk space you got back.
+
 - Every list in Settings works in one way: a cross in the entry removes it after a question, and the last row adds one. An entry with several fields opens in place. For plugins, use `EntryList` in place of `RowAction` with `removesItem`, which is gone. A `list` setting takes `noun`, what one entry is called, and `summary`, the fields that a closed entry shows.
 
 - Bluetooth shows the listening mode of connected AirPods Pro 3 and AirPods Max with a Lightning port under My devices, in the flyout and in System Settings, and changes it: Noise cancellation, Transparency, Adaptive on AirPods Pro 3, or Off. When the AirPods refuse a mode, the control goes back to the mode they use. AirPods Pro 3 also show the battery of the left one, the right one and the case, each while it reports. VGS talks to the AirPods only while Bluetooth is open, and does not call them back when they leave.

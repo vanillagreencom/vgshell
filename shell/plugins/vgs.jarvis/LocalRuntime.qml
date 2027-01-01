@@ -18,6 +18,10 @@ Item {
     // The declared requirement commands the setup TUI needs.
     property var requires: []
     property var shape: value => value
+    // ModelRuntime asks on opening and on a completed run. A hidden page
+    // discards a late answer, even when a second read had been queued.
+    property bool automatic: true
+    property var canRead: () => true
     property bool pending: false
     property bool timedOut: false
     property int code: -1
@@ -31,13 +35,13 @@ Item {
     // Rises after every scan, so an installed or removed command is read again.
     readonly property var requirementsRevision: shell === null ? -1 : shell.requirements.revision
     property string program: String(Qt.resolvedUrl("setup-local")).replace(/^file:\/\//, "")
-    onShellChanged: refresh()
-    onEndedAtChanged: if (endedAt !== null) refresh()
-    onRequirementsRevisionChanged: refresh()
+    onShellChanged: if (automatic) refresh()
+    onEndedAtChanged: if (automatic && endedAt !== null) refresh()
+    onRequirementsRevisionChanged: if (automatic) refresh()
     signal refreshed()
 
     function refresh() {
-        if (shell === null) return;
+        if (shell === null || !canRead()) return;
         if (probe.running) { pending = true; return; }
         pending = false;
         timedOut = false;
@@ -58,6 +62,12 @@ Item {
             return Gate.checkFailure("unreadable", entry);
         }
     }
+    // A reply for a closed page or a superseded check must not reach
+    // publication, whether the probe exited or its deadline fired.
+    function finishProbe() {
+        if (shell === null || !canRead() || (!automatic && pending)) return;
+        publish();
+    }
     // A retired reader emits no `refreshed`: its handlers would write
     // status for an instance the core already refuses.
     function publish() {
@@ -72,7 +82,7 @@ Item {
     // ends there and the call returns false. Otherwise it returns true. The
     // fallback runs in the same call, so it is never retired.
     function republish() {
-        if (reading === null) return true;
+        if (reading === null || shell === null) return true;
         const written = shell.status.set(statusKey, shape(reading));
         if (shell.status.isOk(written)) return written === "ok";
         reading = Gate.setupValue(Gate.checkFailure("unreadable", shell.manifest.status[statusKey]), requires, shell.requirements.missing);
@@ -96,7 +106,7 @@ Item {
         onRunningChanged: {
             if (running) return;
             probeDeadline.stop();
-            root.publish();
+            root.finishProbe();
             if (root.pending) Qt.callLater(root.refresh);
         }
     }
@@ -115,7 +125,7 @@ Item {
             // Quickshell.Io Process owns this probe child. Setting running
             // false ends the child before the row can wait forever.
             probe.running = false;
-            root.publish();
+            root.finishProbe();
         }
     }
 }

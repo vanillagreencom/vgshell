@@ -145,6 +145,7 @@ SCREEN_AGAIN = "Skydive setup did not finish: {}. Then set up Skydive again on t
 MODEL_LOCK = "local-model.lock"
 MODEL_READY = "local-model.json"
 MODEL_OWNED = "local-model-download.json"
+MODEL_COPIES = "local-model-copies.json"
 MODEL_PREFIX = "vgs-jarvis:"
 OLLAMA_PORT = 11434
 SOCKETS = Path("/proc/net")
@@ -156,9 +157,9 @@ OLLAMA_HOME = Path("/usr/share/ollama")
 # The tokens of the copy's context: Jarvis's tools alone pass the 4096 Ollama
 # gives a smaller card.
 CONTEXT = 32768
-# The desktop's part of the card: a sixth, at most 5120 MiB. Chosen, not
-# measured, from one Omarchy note of about 5 GiB on a 32 GB card.
-DESKTOP_SHARE, DESKTOP_GPU = 6, 5120
+# A sixth for the desktop, capped at the 8523 MiB measured before the
+# Bonsai run on Home (VGS-3000, Ollama 0.40.26, first measurement round).
+DESKTOP_SHARE, DESKTOP_GPU = 6, 8523
 # The room a model leaves of what the others leave it, in MiB: its need is one
 # computer's reading. Chosen, not measured.
 MODEL_SPARE = 300
@@ -1366,9 +1367,8 @@ class Silent(OSError):
     """No whole answer from the Ollama server."""
 
 
-def listener():
-    """The uid of the server on OLLAMA_PORT, None when nothing listens.
-    Raises Exposed for an address another computer can reach."""
+def listening_sockets():
+    """The addresses, owners and socket inodes on Ollama's port."""
     servers = []
     for name in ("tcp", "tcp6"):
         table = SOCKETS / name
@@ -1383,13 +1383,74 @@ def listener():
             if fields[3] == "0A" and int(port, 16) == OLLAMA_PORT:
                 host = ipaddress.ip_address(b"".join(int(address[at:at + 8], 16).to_bytes(4, sys.byteorder)
                                                      for at in range(0, len(address), 8)))
-                servers.append((host, int(fields[7])))
-    for host, _ in servers:
+                servers.append((host, int(fields[7]), int(fields[9])))
+    return servers
+
+
+def listener():
+    """The uid of the server on OLLAMA_PORT, None when nothing listens.
+    Raises Exposed for an address another computer can reach."""
+    servers = listening_sockets()
+    for host, _, _ in servers:
         if not host.is_loopback:
             raise Exposed(f"ollama=open address={host}\n"
                           "Ollama on this computer is open to the network, so other computers can use it. "
-                          "VGS sets up a model only when Ollama answers this computer alone.")
+                          "Limit Ollama to this computer, then try again.")
     return servers[0][1] if servers else None
+
+
+def boot_id():
+    boot = (SOCKETS.parent / "sys/kernel/random/boot_id").read_text().strip()
+    if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", boot):
+        raise ValueError("boot-id=unreadable")
+    return boot
+
+
+def listener_processes(uid):
+    """For a service, inspect only its MainPID. For a user-run server
+    inspect only this user's Ollama processes, with no process arguments."""
+    proc = SOCKETS.parent
+    if uid != os.getuid():
+        service = subprocess.run(["systemctl", "show", "--property=MainPID", "--value", "ollama.service"],
+                                 env={"PATH": os.environ["PATH"], "LC_ALL": "C"},
+                                 capture_output=True, text=True, check=True, timeout=3)
+        pid = int(service.stdout)
+        if pid > 0:
+            yield proc / str(pid)
+        return
+    for process in proc.iterdir():
+        if process.name.isdecimal() and process.stat().st_uid == uid and (process / "comm").read_text().strip() == "ollama":
+            yield process
+
+
+def restarted_after_check(marker, entry):
+    """The pull and verification run inside one Ollama server process
+    (v0.40.26 server/routes.go PullHandler and server/images.go PullModel).
+    Require a newer process holding the listening socket, never just a
+    service restart or a newer process with the same name."""
+    try:
+        sockets = listening_sockets()
+        if len(sockets) != 1 or not sockets[0][0].is_loopback or not sockets[0][2]:
+            return False
+        _, uid, inode = sockets[0]
+        for process in listener_processes(uid):
+            status = (process / "status").read_text().splitlines()
+            owner = next(int(row.split()[1]) for row in status if row.startswith("Uid:"))
+            if owner != uid or not any(fd.readlink() == Path(f"socket:[{inode}]") for fd in (process / "fd").iterdir()):
+                continue
+            # Linux proc_pid_stat(5), field 22, clock ticks since boot.
+            # The parenthesized command name can contain spaces or ')'.
+            fields = (process / "stat").read_text().rpartition(") ")[2].split()
+            started = int(fields[19]) * 10**9 // os.sysconf("SC_CLK_TCK")
+            now = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+            # Require both clocks to agree on order. A wall-clock correction
+            # alone cannot prove a restart, even if the file looks older.
+            newer = boot_id() != entry["boot"] or started > entry["checked_ns"]
+            return (newer and 0 < started <= now and time.time_ns() - (now - started) > marker.stat().st_mtime_ns
+                    and sockets == listening_sockets())
+    except (OSError, ValueError, TypeError, LookupError, StopIteration, subprocess.SubprocessError):
+        pass
+    return False
 
 
 def wait_listener():
@@ -1431,7 +1492,13 @@ def models(path):
     artifacts.json has them. Ollama keeps the spelling a name had first, which
     `model` still holds, and finds a name in any case (server/routes.go,
     getExistingName at v0.40.26), but not the source of a copy."""
-    return [model | {"name": model["name"].lower()} for model in ask("GET", path)["models"]]
+    rows = [model | {"name": model["name"].lower()} for model in ask("GET", path)["models"]]
+    # describeModelFromManifest in server/model_list.go sets both fields
+    # from DisplayShortest(). Never let an inconsistent alias redirect a
+    # copy, selection or deletion away from the verified name.
+    if path == "/api/tags" and any(not isinstance(row.get("model"), str) or row["model"].lower() != row["name"] for row in rows):
+        raise ValueError("model=spelling\nOllama returned conflicting model names. Try again.")
+    return rows
 
 
 def library():
@@ -1455,9 +1522,9 @@ def require_pinned(row, names, entry=None):
     """Refuse where the user holds another version under ROW's library name:
     a download would replace it. ENTRY, owned's, marks a name that is VGS's."""
     found = names.get(row["tag"], row["version"])
-    if found != row["version"] and entry != {"name": row["tag"], "version": found}:
+    if found != row["version"] and (entry is None or entry["name"] != row["tag"] or entry["version"] != found):
         raise Unmet(f"model=another-version name={row['tag']} found={found}\n"
-                    f"You already have another version of {row['name']} in Ollama, and VGS does not replace it.")
+                    f"You already have another version of {row['name']} in Ollama, and VGS will keep it. Choose another model under AI model.")
 
 
 def model_row(judge, value, state, data):
@@ -1474,7 +1541,8 @@ def model_row(judge, value, state, data):
     for row in value["localModels"]["models"]:
         if row["need"] + MODEL_SPARE <= free:
             return row
-    raise Unmet(f"model=no-fit room={free}\nNo model on the list fits this computer.")
+    reason = "No model for this graphics card has passed the tests yet" if total <= 16 * 1024 else "No tested model fits in the available graphics memory"
+    raise Unmet(f"model=no-fit room={free}\n{reason}")
 
 
 def require_card(judge, row):
@@ -1494,12 +1562,59 @@ def copy_name(row):
     return f"{MODEL_PREFIX}{row['id']}-{row['version'][:12]}"
 
 
-def passed_copy(state):
-    """The copy that passed its test last, or None."""
+def is_copy_name(name):
+    return isinstance(name, str) and re.fullmatch(r"vgs-jarvis:[a-z0-9][a-z0-9._-]{0,79}", name, re.ASCII | re.IGNORECASE) is not None
+
+
+def model_result(state):
+    """The last successful setup or removal, for the settings reader."""
     try:
-        return json.loads((state / MODEL_READY).read_text())["model"]
+        result = json.loads((state / MODEL_READY).read_text())
     except FileNotFoundError:
-        return None
+        return {}
+    if set(result) == {"model"} and is_copy_name(result["model"]):
+        return result
+    if set(result) == {"removed"} and isinstance(result["removed"], list) and all(map(is_copy_name, result["removed"])):
+        return result
+    raise ValueError("model=copy-record\nJarvis could not read its local model records. Check the setup log for details.")
+
+
+def passed_copy(state):
+    return model_result(state).get("model")
+
+
+def recorded_copies(state):
+    """Only an answered create and its manifest digest grant a right to
+    remove a copy. A matching prefix alone says nothing about its owner."""
+    try:
+        copies = json.loads((state / MODEL_COPIES).read_text())
+    except FileNotFoundError:
+        return {}
+    if not all(is_copy_name(name) and re.fullmatch(r"[0-9a-f]{64}", version) for name, version in copies.items()):
+        raise ValueError("model=copy-record\nJarvis could not read its local model records. Check the setup log for details.")
+    return copies
+
+
+def save_copies(state, copies):
+    if copies:
+        publish(state / MODEL_COPIES, copies)
+    else:
+        (state / MODEL_COPIES).unlink(missing_ok=True)
+
+
+def require_copy(state, copy, names, *, creating=False):
+    if creating and copy not in names:
+        return
+    if copy not in names or recorded_copies(state).get(copy) != names[copy]:
+        raise Unmet("model=copy-conflict\nThe model in Ollama changed. VGS kept it. Choose another model under AI model.")
+
+
+def verified_spelling(state, copy):
+    """Ollama can inherit the case of a sibling tag. Use the catalog's
+    spelling for settings and deletion, after matching the recorded digest."""
+    held = {model["name"]: model for model in models("/api/tags")}
+    require_copy(state, copy, {name: model["digest"] for name, model in held.items()})
+    return held[copy]["model"]
 
 
 def model_folder(owner):
@@ -1541,7 +1656,7 @@ def ollama_action(vgshell, owner):
     pacman = shutil.which("pacman") is not None
     if shutil.which("ollama") is None or pacman and not any(OLLAMA_LIBRARIES.glob("cuda_*")):
         if not pacman:
-            raise Unmet("ollama=missing\nVGS can install Ollama on Arch Linux alone. Install Ollama, then try again.")
+            raise Unmet("ollama=missing\nVGS can install Ollama only on Arch Linux. Install Ollama, then try again.")
         return "install-own" if owner == os.getuid() else "install"
     if owner == os.getuid():
         return "ready"
@@ -1564,14 +1679,19 @@ def model_plan(judge, value, state, data, vgshell):
     owner = listener()
     action = ollama_action(vgshell, owner)
     names = library() if owner is not None else {}
+    require_copy(state, copy, names, creating=True)
+    if owner is not None:
+        require_publication(state, names)
     require_pinned(row, names, owned(state))
     if action == "ready" and owner is not None:
         require_version(row)
     require_card(judge, row)
     if action == "restart" and owner is not None and loaded_models():
         action = "restart-loaded"
-    facts = [f"{row['name']} runs on this computer, so what you say to it stays here."]
-    memory = f"It uses {size(row['need'] * 2**20)} of the graphics card."
+    facts = [f"{row['name']} runs on this computer.",
+             "If this model stops, your backup models can receive your last request in the cloud. "
+             "You can remove them under Backup models."]
+    memory = f"It needs {size(row['need'] * 2**20)} of graphics memory."
     packages = value["localModels"]["packages"]
     extra = packages["installedBytes"] if action.startswith("install") else 0
     if copy in names or names.get(row["tag"]) == row["version"]:
@@ -1585,25 +1705,59 @@ def model_plan(judge, value, state, data, vgshell):
     if extra:
         facts.append(f"Ollama, which runs the model, is also needed: {size(packages['downloadBytes'])} to download, "
                      f"{size(extra)} on the disk.")
-    return [action, question, *facts]
+    return [action, question + " Changing the model ends your conversation.", *facts]
 
 
 def owned(state):
     """The library name and version VGS downloaded and may delete, or None."""
     try:
-        return json.loads((state / MODEL_OWNED).read_text())
+        entry = json.loads((state / MODEL_OWNED).read_text())
     except FileNotFoundError:
         return None
+    if not (re.fullmatch(r"[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*", entry["name"])
+            and re.fullmatch(r"[0-9a-f]{64}", entry["version"])):
+        raise ValueError("model=download-record\nJarvis could not read its download record. Check the setup log for details.")
+    return entry
+
+
+def record_check(state, row):
+    """A missing clock can prevent a later restart proof, but must never
+    prevent recording a download that Ollama may still publish."""
+    entry = {"name": row["tag"], "version": row["version"]}
+    try:
+        entry.update(boot=boot_id(), checked_ns=time.clock_gettime_ns(time.CLOCK_BOOTTIME))
+    except (OSError, ValueError):
+        pass
+    publish(state / MODEL_OWNED, entry)
+
+
+def require_publication(state, names, *, reconcile=False):
+    """A second window cannot infer that a pull stopped from a missing
+    name. Ollama may still publish it after the first connection closes."""
+    entry = owned(state)
+    if entry is not None and entry["name"] not in names:
+        marker = state / MODEL_OWNED
+        if not restarted_after_check(marker, entry) or entry["name"] in library():
+            raise Unmet("model=checking\nOllama may still be checking the download. If the model does not appear, restart Ollama and check again.")
+        # A read can offer setup, but only a writer holding MODEL_LOCK
+        # retires the record. A restarted server with no name owns nothing.
+        if reconcile:
+            marker.unlink()
+        return None
+    return entry
 
 
 def drop_owned(state, names):
     """Delete the owned library name while it still holds its version, then
     drop the entry."""
-    entry = owned(state)
+    entry = require_publication(state, names, reconcile=True)
     if entry is None:
         return
-    if names.get(entry["name"]) == entry["version"]:
-        ask("DELETE", "/api/delete", {"model": entry["name"]})
+    if names[entry["name"]] == entry["version"]:
+        for model in models("/api/tags"):
+            if model["name"] == entry["name"] and model["digest"] == entry["version"]:
+                ask("DELETE", "/api/delete", {"model": model["model"]})
+                break
     (state / MODEL_OWNED).unlink()
 
 
@@ -1627,7 +1781,7 @@ def pull_events(row, state, done):
                     # A closed connection no longer stops it: Ollama ends the
                     # check and stores the name (server/images.go, PullModel
                     # at v0.40.26).
-                    publish(state / MODEL_OWNED, {"name": row["tag"], "version": row["version"]})
+                    record_check(state, row)
                 if "digest" not in event:
                     continue
                 digest = event["digest"].removeprefix("sha256:")
@@ -1653,8 +1807,10 @@ def pull(row, state):
     try:
         pull_events(row, state, done)
     except (OSError, SystemExit, Answered, json.JSONDecodeError) as error:
-        if not isinstance(error, SystemExit):
-            (state / MODEL_OWNED).unlink(missing_ok=True)  # a failed check stores no name
+        # Only an answered failure proves that no name will be published.
+        # A lost stream, incomplete JSON or stop leaves verification pending.
+        if isinstance(error, Answered):
+            (state / MODEL_OWNED).unlink(missing_ok=True)
         if "no space left" in str(error):
             raise ValueError(f"disk=full {error}\nThe disk is full, so the download stopped. Free some space, then try again.") from None
         stopped = f"The download stopped at {size(sum(done.values()))}. Set up local model continues it."
@@ -1671,20 +1827,30 @@ def fetch(row, state, names):
     if row["tag"] not in names:
         print("jarvis-setup: step=model-download", flush=True)
         print(f"Downloading {row['name']}", flush=True)
+        print("Press Ctrl+C to stop the download.", flush=True)
         pull(row, state)
         names = library()
-        publish(state / MODEL_OWNED, {"name": row["tag"], "version": names[row["tag"]]})
         if names[row["tag"]] != row["version"]:
-            drop_owned(state, names)
+            (state / MODEL_OWNED).unlink(missing_ok=True)
             raise changed_version(row)
+        publish(state / MODEL_OWNED, {"name": row["tag"], "version": row["version"]})
     print("jarvis-setup: step=model-copy", flush=True)
     # A request cannot set the context length, and below 23 GiB of card
     # memory Ollama's own is 4096 tokens, so a second model names it
     # (docs/api/openai-compatibility.mdx at v0.40.26). It shares the files of
     # its source, which Ollama downloads when it holds none in this very
     # spelling (server/model.go, parseFromModel).
-    source = next(model["model"] for model in models("/api/tags") if model["name"] == row["tag"])
-    ask("POST", "/api/create", {"model": copy_name(row), "from": source, "parameters": {"num_ctx": CONTEXT}, "stream": False})
+    copy = copy_name(row)
+    held = models("/api/tags")
+    if any(model["name"] == copy for model in held):
+        raise Unmet("model=copy-conflict\nOllama already has a model under this name. VGS will keep it. Choose another model under AI model.")
+    source = next(model["model"] for model in held if model["name"] == row["tag"] and model["digest"] == row["version"])
+    answer = ask("POST", "/api/create", {"model": copy, "from": source, "parameters": {"num_ctx": CONTEXT}, "stream": False})
+    if answer.get("status") != "success":
+        raise ValueError("model=copy-incomplete\nOllama did not finish making the local model. Try again.")
+    copies = recorded_copies(state)
+    copies[copy] = library()[copy]
+    save_copies(state, copies)
     drop_owned(state, names)
 
 
@@ -1749,8 +1915,10 @@ def model_install(judge, value, state, data):
         wait_listener()
         require_version(row)
         names = library()
+        entry = require_publication(state, names, reconcile=True)
+        require_copy(state, copy, names, creating=True)
         # A killed run can leave the entry: keep it only for the copy it lacks.
-        if copy in names or owned(state) != {"name": row["tag"], "version": row["version"]}:
+        if copy in names or entry is None or entry["name"] != row["tag"] or entry["version"] != row["version"]:
             drop_owned(state, names)
             names = library()
         require_pinned(row, names)
@@ -1770,55 +1938,78 @@ def model_install(judge, value, state, data):
         except (OSError, ValueError, KeyError, TypeError, StopIteration) as error:
             raise ValueError(f"model=not-tested error={type(error).__name__}: {error}\n{later}") from error
         if fault is not None:
-            keep = passed_copy(state) == copy
+            keep = (passed_copy(state) or "").lower() == copy
             if not keep:
-                ask("DELETE", "/api/delete", {"model": copy})
-            raise ValueError(f"model=test-failed name={copy} reason={fault}\n{row['name']} did not pass its test."
-                             + (" It stays, because it passed before." if keep else " VGS removed its copy."))
+                delete_copy(state, copy)
+            reason = "The model took more than 30 seconds to load." if fault.startswith("load-seconds=") else (
+                "The model did not fit on the graphics card." if fault == "partly-on-processor"
+                else "The model did not call the timer as requested.")
+            raise ValueError(f"model=test-failed name={copy} reason={fault}\n{row['name']} did not pass its test. {reason}"
+                             + (" VGS kept the copy that passed before." if keep else " VGS removed its copy.")
+                             + " Choose another model under AI model.")
+        copy = verified_spelling(state, copy)
         publish(state / MODEL_READY, {"model": copy})
     print("jarvis-setup: model=" + copy, flush=True)
     print(f"{row['name']} is ready.", flush=True)
 
 
-def model_copies(entry=None):
-    """The size of each copy VGS made, by name, and of the library name that
-    ENTRY, owned's, marks as VGS's while it holds the recorded version."""
+def delete_copy(state, copy):
+    """The last read before deletion must still match the recorded digest.
+    Ollama's delete endpoint takes a name, with no conditional digest."""
+    copies = recorded_copies(state)
+    spelling = verified_spelling(state, copy)
+    ask("DELETE", "/api/delete", {"model": spelling})
+    del copies[copy]
+    save_copies(state, copies)
+    return spelling
+
+
+def model_copies(state, *, reconcile=False):
+    """Sizes for the question and removal, limited to matching records."""
     try:
         held = models("/api/tags")
     except OSError:
         raise Unmet("ollama=stopped\nOllama is not running, so its models cannot be removed. Start it, then try again.") from None
-    return {model["name"]: model["size"] for model in held
-            if model["name"].startswith(MODEL_PREFIX) or entry == {"name": model["name"], "version": model["digest"]}}
+    names = {model["name"]: model["digest"] for model in held}
+    entry = require_publication(state, names, reconcile=reconcile)
+    copies = recorded_copies(state)
+    if entry is not None:
+        copies[entry["name"]] = entry["version"]
+    matches = {model["model"]: model["size"] for model in held
+               if copies.get(model["name"]) == model["digest"]}
+    if not matches:
+        raise Unmet("model=none\nThere is no local model to remove.")
+    return matches
 
 
 def model_removal(state):
     """The question of the Remove window. A copy shares its files with the
     model it was made from, so the size is a bound."""
-    copies = model_copies(owned(state))
-    if not copies:
-        raise Unmet("model=none\nThere is no local model to remove.")
-    return f"Remove the local model? This frees up to {size(sum(copies.values()))}."
+    copies = model_copies(state)
+    return f"Remove {', '.join(copies)}? This frees up to {size(sum(copies.values()))}."
 
 
 def model_remove(state):
     """Delete every copy VGS made, and a library name only under its entry."""
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     with exclusive(state / MODEL_LOCK, wait=0, busy=MODEL_BUSY):
-        copies = model_copies()
+        copies = model_copies(state, reconcile=True)
         try:
             folder = model_folder(listener())
         except Exposed:
             folder = model_folder(None)  # an open server is no reason to keep the files
         before = shutil.disk_usage(folder).free
-        (state / MODEL_READY).unlink(missing_ok=True)
         drop_owned(state, library())
-        for copy in copies:
+        removed = []
+        for copy in filter(is_copy_name, copies):
             # A loaded model keeps its files on the disk until it is unloaded.
-            if copy in [model["name"] for model in loaded_models()]:
+            if copy.lower() in [model["name"] for model in loaded_models()]:
                 ask("POST", "/api/generate", {"model": copy, "keep_alive": 0, "stream": False})
-            ask("DELETE", "/api/delete", {"model": copy})
+            removed.append(delete_copy(state, copy.lower()))
+        publish(state / MODEL_READY, {"removed": removed})
+        names = {name.lower() for name in copies}
         deadline = time.monotonic() + UNLOAD_WAIT
-        while any(model["name"] in copies for model in loaded_models()) and time.monotonic() < deadline:
+        while any(model["name"] in names for model in loaded_models()) and time.monotonic() < deadline:
             time.sleep(0.2)
         freed = max(0, shutil.disk_usage(folder).free - before)
     print(f"jarvis-setup: model=removed copies={len(copies)} freed={freed}", flush=True)
@@ -1827,32 +2018,75 @@ def model_remove(state):
 
 def model_status(judge, value, state, data):
     """The local model row of the Jarvis page: one state and its action."""
-    def report(tone, text, action=False):
-        return {"tone": tone, "text": text, "action": action}
-
     if (state / MODEL_LOCK).exists():
         with shared(state / MODEL_LOCK) as held:
             if not held:
-                return report("info", "Setting up")
+                return {"tone": "info", "text": "Setting up", "action": False}
+            return read_model_status(judge, value, state, data)
+    return read_model_status(judge, value, state, data)
+
+
+def read_model_status(judge, value, state, data):
+    result = model_result(state)
+
+    def report(tone, text, action=False):
+        answer = {"tone": tone, "text": text, "action": action}
+        if "removed" in result:
+            answer["removed"] = result["removed"]
+        return answer
+
+    rows = value["localModels"]["models"]
+    copies, entry = recorded_copies(state), owned(state)
+    row, refusal = None, None
     try:
         row = model_row(judge, value, state, data)
     except Unmet as error:
-        return report("info", str(error).partition("\n")[2])
+        refusal = "A local model needs an NVIDIA graphics card" if str(error).startswith("model=no-card") else str(error).partition("\n")[2]
+        if not copies and entry is None:
+            return report("info", refusal)
+    exposed = False
     try:
-        if listener() is None:
+        try:
+            owner = listener()
+        except Exposed:
+            exposed = True
+            owner = None
+        if owner is None and not exposed:
+            if copies or entry is not None:
+                return report("info", f"Ollama is off. Start it to remove {rows[0]['name']}.", "check")
             return report("info", "Ollama is not running", "setup")
-        names = library()
-    except Unmet as error:
-        return report("warning", str(error).partition("\n")[2])
+        catalog = {model["name"]: model for model in models("/api/tags")}
+        names = {name: model["digest"] for name, model in catalog.items()}
     except (OSError, ValueError, KeyError, TypeError):
-        return report("warning", "Jarvis could not read the models in Ollama", "setup")
-    copy, passed = copy_name(row), passed_copy(state)
-    if passed in names:
-        titles = {copy_name(item): item["name"] for item in value["localModels"]["models"]}
-        return dict(report("ok", titles.get(passed, "The local model") + " is ready", "remove"), model=passed)
-    if copy in names:
-        return report("warning", f"{row['name']} is downloaded, but not tested yet", "setup")
-    return report("info", f"{row['name']} fits this computer, {size(row['bytes'])}", "setup")
+        return report("warning", "Jarvis could not read the list of models from Ollama. Check that Ollama is running and try again.", "check" if copies or entry or exposed else "setup")
+    titles = {copy_name(item): item["name"] for item in rows}
+    try:
+        entry = require_publication(state, names)
+    except Unmet as error:
+        return report("info", str(error).partition("\n")[2], "check")
+    held = {name for name, digest in copies.items() if names.get(name) == digest}
+    if entry is not None and names.get(entry["name"]) == entry["version"]:
+        held.add(entry["name"])
+    if exposed:
+        return report("warning", "Other computers can reach Ollama. Limit access to this computer before setup.", "remove" if held else False)
+    if row is None:
+        return report("info", refusal, "remove" if held else False)
+    passed = result.get("model", "").lower()
+    if passed in held:
+        return dict(report("ok", titles.get(passed, "The local model") + " is ready", "remove"), model=catalog[passed]["model"])
+    if copy_name(row) in names and copy_name(row) not in held:
+        return report("warning", "Ollama already has a model with this name. Choose a different model under AI model.", "remove" if held else False)
+    if held:
+        return dict(report("warning", f"{row['name']} is downloaded but still needs a test", "setup"), aside=True)
+    try:
+        require_card(judge, row)
+    except Exposed:
+        return report("warning", "Other computers can reach Ollama. Limit access to this computer before setup.")
+    except Unmet:
+        return report("info", "The graphics card is busy. Close a game or another AI app and try again.", "setup")
+    except (OSError, ValueError, KeyError, TypeError):
+        return report("warning", "Jarvis could not read the list of models from Ollama. Check that Ollama is running and try again.", "setup")
+    return report("info", f"{row['name']} · {size(row['bytes'])} download · {size(row['need'] * 2**20)} of graphics memory", "setup")
 
 
 def main():

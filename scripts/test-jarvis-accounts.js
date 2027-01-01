@@ -285,6 +285,17 @@ world(async () => {
         return rows;
     }
     let rows = discovery(store);
+    // Setup can start Ollama after the last scan. Its account identity must
+    // survive an absent listener without offering an unavailable provider.
+    const localId = rows.find(item => item.provider === "ollama").id;
+    assert.equal(store.status().ollama, localId);
+    mode("ports", "absent");
+    const stopped = new Accounts(directory, env);
+    stopped.discover();
+    assert.equal(stopped.status().ollama, localId);
+    assert.equal(stopped.status().brains.some(choice => choice.value === localId), false);
+    mode("ports", "present");
+    cases++;
     for (const call of [...calls("cli-calls"), ...calls("port-calls")]) {
         assert.equal(call.env.OPENAI_API_KEY, undefined);
         assert.equal(call.env.VGSHELL_RUNNER_PID, undefined);
@@ -767,7 +778,12 @@ world(async () => {
         const offered = { kind: "read", offers: [
             { value: "fixture-model", label: "fixture-model", efforts: [], effort: "" },
             { value: "fixture-other", label: "fixture-other", efforts: [], effort: "" }] };
+        const copy = "VGS-Jarvis:bonsai-2-27b-f3c4f4208659";
+        const catalog = { data: [{ id: "VGS-Jarvis:mine" }, { id: copy }] };
+        const readCopy = { kind: "read", offers: catalog.data.map(({ id }) => ({ value: id, label: id, efforts: [], effort: "" })) };
         const rows = [
+            { name: "stored-copy", model: copy, catalog, read: readCopy, kind: "accepted" },
+            { name: "lowercase-copy", model: copy.toLowerCase(), catalog, read: readCopy, cause: "model-unavailable" },
             { name: "chosen", model: "fixture-model", catalog: { data: [{ id: "fixture-model" }, { id: "fixture-other" }] }, read: offered, kind: "accepted" },
             { name: "missing", model: "", catalog: { data: [{ id: "fixture-model" }, { id: "fixture-other" }] }, read: offered, cause: "model-required" },
             { name: "unknown", model: "absent", catalog: { data: [{ id: "fixture-model" }, { id: "fixture-other" }] }, read: offered, cause: "model-unavailable" },

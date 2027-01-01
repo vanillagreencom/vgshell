@@ -179,23 +179,89 @@ const manifest = judge.validateManifest(JSON.parse(fs.readFileSync(path.join(pat
     console.log("test-jarvis-setup-gate: control=edit-picker-requirement rejected=true");
 }
 
-// The needs of the local AI models are estimates (artifacts.json), so nothing
-// opens the setup or the removal yet. The launcher, a key, the `openTui` call
-// and the page open a listed screen alone, and the judge refuses an action
-// that names no declared script. Jarvis's own code can still open any script
-// it declares by its name.
-{
-    const folder = path.dirname(file);
-    const windows = ["setup-model", "remove-model"];
-    const raw = JSON.parse(fs.readFileSync(path.join(folder, "manifest.json"), "utf8"));
-    for (const name of windows) assert.ok(name in manifest.tui, name + ": a declared window");
-    assert.deepEqual(Array.from(judge.listedTuis(manifest), tui => tui.name).filter(name => windows.includes(name)), [], "neither window is listed");
-    for (const name of windows) delete raw.tui[name];
-    assert.equal(judge.validateManifest(raw, folder).error, undefined, "no status row, setting or action names either window");
-    assert.equal(manifest.requirements.find(row => row.name === "ollama").requestOnly, true, "no page offers to install Ollama");
-    const code = fs.readdirSync(folder, { recursive: true }).filter(name => /\.(qml|js)$/.test(name));
-    assert.ok(code.includes("Service.qml"));
-    assert.deepEqual(code.filter(name => windows.some(window => fs.readFileSync(path.join(folder, name), "utf8").includes(window))), [], "no Jarvis code opens either window");
+// The page must show the download and memory before setup, and keep Remove
+// reachable after a stop. Exercise the actual Settings projection: an extra
+// can lose its text beside a button even when the status write succeeds.
+function verifyLocalModel(gate) {
+    const entry = manifest.status.localModel;
+    assert.ok(entry, "Settings declares a local model step");
+    assert.equal(manifest.requirements.find(row => row.name === "ollama").requestOnly, true);
+    const ollama = "fixture-ollama";
+    const model = "vgs-jarvis:bonsai-2-27b-f3c4f4208659";
+    const selected = { brain: ollama, model };
+    const ready = { tone: "ok", text: "Bonsai 2 27B is ready", action: "remove", model };
+    const removed = { tone: "info", text: "Available", action: "setup", removed: [model] };
+    // Only a refused save from this session can offer a settings-only retry.
+    // A saved receipt alone or a later choice on another provider cannot.
+    for (const [label, choice, failed, action] of [
+        ["old receipt", selected, null, "setup"],
+        ["removed selection", selected, [model], "retry"],
+        ["removed backup", { fallbacks: [selected] }, [model], "retry"],
+        ["new choice", { brain: ollama, model: "new" }, [model], "setup"],
+        ["another provider", { brain: "other", model }, [model], "setup"]
+    ]) {
+        const localModel = plain(gate.localModelStep(removed, choice, ollama, failed));
+        assert.equal(judge.statusWrite(manifest, {}, "localModel", localModel).ok, true, label);
+        const press = judge.statusActionRequest(manifest, "vgs.jarvis", true, { localModel }, "localModel");
+        assert.deepEqual([press.kind, press.action || press.name], action === "retry" ? ["handler", "retry"] : ["tui", "setup-model"], label);
+        assert.equal(localModel.aside, undefined, label + ": no second removal");
+        if (action === "retry") {
+            const row = judge.statusRows(manifest, { localModel }).find(item => item.key === "localModel");
+            const view = settings.stepView(row, String, jarvisOn, []);
+            assert.ok(view.text.length <= CHIP_TITLE_MAX && view.hint.length > view.text.length, label + ": the failure fits beside its explanation");
+        }
+    }
+    for (const [label, reading, choice, action, aside] of [
+        ["offer", { tone: "info", text: "Bonsai 2 27B · 8.3 GB download · 11.7 GB of graphics memory", action: "setup" }, {}, "setup-model", null],
+        ["no card", { tone: "info", text: "No card", action: false }, {}, null, null],
+        ["small card", { tone: "info", text: "No model for this graphics card has passed the tests yet", action: false }, {}, null, null],
+        ["checking", { tone: "info", text: "Ollama is checking Bonsai 2 27B", action: "check" }, {}, "check", null],
+        ["running", { tone: "info", text: "Setting up" }, {}, null, null],
+        ["removing", { tone: "info", text: "Removing the local model" }, {}, null, null],
+        ["busy", { tone: "info", text: "The graphics card is busy. Close a game or another AI app and try again.", action: "setup" }, {}, "setup-model", null],
+        ["failed", { tone: "warning", text: "Jarvis could not read the models in Ollama", action: "setup" }, {}, "setup-model", null],
+        ["stopped", { tone: "warning", text: "Bonsai 2 27B is downloaded but still needs a test", action: "setup", aside: true }, {}, "setup-model", "remove-model"],
+        ["selected", ready, selected, "remove-model", null],
+        ["another choice", ready, { brain: "other", model }, "setup-model", "remove-model"],
+        ["another model", ready, { brain: ollama, model: "other" }, "setup-model", "remove-model"],
+        ["removed", removed, {}, "setup-model", null]
+    ]) {
+        const value = plain(gate.localModelStep(reading, choice, ollama));
+        assert.equal(judge.statusWrite(manifest, {}, "localModel", value).ok, true, label + ": accepted status");
+        const values = { localModel: value };
+        const rows = judge.statusRows(manifest, values);
+        const row = rows.find(item => item.key === "localModel");
+        assert.equal(settings.besideRows(rows, []).find(item => item.key === row.key).group, "AI model", label);
+        assert.equal(needsUser([row]), false, label + ": an extra never blocks setup");
+        const view = settings.stepView(row, String, jarvisOn, []);
+        const displayed = [view.text, view.hint, ...view.lines].filter(Boolean);
+        assert.equal(displayed.filter(line => line === reading.text).length, 1, label + ": the full reading appears once");
+        assert.ok(view.text.length <= CHIP_TITLE_MAX, label + ": the value or tag stays short");
+        if (label === "offer") assert.equal(view.text, "", "the offer does not repeat beside its button");
+        const buttons = actionRow(row, []);
+        assert.equal(buttons.aside?.name ?? null, aside, label + ": second action");
+        const press = judge.statusActionRequest(manifest, "vgs.jarvis", true, values, row.key);
+        assert.equal(press.ok ? press.name || press.action : null, action, label + ": main action");
+    }
+}
+
+// The core retains the previous run across shell restarts and while a new
+// run is open. Only a fresh success can replace the user's model or backup.
+function verifyLocalModelCompletion(gate) {
+    const started = Date.parse("2026-12-31T12:00:00Z");
+    const endedAt = "2026-12-31T12:00:01Z";
+    const success = { running: false, endedAt, code: 0 };
+    for (const [label, run, seen, expected] of [
+        ["no run", null, null, false],
+        ["first opening", { ...success, endedAt: "2026-12-31T11:59:59Z" }, null, false],
+        ["still running", { ...success, running: true }, null, false],
+        ["cancelled", { ...success, code: 130 }, null, false],
+        ["failed", { ...success, code: 1 }, null, false],
+        ["missing time", { ...success, endedAt: null }, null, false],
+        ["invalid time", { ...success, endedAt: "?" }, null, false],
+        ["fresh success", success, null, true],
+        ["same success again", success, endedAt, false]
+    ]) assert.equal(gate.localModelCompletion(run, started, seen), expected, label);
 }
 
 // An extra the user may add is a step on Settings, never a fact on Details:
@@ -2855,6 +2921,8 @@ function verifyNoHome(gate) {
 }
 
 function verify(gate) {
+    verifyLocalModel(gate);
+    verifyLocalModelCompletion(gate);
     verifyLocalSetup(gate);
     verifyHomeActions(gate, fs.readFileSync(serviceFile, "utf8"));
     verifyOverBudget(gate, fs.readFileSync(serviceFile, "utf8"));
@@ -3620,6 +3688,13 @@ try {
     // Its controls: a judge that opens the key editor beside a stored key,
     // and a choice handler that opens the download beside the editor.
     const gateSource = fs.readFileSync(file, "utf8");
+    const staleGuard = "Date.parse(run.endedAt) >= started";
+    assert.equal(gateSource.split(staleGuard).length, 2, "one local model completion guard");
+    const staleCopy = path.join(temp, "stale-model-SetupGate.js");
+    fs.writeFileSync(staleCopy, gateSource.replace(staleGuard, "true"));
+    assert.throws(() => verifyLocalModelCompletion(load(staleCopy)), assert.AssertionError,
+        "a previous setup must not change the model on startup");
+    console.log("test-jarvis-setup-gate: control=stale-model-completion rejected=true");
     const keyNeedle = "keys !== undefined && voiceKeys(keys, voice).length === 0) return \"key-editor\";";
     assert.equal(gateSource.split(keyNeedle).length, 2, "the key editor control's text occurs once");
     const keyCopy = path.join(temp, "voice-key-window-SetupGate.js");
@@ -3897,7 +3972,7 @@ try {
         ["Accounts.qml", '        listed = { brain: "", kind: "none" };\n        readList(false);', "        readList(false);"],
         ["Accounts.qml", "const fills = shell.status.viewed || modelChanged;", "const fills = shell.status.viewed;"],
         ["Accounts.qml", "const fills = shell.status.viewed || modelChanged;", "const fills = true;"],
-        ["Accounts.qml", "        seenModel = shell.settings.model;\n", ""],
+        ["Accounts.qml", "        seenModel = shell.settings.model;\n        const fills", "        const fills"],
         ["Accounts.qml", '        lister.output = "";\n', ""],
         ["Accounts.qml", 'catch (error) { answer = { kind: "failed", reason: "helper" }; }', 'catch (error) { answer = { kind: "none" }; }'],
         ["Accounts.qml", 'if (answer.kind === "failed") console.warn("jarvis-accounts: models=" + answer.reason);', ""],

@@ -1,6 +1,6 @@
 # What can Jarvis Voice's AI model read and do?
 
-Each conversation asks the AI model of the Provider and key you chose: an app you are signed in to, or an API key you added. The model reads your instructions, skills and memory from your Jarvis home. It acts on this computer only through Jarvis Voice's own actions, and each action passes the action check, which runs it, asks you first or refuses it.
+Jarvis Voice can use a model on this computer, an app you signed in to or an API key you added. The model reads your instructions, skills and memory from your Jarvis home. It acts on this computer only through Jarvis Voice's own actions. The action check runs each action, asks you first or refuses it.
 
 ```mermaid
 flowchart LR
@@ -12,6 +12,28 @@ flowchart LR
     Check -->|refuses it| Model
     Action -->|reports what it read back| Model
 ```
+
+## A model on this computer
+
+In Jarvis Voice settings, look under AI model for [Local model](page:vgs.jarvis/Settings/localModel). Jarvis Voice checks how much memory your NVIDIA graphics card has. It leaves room for dictation, the local voice and your desktop. If no tested model fits, the row says why.
+
+Bonsai 2 27B answered all ten questions correctly in each of three tests on an NVIDIA GeForce RTX 5090. It used up to 11,132 MiB of graphics memory. The median time to the first word was 0.35, 0.31 and 0.36 seconds after the model received the tool result or the question. The first answer after loading the model took longer.
+
+Set up local model opens a window with the download size, graphics memory and license. It also shows what Ollama needs if you have to install it. Ollama runs the model on this computer. Setup stops if Ollama accepts connections from other computers.
+
+After you agree, the window shows how much of the download is complete. Press Ctrl+C to stop the download. If the model is already here, setup can test it without another download.
+
+Jarvis Voice changes your choice only after the model passes a test request with a tool. This ends the conversation. Your previous choice becomes the first backup. A backup can send your last request elsewhere, as [What leaves my computer when I use Jarvis Voice?](HIW-what-leaves.md) explains.
+
+## A stopped download or test
+
+If the connection breaks while Ollama checks the files, it may still finish. Use Check again to see if the model is available. If it still does not appear, restart Ollama and use Check again. You can start setup again once Jarvis Voice confirms the restart and sees that the model is absent. If it cannot confirm the restart or read the list, it keeps waiting.
+
+If the model is there but still needs a test, use Set up local model to try again or Remove to take it off this computer.
+
+Remove names the models and shows how much disk space you could get back. After removal it shows how much space you got back. Jarvis Voice leaves your own models alone. If you replaced a model with a different version, it keeps that version too. Models can share files, so you may get little space back. Ollama stays installed.
+
+If Jarvis Voice was using the removed model, it uses the first remaining backup. With no backup, you can choose a provider under AI model.
 
 ## The app and account
 

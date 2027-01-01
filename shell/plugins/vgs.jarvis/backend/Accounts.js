@@ -1080,7 +1080,12 @@ class Accounts {
         });
         const apps = this.accounts.map((item, index) => item.source.kind === "keyring" ? null : { ...accounts[index], id: item.id })
             .filter(item => item !== null);
-        return { accounts, brains, providers, voiceAccounts, keys, apps, search: { partial: this.partial } };
+        // Accounts.qml needs the stable identity even when setup starts
+        // Ollama after discovery or Remove stops it before the next scan.
+        // Only a discovered server gets an entry in brains.
+        const local = this.localRows().find(item => item.row.id === "ollama");
+        const ollama = this.account(local.row, local.label, { kind: "found" }, local.source).id;
+        return { accounts, brains, providers, ollama, voiceAccounts, keys, apps, search: { partial: this.partial } };
     }
 }
 

@@ -2419,6 +2419,7 @@ Item {
         id: keyEditor
         shell: root.shell
         replyChoice: press => root.replyChoice(press)
+        checkLocalModel: action => action === "retry" ? modelRuntime.retryRemoval() : modelRuntime.check()
         accounts: accountReader
         keys: keyReader
         // A replaced or removed key that a conversation uses ends it, so no
@@ -2503,6 +2504,12 @@ Item {
         onRefreshed: root.hello()
     }
     Jarvis.BrowserRuntime { shell: root.shell }
+    Jarvis.ModelRuntime {
+        id: modelRuntime
+        shell: root.shell
+        viewed: root.settingsViewed
+        accounts: accountReader
+    }
     // The screen task's client, read by the same setup status reader.
     Jarvis.LocalRuntime {
         shell: root.shell

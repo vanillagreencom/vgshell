@@ -35,6 +35,16 @@ Item {
     }
 
     Component {
+        id: modelReader
+        ModelRuntime {
+            shell: parent.shell
+            accounts: parent.reader
+            viewed: parent.viewed
+            command: ["fixture", "local-model"]
+        }
+    }
+
+    Component {
         id: world
 
         Item {
@@ -43,32 +53,44 @@ Item {
             // The plugin's row of the user file, and each key written to it.
             property var user: ({ brain: "claude-a", model: "", effort: "" })
             property var writes: []
+            property string refuse: ""
             // The core's TUI records and the status values the reader set.
             property var tuiState: ({})
             onTuiStateChanged: shell = build()
             property var published: ({})
             // The manifest's voice defaults under the user's row, as the
             // core merges them.
-            readonly property var effective: Object.assign({ voiceProvider: "local", voiceAccount: "", holdToTalk: true }, user)
+            readonly property var effective: Object.assign({ voiceProvider: "local", voiceAccount: "", holdToTalk: true, fallbacks: [] }, user)
             onEffectiveChanged: shell = build()
             // Whether the Settings window shows the Jarvis page.
             property bool viewed: false
             property var shell: null
+            onShellChanged: if (replaceOnStatus) runtime.shell = shell
             readonly property alias reader: accounts
+            property var runtime: null
+            property bool replaceOnStatus: false
+            property int modelWrites: 0
             // What the reader's own `shell` holds, beside what the file holds.
             readonly property string held: accounts.shell.settings.brain + " " + accounts.shell.settings.model + " " + accounts.shell.settings.effort
             readonly property string stored: user.brain + " " + user.model + " " + user.effort
 
             function build() {
-                return { settings: effective, tui: { state: tuiState }, requirements: { missing: [] },
+                return { settings: effective, tui: { state: tuiState }, requirements: { missing: [], revision: 0 },
+                    manifest: { status: { localModel: { type: "state", label: "Local model" } } },
                     status: { get viewed() { return host.viewed; }, isOk: PluginLogic.statusReplyOk, set: (key, value) => host.publish(key, value) },
                     configure: { set: (key, value) => host.write(key, value) } };
             }
             function publish(key, value) {
                 published[key] = value;
+                // Stress the model reader with a fresh facade even on a
+                // repeated publication. Bound recursion before it can
+                // exhaust the stack and let the write count fail the test.
+                if (replaceOnStatus && key === "localModel" && ++modelWrites <= 12)
+                    runtime.shell = build();
                 return "ok";
             }
             function write(key, value) {
+                if (key === refuse) return "refused";
                 writes.push(key + "=" + value);
                 user = Object.assign({}, user, { [key]: value });
                 return "ok";
@@ -112,7 +134,7 @@ Item {
             compare(found.length, 1, "one account read process");
             verify(found[0].running, "an account read runs");
             while (found[0].running) {
-                answer(found[0], { accounts, brains: [], providers: {}, voiceAccounts: voice, keys: [], apps: [], search: { partial: "" } });
+                answer(found[0], { accounts, brains: [], providers: {}, ollama: local, voiceAccounts: voice, keys: [], apps: [], search: { partial: "" } });
                 wait(0);
             }
             return host.published.voiceAccounts.map(choice => choice.value);
@@ -210,6 +232,287 @@ Item {
             const host = open({ voiceProvider: "realtime", voiceAccount: "" });
             compare(read(host, [home]), ["key-home"]);
             compare(host.writes, ["voiceAccount=key-home"]);
+        }
+
+        readonly property string local: "local:fixture"
+        readonly property string copy: "VGS-Jarvis:bonsai-2-27b-f3c4f4208659"
+        readonly property var prior: ({ brain: "claude-a", model: "claude-fable-5-1", effort: "high" })
+        readonly property var other: ({ name: "1", brain: local, model: "vgs-jarvis:mine" })
+
+        function test_setup_keeps_the_previous_choice_once_even_with_a_late_list() {
+            const host = open(Object.assign({ fallbacks: [other] }, prior));
+            read(host, []);
+            verify(host.reader.applyLocalModel(copy));
+            end(top.listed);
+            wait(0);
+            compare(host.stored, local + " " + copy + " ");
+            const backups = host.user.fallbacks;
+            compare(backups.length, 2);
+            compare(backups[0].brain, prior.brain);
+            compare(backups[0].model, prior.model);
+            verify(backups[0].name !== other.name);
+            compare(backups[1], other);
+            host.writes = [];
+            verify(host.reader.applyLocalModel(copy));
+            wait(0);
+            compare(host.writes, []);
+        }
+
+        function test_remove_only_the_deleted_copies_and_promote_once() {
+            const saved = { name: "2", brain: prior.brain, model: prior.model };
+            const removed = { name: "3", brain: local, model: copy };
+            const remote = { name: "4", brain: "other", model: copy };
+            const host = open({ brain: local, model: copy, fallbacks: [removed, saved, other, remote] });
+            read(host, []);
+            verify(host.reader.removeLocalModels([copy]));
+            wait(0);
+            compare(host.stored, prior.brain + " " + prior.model + " ");
+            compare(host.user.fallbacks, [other, remote]);
+            host.writes = [];
+            verify(host.reader.removeLocalModels([copy]));
+            compare(host.writes, []);
+        }
+
+        function test_setup_moves_an_existing_backup_and_removal_keeps_a_different_primary() {
+            const saved = { name: "2", brain: prior.brain, model: prior.model };
+            const host = open(Object.assign({ fallbacks: [other, saved] }, prior));
+            read(host, []);
+            verify(host.reader.applyLocalModel(copy));
+            compare(host.user.fallbacks, [saved, other]);
+            const remaining = { name: "3", brain: local, model: copy };
+            host.viewed = false;
+            host.user = Object.assign({ fallbacks: [other, remaining] }, prior);
+            wait(0);
+            host.writes = [];
+            verify(host.reader.removeLocalModels([copy]));
+            wait(0);
+            compare(host.user.fallbacks, [other]);
+            compare(host.stored, prior.brain + " " + prior.model + " " + prior.effort);
+            compare(host.writes.length, 1);
+        }
+
+        function test_closed_page_and_empty_backup() {
+            const host = open({ brain: "" });
+            host.viewed = false;
+            read(host, []);
+            verify(host.reader.applyLocalModel(copy));
+            wait(0);
+            compare(host.stored, local + " " + copy + " ");
+            compare(host.effective.fallbacks, []);
+            verify(host.reader.removeLocalModels([copy]));
+            wait(0);
+            compare(host.stored, "  ");
+            compare(ProcessRegistry.processes.filter(process => process.command[4] === "models"), []);
+        }
+
+        function test_refused_writes_restore_the_saved_choice() {
+            const host = open(Object.assign({ fallbacks: [other] }, prior));
+            read(host, []);
+            for (const key of ["fallbacks", "brain", "model", "effort"]) {
+                host.refuse = key;
+                verify(!host.reader.applyLocalModel(copy));
+                wait(0);
+                compare(host.stored, prior.brain + " " + prior.model + " " + prior.effort);
+                compare(host.user.fallbacks, [other]);
+            }
+        }
+
+        function localProbe(host) {
+            host.runtime = createTemporaryObject(modelReader, host);
+            verify(host.runtime !== null);
+            wait(0);
+            const probe = ProcessRegistry.processes.find(process => process.command[1] === "local-model");
+            verify(probe !== undefined);
+            return probe;
+        }
+
+        function finishLocal(probe, value) {
+            verify(probe.running, "expected local status for " + JSON.stringify(value));
+            answer(probe, value);
+            wait(0);
+        }
+
+        function test_status_publication_settles_with_a_fresh_shell_on_every_write() {
+            const host = open({ brain: local, model: copy });
+            read(host, []);
+            host.viewed = false;
+            const probe = localProbe(host);
+            host.replaceOnStatus = true;
+            let starts = 0;
+            probe.runningChanged.connect(() => { if (probe.running) starts++; });
+            host.viewed = true;
+            wait(0);
+            compare(starts, 1);
+            finishLocal(probe, { tone: "info", text: "Available", action: "setup" });
+            compare(host.published.localModel.action, "setup");
+            compare(host.modelWrites, 2, "one checking state and one result");
+            verify(!probe.running);
+            host.shell = host.build();
+            wait(0);
+            compare(host.modelWrites, 2, "unrelated facade replacement");
+            host.viewed = false;
+            host.viewed = true;
+            wait(0);
+            finishLocal(probe, { tone: "ok", text: "Ready", action: "remove", model: copy });
+            compare(host.published.localModel.action, "remove");
+            compare(host.modelWrites, 4);
+            host.write("model", other.model);
+            wait(0);
+            compare(host.published.localModel.action, "setup");
+            compare(host.published.localModel.aside, true);
+            host.write("model", copy);
+            wait(0);
+            compare(host.published.localModel.action, "remove");
+            host.write("brain", prior.brain);
+            wait(0);
+            compare(host.published.localModel.action, "setup");
+            compare(host.modelWrites, 7);
+            // Let the event loop run without polling or answering a second
+            // probe. The counts, not elapsed time, judge the idle state.
+            wait(3000);
+            compare(host.modelWrites, 7);
+            compare(starts, 2);
+            verify(!probe.running);
+        }
+
+        function test_model_setup_is_driven_by_a_new_success_even_when_closed() {
+            const host = createTemporaryObject(world, top, { user: prior, tuiState: {
+                "setup-model": { running: false, code: 0, endedAt: "2026-01-01T00:00:00Z" }
+            } });
+            read(host, []);
+            const probe = localProbe(host);
+            verify(!probe.running);
+            host.viewed = true;
+            wait(0);
+            verify(probe.running, "opening Settings starts a check");
+            const ready = { tone: "ok", text: "Ready", action: "remove", model: copy };
+            finishLocal(probe, ready);
+            compare(host.writes, []);
+            host.tuiState = { "setup-model": { running: true, code: null, endedAt: null } };
+            host.viewed = false;
+            wait(0);
+            host.tuiState = { "setup-model": { running: false, code: 0, endedAt: "2099-01-01T00:00:00Z" } };
+            wait(0);
+            verify(probe.running, "the hidden setup completion starts a check");
+            finishLocal(probe, ready);
+            compare(host.stored, local + " " + copy + " ");
+            verify(!probe.running);
+            host.writes = [];
+            host.tuiState = Object.assign({}, host.tuiState);
+            wait(0);
+            verify(!probe.running);
+            compare(host.writes, []);
+            host.tuiState = { "remove-model": { running: false, code: 0, endedAt: "2099-01-01T00:00:01Z" } };
+            wait(0);
+            finishLocal(probe, { tone: "info", text: "Available", action: "setup", removed: [copy] });
+            compare(host.stored, prior.brain + " " + prior.model + " ");
+            compare(host.user.fallbacks, []);
+            verify(!probe.running);
+
+            // A user replacement took the old name. The next removal
+            // deleted only a library name from an interrupted setup.
+            const replacement = { name: "2", brain: local, model: copy };
+            host.user = { brain: local, model: copy, effort: "", fallbacks: [replacement] };
+            wait(0);
+            host.writes = [];
+            host.viewed = true;
+            wait(0);
+            finishLocal(probe, { tone: "info", text: "Available", action: "setup", removed: [copy] });
+            compare(host.published.localModel.action, "setup");
+            compare(host.writes, []);
+            host.viewed = false;
+            host.tuiState = { "remove-model": { running: false, code: 0, endedAt: "2099-01-01T00:00:02Z" } };
+            wait(0);
+            finishLocal(probe, { tone: "info", text: "Available", action: "setup", removed: [] });
+            compare(host.stored, local + " " + copy + " ");
+            compare(host.user.fallbacks, [replacement]);
+            compare(host.writes, []);
+        }
+
+        function test_model_check_after_close_and_failed_run_write_nothing() {
+            const host = open(prior);
+            read(host, []);
+            const probe = localProbe(host);
+            verify(probe.running);
+            const before = host.published.localModel;
+            host.viewed = false;
+            wait(0);
+            const ready = { tone: "ok", text: "Ready", action: "remove", model: copy };
+            if (probe.running) finishLocal(probe, ready);
+            verify(!probe.running);
+            compare(host.published.localModel, before);
+            host.tuiState = { "setup-model": { running: false, code: 130, endedAt: "2099-01-01T00:00:00Z" } };
+            wait(0);
+            verify(!probe.running);
+            compare(host.writes, []);
+        }
+
+        function test_a_check_already_running_cannot_finish_a_later_removal() {
+            const host = open({ brain: local, model: copy });
+            read(host, []);
+            const probe = localProbe(host);
+            host.tuiState = { "remove-model": { running: true, code: null, endedAt: null } };
+            wait(0);
+            verify(!host.published.localModel.action && !host.published.localModel.aside);
+            host.tuiState = { "remove-model": { running: false, code: 0, endedAt: "2099-01-01T00:00:00Z" } };
+            wait(0);
+            finishLocal(probe, { tone: "ok", text: "Ready", action: "remove", model: copy });
+            compare(host.writes, []);
+            finishLocal(probe, { tone: "info", text: "Available", action: "setup", removed: [copy] });
+            compare(host.stored, "  ");
+            verify(!probe.running);
+        }
+
+        function test_refused_removal_retries_only_settings_with_the_current_backup() {
+            for (const closed of [false, true]) {
+                const saved = { name: "2", brain: prior.brain, model: prior.model };
+                const host = open({ brain: local, model: copy, fallbacks: [saved] });
+                read(host, []);
+                const probe = localProbe(host);
+                host.replaceOnStatus = true;
+                finishLocal(probe, { tone: "ok", text: "Ready", action: "remove", model: copy });
+                host.viewed = !closed;
+                host.refuse = "fallbacks";
+                host.tuiState = { "remove-model": { running: false, code: 0, endedAt: "2099-01-01T00:00:00Z" } };
+                wait(0);
+                const result = { tone: "info", text: "Available", action: "setup", removed: [copy] };
+                finishLocal(probe, result);
+                compare(host.stored, local + " " + copy + " ");
+                compare(host.user.fallbacks, [saved]);
+                host.refuse = "";
+                host.write("fallbacks", [other, saved]);
+                host.viewed = true;
+                wait(0);
+                if (probe.running) finishLocal(probe, result);
+                compare(host.published.localModel.action, "retry");
+                compare(host.published.localModel.tone, "warning");
+                compare(host.stored, local + " " + copy + " ");
+                host.runtime.retryRemoval();
+                wait(0);
+                verify(!probe.running);
+                compare(host.stored, local + " " + other.model + " ");
+                compare(host.user.fallbacks, [saved]);
+                compare(host.published.localModel.action, "setup");
+                verify(host.modelWrites <= 12);
+                host.destroy();
+                wait(0);
+            }
+        }
+
+        function test_missing_ollama_identity_shows_a_retry_without_a_late_write() {
+            const host = open(prior);
+            const probe = localProbe(host);
+            const ready = { tone: "ok", text: "Ready", action: "remove", model: copy };
+            finishLocal(probe, ready);
+            host.tuiState = { "setup-model": { running: false, code: 0, endedAt: "2099-01-01T00:00:00Z" } };
+            wait(0);
+            finishLocal(probe, ready);
+            compare(host.published.localModel.action, "setup");
+            compare(host.published.localModel.aside, true);
+            compare(host.published.localModel.tone, "warning");
+            read(host, []);
+            wait(0);
+            compare(host.writes, []);
         }
 
         function test_list_read_saves_its_default() {

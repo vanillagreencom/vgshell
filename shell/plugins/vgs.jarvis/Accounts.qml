@@ -38,6 +38,9 @@ Item {
     // The provider of each offered AI model choice by its id, from the last
     // read; none before its answer and after a failed one.
     property var providers: ({})
+    // The account's identity is independent of whether the listener was up
+    // when we last read the list. Never guess it from a display label.
+    property string ollama: ""
     readonly property string brain: shell === null ? "" : shell.settings.brain
     // The sign-in and the model save() last saw, null before its first
     // sight of them.
@@ -119,6 +122,60 @@ Item {
         for (const key of ["model", "effort"])
             if (wanted[key] !== shell.settings[key] && shell.configure.set(key, wanted[key]) !== "ok")
                 console.warn("jarvis-accounts: model-selection=refused");
+    }
+
+    // The setup and removal windows have already asked. Keep the previous
+    // provider and model first, reusing its list name when it was there.
+    function applyLocalModel(model) {
+        if (shell === null || ollama === "" || !model) return false;
+        const saved = shell.settings;
+        const same = row => row.brain === saved.brain && row.model === saved.model;
+        let fallbacks = saved.fallbacks;
+        if (saved.brain !== "" && !same({ brain: ollama, model })) {
+            let previous = fallbacks.find(same);
+            if (previous === undefined) {
+                let n = 1;
+                while (fallbacks.some(row => row.name === String(n))) n++;
+                previous = { name: String(n), brain: saved.brain, model: saved.model };
+            }
+            fallbacks = [previous].concat(fallbacks.filter(row => !same(row)));
+        }
+        return saveLocalChoice({ fallbacks, brain: ollama, model, effort: "" });
+    }
+
+    // Only names the removal actually returned belong to this operation.
+    function removeLocalModels(names) {
+        if (shell === null || ollama === "" || !Array.isArray(names)) return false;
+        const saved = shell.settings;
+        const removed = row => row.brain === ollama && names.includes(row.model);
+        const fallbacks = saved.fallbacks.filter(row => !removed(row));
+        if (!removed(saved))
+            return saveLocalChoice({ fallbacks, brain: saved.brain, model: saved.model, effort: saved.effort });
+        const next = fallbacks.shift() || { brain: "", model: "" };
+        return saveLocalChoice({ fallbacks, brain: next.brain, model: next.model, effort: "" });
+    }
+
+    // Each write replaces shell. Record the final choice before the queued
+    // save() sees a changed sign-in and clears the model we just selected.
+    function saveLocalChoice(next) {
+        const saved = shell.settings;
+        const written = [];
+        let ok = true;
+        for (const key of ["fallbacks", "brain", "model", "effort"]) {
+            if (JSON.stringify(saved[key]) === JSON.stringify(next[key])) continue;
+            if (shell.configure.set(key, next[key]) !== "ok") {
+                ok = false;
+                for (const undo of written.reverse())
+                    if (shell.configure.set(undo, saved[undo]) !== "ok")
+                        console.warn("jarvis-accounts: local-model-restore=refused key=" + undo);
+                break;
+            }
+            written.push(key);
+        }
+        seenBrain = shell.settings.brain;
+        seenModel = shell.settings.model;
+        if (ok) keysChanged();
+        return ok;
     }
 
     function publishChoice() {
@@ -220,6 +277,7 @@ Item {
             voiceKeys = value.voiceAccounts;
             keyList = value.keys;
             providers = value.providers;
+            if (typeof value.ollama === "string") ollama = value.ollama;
             const accounts = value.accounts.map(item => Words.accountHint(item) === "" ? { label: item.label, value: item.value }
                 : { label: item.label, value: item.value, hint: Words.accountHint(item) });
             const apps = Words.appRows(value.apps, { kind: "found", partial: value.search.partial });

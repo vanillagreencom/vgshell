@@ -1413,6 +1413,51 @@ function localVoiceStep(value, provider, voice) {
     return hearsLocally(provider) ? reading : Object.assign(optionalStep(reading), { hint: LOCAL_VOICE_UNUSED });
 }
 
+// A receipt alone cannot offer a retry. A failed save must still affect
+// the current Ollama selection or one of its backups.
+function needsRemovalRetry(settings, ollama, failed) {
+    if (!failed || !ollama) return false;
+    function matches(row) { return row.brain === ollama && failed.includes(row.model); }
+    return matches(settings) || (settings.fallbacks || []).some(matches);
+}
+
+// StatusLine elides the value and wraps the hint and further lines. With
+// an info action, Steps.stepView hides the value only without a hint, so
+// the offer uses a line. A step with no available action reads its hint
+// alone. The copy name and removed names belong to Accounts alone.
+function localModelStep(value, settings, ollama, failed) {
+    if (needsRemovalRetry(settings, ollama, failed))
+        return { tone: "warning", text: "Save failed", hint: "Jarvis removed the model but could not save your settings", action: "retry" };
+    if (value.hint && typeof value.action === "boolean") {
+        var reason = value.action ? "Jarvis could not read the local model status" : "The check took more than ten seconds";
+        return { tone: "warning", text: COULD_NOT_CHECK, hint: reason + ". Try again.", action: "check" };
+    }
+    var row = { tone: value.tone, text: value.text };
+    if (typeof value.action === "string") row.action = value.action;
+    if (value.aside === true) row.aside = true;
+    if (value.model && (settings.brain !== ollama || settings.model !== value.model)) {
+        row.action = "setup";
+        row.aside = true;
+    }
+    if (row.tone === "ok" || row.tone === "warning") {
+        row.hint = row.text;
+        row.text = row.tone === "ok" ? "Ready" : "Check needed";
+    } else if (row.action) {
+        row.lines = [row.text];
+    } else if (value.action === false) {
+        row.available = false;
+        row.hint = row.text;
+    }
+    return row;
+}
+
+// The TUI record keeps the last end even while another run is open. Only
+// a success since this reader started can change the user's choice.
+function localModelCompletion(run, started, seen) {
+    return !!run && !run.running && run.code === 0 && run.endedAt !== seen
+        && Date.parse(run.endedAt) >= started;
+}
+
 // The value a setup reader publishes when its check gives no answer, by
 // KIND: "failed" for a check that ended in error, "unreadable" for an
 // answer that is no status, "timeout" for a check past its deadline.
