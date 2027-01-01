@@ -405,14 +405,14 @@ Item {
         stdout: SplitParser {
             onRead: line => {
                 const event = Logic.watchLine(line);
-                if (event.kind === "ready") {
-                    root.watch = "ready";
-                    root.read();
-                } else if (event.kind === "event") {
-                    root.read();
-                } else {
+                if (event.kind === "unknown") {
                     console.warn("printers: watcher line unknown: " + line);
+                    return;
                 }
+                // A queued ready can arrive after the last lease sent TERM.
+                if (root.watch === "stopping") return;
+                if (event.kind === "ready") root.watch = "ready";
+                root.read();
             }
         }
         stderr: StdioCollector { id: watchErrors }
@@ -421,9 +421,11 @@ Item {
             if (running || root.closing) return;
             if (root.watch === "stopping") {
                 root.watch = "off";
-                // A cancel CUPS refused, the one line the watcher prints on
-                // a stop.
-                if (watchErrors.text.trim() !== "") console.warn("printers: watcher stopped " + watchErrors.text.trim().split("\n").join(" "));
+                // TERM can end the wrapper before the held watch checks
+                // PPID. Only that refusal on this stop is expected.
+                const errors = watchErrors.text.trim();
+                const parentGone = errors === "printers-watch: refused: parent=gone";
+                if (errors !== "" && !parentGone) console.warn("printers: watcher stopped " + errors.split("\n").join(" "));
                 // A view that opened while the watcher stopped starts it again.
                 if (root.shown) root.read();
                 return;
