@@ -488,8 +488,10 @@ devices_voice_feed_default() {
     "{ \"name\": \"$devices_voice_feed_source\" }" Spa:String:JSON >/dev/null
 }
 devices_voice_feed() { # FILE
+  # The feed stands in for the speaker. Jarvis fades ordinary playback
+  # during capture, which silences this input before speech onset.
   "${shell_env[@]}" pw-cat --playback --target "$devices_voice_feed_sink" \
-    -P '{ node.name = "smoke-voice-player" node.dont-fallback = true node.dont-reconnect = true }' -- "$1"
+    -P '{ node.name = "smoke-voice-player" media.role = Communication node.dont-fallback = true node.dont-reconnect = true }' -- "$1"
 }
 
 # devices_speaker_record OUT: timestamped 10 ms peak blocks from the

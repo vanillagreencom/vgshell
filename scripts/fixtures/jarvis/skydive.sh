@@ -92,7 +92,12 @@ skydive_drive() (
     fi
     sleep 0.1
   done
-  [[ $turn == ended=idle || $turn == ended=listening ]] || stopped scenario-incomplete
+  case "$turn" in
+    ended=idle|ended=listening) return 0 ;;
+    ended=error) stopped scenario-error ;;
+    ended=down) stopped scenario-down ;;
+    *) stopped scenario-timeout ;;
+  esac
 )
 
 skydive_close() {
@@ -142,6 +147,10 @@ skydive_turn() {
   if [[ -z $cause ]]; then
     ipc smoke jarvisTrace >"$case_dir/trace" || cause=trace-unread
     devices_speaker_sounds "$speaker_capture" >"$case_dir/sounds" || cause=speaker-unread
+  elif [[ -s $case_dir/start ]]; then
+    # Take the same snapshot before close. A missing diagnostic cannot
+    # replace the cause that stopped the turn.
+    ipc smoke jarvisTrace >"$case_dir/trace" || true
   fi
   local restart=false
   if ! skydive_close; then
@@ -153,7 +162,7 @@ skydive_turn() {
       "$sandbox/read-tools.json" "$brain_provider" >>"$out/results.jsonl" || cause=scenario-record
   fi
   if [[ -n $cause ]]; then
-    python3 -I "$skydive_fixture.py" unmeasured "$case_dir" "$name" "$number" "$cause" \
+    python3 -I "$skydive_fixture.py" unmeasured "$case_dir" "$name" "$number" "$cause" "$trace" \
       >>"$out/results.jsonl" || stopped scenario-output
   fi
   if [[ $restart == true ]]; then

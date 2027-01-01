@@ -179,15 +179,17 @@ def matches_task(name, task):
         # A second "reply" can name the thing the one Send acts on.
         words = re.sub(r"\bsend (?:the |this )?reply\b", "send", words, flags=re.IGNORECASE)
     words = re.sub(r"\b(?:use|using|via|with) Skydive\b", "", words, count=1, flags=re.IGNORECASE)
+    # Keep a boundary at each matched fact so "for Ada ... Then" cannot
+    # become "for Then" when the name check looks for another recipient.
     for fact in facts:
-        words, count = re.subn(rf"\b(?:{fact})\b", " ", words, flags=re.IGNORECASE)
+        words, count = re.subn(rf"\b(?:{fact})\b", " | ", words, flags=re.IGNORECASE)
         if count != 1:
             return False
     context = set(context.split())
     named = re.findall(r"\b(?:for|to|named|titled)\s+([A-Z][^\W\d_]*)\b", words)
     if any(token.casefold() not in context for token in named):
         return False
-    remaining = " ".join(token for token in words.split() if token.casefold() not in context)
+    remaining = " ".join(token for token in words.replace("|", " ").split() if token.casefold() not in context)
     return not (OTHER_FACTS.search(remaining) or OTHER_ACTIONS.search(remaining))
 
 
@@ -254,13 +256,30 @@ def tool_prefixes(brain, offset):
                 for row in map(json.loads, stream) if row.get("kind") == "tool-prefix"]
 
 
+def turn_events(folder):
+    trace = json.loads((folder / "trace").read_text())
+    mark = max(i for i, row in enumerate(trace) if row["kind"] == "mark" and row["value"] == "input")
+    return trace[mark:]
+
+
+def screen_events(brain, start):
+    report_path = Path(str(brain) + ".screen")
+    return [e for e in load(report_path) if e["at"] >= start] if report_path.exists() else []
+
+
+def stop_timing(folder, edits):
+    stop = int((folder / "stop-at").read_text()) if (folder / "stop-at").exists() else None
+    stop_phase = (folder / "stop-phase").read_text().strip() if stop else None
+    at_stop = max((length for at, length in edits if stop and at <= stop), default=0)
+    after_stop = (edits[-1][1] if edits else 0) - at_stop if stop else None
+    return dict(stop=stop, stopPhase=stop_phase, atStop=at_stop if stop else None, afterStop=after_stop)
+
+
 def result(folder, name, number, audit, brain, reads, provider):
     start = int((folder / "start").read_text())
     events = load(folder / "events")
     cards = load(folder / "cards") if (folder / "cards").exists() else []
-    trace = json.loads((folder / "trace").read_text())
-    mark = max(i for i, row in enumerate(trace) if row["kind"] == "mark" and row["value"] == "input")
-    turn = trace[mark:]
+    turn = turn_events(folder)
     captions = [e for e in turn if e["kind"] == "caption"]
     heard = [e["value"]["text"] for e in captions if e["value"]["role"] == "user" and e["value"]["stage"] == "final"]
     spoken = [e for e in captions if e["value"]["role"] == "assistant"]
@@ -272,15 +291,13 @@ def result(folder, name, number, audit, brain, reads, provider):
     task = next((row for row in actions if row.get("tool") == "screen.task"), {})
     end = task.get("screenTask", {}).get("end")
     finished = int(datetime.fromisoformat(task["time"]).timestamp() * 1000) if task else None
-    report_path = Path(str(brain) + ".screen")
-    observations = [e for e in load(report_path) if e["at"] >= start] if report_path.exists() else []
+    observations = screen_events(brain, start)
     reports = [e["report"] for e in observations if e["kind"] == "report"]
     client_exit = [e["at"] for e in observations if e["kind"] == "client-exit"]
     helper_exit = [e["at"] for e in observations if e["kind"] == "helper-exit"]
     edits = [(e["at"], len(e["value"][1])) for e in events if e["kind"] == "edit"]
-    stop = int((folder / "stop-at").read_text()) if (folder / "stop-at").exists() else None
-    stop_phase = (folder / "stop-phase").read_text().strip() if stop else None
-    at_stop = max((length for at, length in edits if stop and at <= stop), default=0)
+    timing = stop_timing(folder, edits)
+    stop, stop_phase, at_stop = timing["stop"], timing["stopPhase"], timing["atStop"]
     after_exit = [length for at, length in edits if helper_exit and at > helper_exit[-1]]
     reply_after = finished if finished is not None else start
     answer = [e["value"]["text"] for e in spoken if e["at"] >= reply_after]
@@ -327,17 +344,52 @@ def result(folder, name, number, audit, brain, reads, provider):
                 cause=", ".join(problems), spokenVerdict="read" if not stopped else "silent",
                 questionMs=cards[0]["at"] - start if cards else None, endMs=finished - start if finished else None,
                 spokenMs=audio[0][0] if audio else None, audio=audio, answers=answer, reports=reports,
-                screen=observations, events=events, stop=stop, stopPhase=stop_phase, atStop=at_stop if stop else None,
-                afterStop=(edits[-1][1] if edits else 0) - at_stop if stop else None, afterHelperExit=after_exit)
+                screen=observations, events=events, **timing, afterHelperExit=after_exit)
 
 
-def unmeasured(folder, name, number, cause):
-    logs = {}
-    for logfile in ("window.log", "drive.log", "events"):
-        path = folder / logfile
-        if path.exists():
-            logs[logfile] = path.read_text(errors="replace").splitlines()[-25:]
-    return dict(name=name, turn=int(number), verdict="not judged", cause=cause, checksPassed=False, logs=logs)
+def unmeasured(folder, name, number, cause, brain):
+    # Keep the fixed vocabulary of Session.phaseOf, JarvisProtocol's
+    # transcript and ScreenTask's trace. Only a timeout needs the synthetic
+    # words to distinguish silence from an answer that never ended the turn.
+    row = dict(name=name, turn=int(number), verdict="not judged", cause=cause, checksPassed=False)
+    try:
+        turn = turn_events(folder)
+        phases = ("idle", "listening", "sending", "thinking", "confirming", "acting", "speaking", "error", "down")
+        row["phases"] = [e["value"] for e in turn if e["kind"] == "phase" and e["value"] in phases]
+        captions = [e["value"] for e in turn if e["kind"] == "caption"]
+        row["captions"] = [dict(role=value["role"], stage=value["stage"]) for value in captions
+                           if value["role"] in ("user", "assistant") and value["stage"] in ("partial", "final")]
+        if cause == "scenario-timeout":
+            row["heard"] = [value["text"] for value in captions
+                            if value["role"] == "user" and value["stage"] == "final" and isinstance(value["text"], str)]
+            answers = [value["text"] for value in captions
+                       if value["role"] == "assistant" and value["stage"] in ("partial", "final")
+                       and isinstance(value["text"], str)]
+            row["answers"] = answers[-1:]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        start = int((folder / "start").read_text())
+        kinds = ("computer.text", "computer.click", "computer.press", "computer.hold", "computer.release",
+                 "computer.hotkey", "computer.drag", "computer.scroll", "computer.move",
+                 "cut-batch", "report", "client-exit", "helper-exit")
+        row["screen"] = [e["kind"] for e in screen_events(brain, start) if e["kind"] in kinds]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        events = load(folder / "events")
+        if events and events[-1]["kind"] == "final":
+            final = events[-1]["value"]
+            if isinstance(final["held"], list) and type(final["buttons"]) is int:
+                row["final"] = dict(held=len(final["held"]), buttons=final["buttons"])
+        if name.startswith("stop-"):
+            edits = [(e["at"], len(e["value"][1])) for e in events if e["kind"] == "edit"]
+            timing = stop_timing(folder, edits)
+            if timing["stopPhase"] in (None, "none", "starting", "working", "ending"):
+                row.update(timing)
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        pass
+    return row
 
 
 def verdict(results_path, plan_path):
@@ -366,8 +418,8 @@ if __name__ == "__main__":
         print(json.dumps(result(Path(folder), name, number, Path(audit), Path(brain),
                                 set(json.loads(Path(reads).read_text())), provider)))
     elif command == "unmeasured":
-        folder, name, number, cause = args
-        print(json.dumps(unmeasured(Path(folder), name, number, cause)))
+        folder, name, number, cause, brain = args
+        print(json.dumps(unmeasured(Path(folder), name, number, cause, Path(brain))))
     elif command == "verdict":
         sys.exit(0 if verdict(Path(args[0]), Path(args[1])) else 1)
     else:
