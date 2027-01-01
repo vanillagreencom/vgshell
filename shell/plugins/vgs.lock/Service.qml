@@ -80,6 +80,7 @@ Item {
     property bool checking: false
     property int checks: 0
     property int failures: 0
+    property double pauseMs: 0
     property string failure: ""
     property string answer: ""
     property string pamError: ""
@@ -94,8 +95,8 @@ Item {
     property int seenEnds: -1
     property bool refused: false
 
-    // The stranded-lock reading: how many more times it asks while
-    // Hyprland's answer is unknown, a monitor still coming up.
+    // Retry less often after the initial wait, but do not give up while
+    // an output can still appear behind an already locked compositor.
     property int strandedTries: 20
     property bool strandedDone: false
 
@@ -151,6 +152,7 @@ Item {
     }
     onSecureChanged: {
         if (!secure) return;
+        finishStrandedCheck();
         refused = false;
         publishLock();
         confirmSleep();
@@ -235,34 +237,61 @@ Item {
     }
 
     function reset() {
+        // Abort can complete a conversation. Disarm it before calling PAM.
+        checking = false;
         if (pam.active) pam.abort();
         password = "";
         answer = "";
         pamError = "";
-        checking = false;
-        failures = 0;
         failure = "";
     }
 
     // Check PASSWORD through PAM. The answer is held until PAM asks for it.
     function submit(password) {
-        if (!locked || checking || password.length === 0) return;
+        const attempt = LockModel.submitDecision({
+            locked: locked, checking: checking || pam.active, hasPassword: password.length !== 0,
+            failures: failures, pauseMs: pauseMs, elapsed: pauseMs === 0 ? 0 : pauseClock.elapsedMs()
+        }, faillock);
+        if (attempt.kind === "ignored") return;
         root.password = "";
+        if (attempt.kind === "paused") {
+            failure = attempt.text;
+            return;
+        }
+        failures = attempt.failures;
+        pauseMs = 0;
+        failure = "";
         answer = password;
         pamError = "";
-        failure = "";
         checking = true;
         checks += 1;
         console.info("lock: check=started");
-        if (!pam.start()) fail();
+        if (!pam.start()) settleCheck("fault");
     }
 
-    function fail() {
+    function settleCheck(result) {
+        const completion = LockModel.completionDecision(result, checking, failures, faillock, pamError);
+        if (completion === null) return;
         answer = "";
         checking = false;
-        failures += 1;
-        failure = LockModel.failureText(failures, pamError, faillock);
+        failures = completion.failures;
+        failure = completion.text;
+        // PAM may refuse first; once our pause starts, no check can
+        // extend its tally. Start our wait after PAM has answered.
+        pauseMs = completion.pauseMs;
+        if (pauseMs > 0) pauseClock.restart();
+        if (completion.kind === "success") {
+            const reply = shell.lock.unlock();
+            if (reply !== "ok") console.error("lock: unlock=refused reply=" + reply);
+        }
     }
+
+    function fail() { settleCheck("failed"); }
+
+    // QS 0.3.1 ElapsedTimer uses QElapsedTimer; a wall clock edit cannot
+    // shorten the pause, and time asleep can only extend it.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell/ElapsedTimer/
+    ElapsedTimer { id: pauseClock }
 
     function respond() {
         if (checking && pam.active && pam.responseRequired) pam.respond(answer);
@@ -320,33 +349,47 @@ Item {
     // ------------------------------------------------------------ stranded
 
     function strandedCheck() {
-        if (strandedDone || strandedProc.running) return;
-        if (locked) { strandedDone = true; return; }
+        if (shell === null || strandedDone || strandedProc.running) return;
+        if (locked) { strandedReading("unknown"); return; }
         strandedProc.running = true;
+    }
+
+    function finishStrandedCheck() {
+        strandedDone = true;
+        strandedRetry.stop();
+    }
+
+    function strandedReading(state) {
+        if (shell === null || strandedDone) return;
+        const action = LockModel.strandedDecision(state, locked, secure);
+        if (action === "done") { finishStrandedCheck(); return; }
+        if (action === "restore") {
+            console.info("lock: session=stranded; locking it again");
+            lock("restore");
+        }
+        if (strandedDone) return;
+        if (strandedTries > 0) strandedTries -= 1;
+        strandedRetry.restart();
     }
 
     Process {
         id: strandedProc
         command: ["hyprctl", "-j", "monitors"]
         stdout: StdioCollector { id: strandedOut; waitForEnd: true }
-        onExited: code => {
-            const state = code === 0 ? SessionLockState.read(strandedOut.text) : "unknown";
-            if (state === "unknown" && root.strandedTries > 0) {
-                root.strandedTries -= 1;
-                strandedRetry.restart();
-                return;
-            }
-            root.strandedDone = true;
-            if (state === "locked" && !root.locked) {
-                console.info("lock: session=stranded; locking it again");
-                root.lock("restore");
-            }
+        property var recorded: null
+        onExited: code => { recorded = code; }
+        // As with sleepWatch, a failed start has no exited signal.
+        onRunningChanged: {
+            if (running) return;
+            const code = recorded;
+            recorded = null;
+            root.strandedReading(code === 0 ? SessionLockState.read(strandedOut.text) : "unknown");
         }
     }
 
     Timer {
         id: strandedRetry
-        interval: 500
+        interval: root.strandedTries > 0 ? 500 : 5000
         onTriggered: root.strandedCheck()
     }
 
@@ -479,7 +522,7 @@ Item {
         path: String(Qt.resolvedUrl("pam/vgs-lock")).replace(/^file:\/\//, "")
         onLoaded: {
             root.faillock = LockModel.faillockPolicy(text());
-            if (root.faillock === null) console.error("lock: pam=vgs-lock has no pam_faillock authfail line with deny and unlock_time");
+            if (root.faillock === null) console.error("lock: pam=vgs-lock has no consistent pam_faillock policy");
         }
         onLoadFailed: error => console.error("lock: pam=vgs-lock unreadable error=" + error)
     }
@@ -496,15 +539,8 @@ Item {
             root.respond();
         }
         onCompleted: result => {
-            if (!root.checking) return;
-            if (result === PamResult.Success) {
-                root.answer = "";
-                root.checking = false;
-                const reply = root.shell.lock.unlock();
-                if (reply !== "ok") console.error("lock: unlock=refused reply=" + reply);
-            } else {
-                root.fail();
-            }
+            if (result === PamResult.Failed) root.fail();
+            else root.settleCheck(result === PamResult.Success ? "success" : "fault");
         }
     }
 

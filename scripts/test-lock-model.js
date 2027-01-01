@@ -19,16 +19,22 @@ const same = (got, want, message) => assert.deepEqual(JSON.parse(JSON.stringify(
 function verify(model) {
     // The shipped stack: ten failures, then two minutes.
     same(model.faillockPolicy(stack), { deny: 10, unlockSeconds: 120 }, "the shipped stack's pause");
+    const stackWith = (pre, fail, success) => [pre, fail, success].map((args, i) =>
+        "auth required pam_faillock.so " + ["preauth", "authfail", "authsucc"][i] + " " + args).join("\n");
+    const terms = "deny=5 unlock_time=90";
     const POLICIES = [
-        ["the authfail line is the source", "auth required pam_faillock.so preauth silent deny=3 unlock_time=60\nauth [default=die] pam_faillock.so authfail deny=5 unlock_time=90", { deny: 5, unlockSeconds: 90 }],
-        ["a commented line is none", "# auth [default=die] pam_faillock.so authfail deny=5 unlock_time=90", null],
+        ["all three phases agree", stackWith(terms, terms, terms), { deny: 5, unlockSeconds: 90 }],
+        ["all three phases must agree", stackWith(terms, terms, "deny=3 unlock_time=90"), null],
+        ["the former shipped stack lacks an authsucc policy", stackWith(terms, terms, ""), null],
+        ["an absent authsucc line has no policy", stackWith(terms, terms, terms).split("\n").slice(0, 2).join("\n"), null],
+        ["a commented line is none", stackWith(terms, terms, terms).replace("\nauth required pam_faillock.so authsucc", "\n# auth required pam_faillock.so authsucc"), null],
         ["a line without unlock_time is none", "auth [default=die] pam_faillock.so authfail deny=5", null],
-        ["deny=0 is no pause", "auth [default=die] pam_faillock.so authfail deny=0 unlock_time=90", null],
+        ["deny=0 is no pause", stackWith(...Array(3).fill("deny=0 unlock_time=90")), null],
         ["no faillock is none", "auth required pam_unix.so", null]
     ];
     for (const [label, text, want] of POLICIES) same(model.faillockPolicy(text), want, label);
 
-    const policy = { deny: 10, unlockSeconds: 120 };
+    const policy = model.faillockPolicy(stack);
     const FAILURES = [
         ["raw PAM diagnostic", 2, "pam: result=failed", policy, "Could not unlock the screen. Check your password and try again."],
         ["the first failure", 1, "", null, "Wrong password"],
@@ -42,7 +48,47 @@ function verify(model) {
         ["a pause in seconds", 3, "", { deny: 3, unlockSeconds: 90 }, "Too many wrong passwords. Wait 90 seconds before you try again."],
         ["no policy is no pause", 20, "", null, "Wrong password (20)"]
     ];
-    for (const [label, failures, message, pol, want] of FAILURES) assert.equal(model.failureText(failures, message, pol), want, label);
+    for (const [label, failures, message, pol, want] of FAILURES)
+        assert.equal(model.completionDecision("failed", true, failures - 1, pol, message).text, want, label);
+
+    // Authentication always fails and has no tally of its own.
+    let starts = 0, failures = 0, pauseMs = 0;
+    function submit(elapsed, answer = () => "failed") {
+        const attempt = model.submitDecision({ locked: true, checking: false, hasPassword: true, failures, pauseMs, elapsed }, policy);
+        if (attempt.kind !== "start") return attempt.kind;
+        failures = attempt.failures;
+        starts += 1;
+        const result = model.completionDecision(answer(), true, failures, policy, "");
+        failures = result.failures;
+        pauseMs = result.pauseMs;
+        return result.kind;
+    }
+    for (let i = 0; i < policy.deny; i++) assert.equal(submit(0), "failed");
+    assert.equal(pauseMs, 121000, "the monotonic pause includes PAM's final second");
+    assert.equal(submit(0), "paused");
+    assert.equal(submit(120999, () => assert.fail("a correct answer was checked during the pause")), "paused");
+    assert.equal(starts, policy.deny, "no authentication started during the pause");
+    assert.equal(submit(121000), "failed");
+    assert.equal(failures, 1, "the first failure after the pause starts a fresh count");
+    assert.equal(submit(0, () => "fault"), "fault");
+    assert.equal(failures, 1, "a fault keeps the count unchanged");
+    assert.equal(pauseMs, 0, "a fault never starts the pause");
+    assert.equal(model.completionDecision("failed", false, failures, policy, ""), null, "an already settled check is ignored");
+    assert.equal(submit(0, () => "success"), "success");
+    assert.equal(failures, 0, "a successful check resets the count");
+    const ready = { locked: true, checking: false, hasPassword: true, failures: 1, pauseMs: 0, elapsed: 0 };
+    for (const override of [{ locked: false }, { checking: true }, { hasPassword: false }])
+        assert.equal(model.submitDecision({ ...ready, ...override }, policy).kind, "ignored");
+
+    const STRANDED = [
+        ["failed start or unsized output", "unknown", false, false, "retry"],
+        ["a pending request does not overlap", "locked", true, false, "retry"],
+        ["a confirmed lock ends the check", "unknown", true, true, "done"],
+        ["a stranded lock needs content", "locked", false, false, "restore"],
+        ["normal startup ends the check", "unlocked", false, false, "done"]
+    ];
+    for (const [label, state, locked, secure, want] of STRANDED)
+        assert.equal(model.strandedDecision(state, locked, secure), want, label);
 
     const LINES = [
         ["ready", "ready budget_ms=4000", { kind: "ready", budgetMs: 4000, reason: "" }],
@@ -96,9 +142,20 @@ verify(load(file));
 const CONTROLS = [
     ["PAM diagnostics stay out of user text", 'return "Could not unlock the screen. Check your password and try again.";', 'return text;'],
     ["the pause starts at deny", "failures >= policy.deny", "failures > policy.deny"],
-    ["the pause is read from the authfail line", "!/\\bauthfail\\b/.test(line)", "false"],
+    ["the pause blocks an otherwise ready submission", "state.elapsed < state.pauseMs", "false"],
+    ["a fault is not a denial", 'failures: failures, pauseMs: 0, text: "Could not check your password.', 'failures: failures + 1, pauseMs: 0, text: "Could not check your password.'],
+    ["a settled check ignores another completion", "if (!checking) return null;", "if (false) return null;"],
+    ["the last second remains in the pause", "(policy.unlockSeconds + 1) * 1000", "policy.unlockSeconds * 1000"],
+    ["expiry resets only the paused series", "state.pauseMs === 0 ? state.failures : 0", "state.failures"],
+    ["success resets the series", 'if (result === "success") return { kind: result, failures: 0,', 'if (result === "success") return { kind: result, failures: failures,'],
+    ["only a ready submission starts", "!state.locked || state.checking || !state.hasPassword", "false"],
+    ["all phases are required", "phases.preauth && phases.authfail && phases.authsucc ?", "phases.authfail ?"],
+    ["all phases agree", "(policy.deny !== next.deny || policy.unlockSeconds !== next.unlockSeconds)", "false"],
     ["comments are no policy", 'var line = lines[i].replace(/#.*$/, "");', "var line = lines[i];"],
-    ["deny=0 is no pause", " && Number(deny[1]) > 0", ""],
+    ["deny=0 is no pause", " || Number(deny[1]) === 0", ""],
+    ["an unknown stranded reading is retried", 'locked || state === "unknown"', "locked"],
+    ["a pending restore does not overlap", 'locked || state === "unknown"', 'state === "unknown"'],
+    ["a secure lock ends the retry", 'if (secure) return "done";', 'if (false) return "done";'],
     ["a whole minute reads in minutes", 'if (seconds % 60 === 0) return', "if (false) return"],
     ["the count shows after one failure", 'failures > 1 ? "Wrong password (" + failures + ")" : "Wrong password"', '"Wrong password"'],
     ["a released line names its reason", "released reason=(secure|refused|timeout|closed)$", "released reason=(secure|refused|timeout|closed|other)$"],

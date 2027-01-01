@@ -5,20 +5,25 @@
 // lock, PAM, the processes and the password; the password never passes
 // through here.
 
-// The pause pam_faillock takes in PAM TEXT, the plugin's pam/vgs-lock
-// stack: { deny, unlockSeconds } from the `authfail` line's `deny=` and
-// `unlock_time=`, the one source of both numbers; null when the stack holds
-// no such line with both.
+// PAM judges the same tally at each phase; an omitted argument uses the
+// module's default, not the args of an earlier line.
 function faillockPolicy(text) {
     var lines = String(text).split("\n");
+    var policy = null;
+    var phases = {};
     for (var i = 0; i < lines.length; i++) {
         var line = lines[i].replace(/#.*$/, "");
-        if (!/\bpam_faillock\.so\b/.test(line) || !/\bauthfail\b/.test(line)) continue;
+        var phase = /\bpam_faillock\.so\s+(preauth|authfail|authsucc)\b/.exec(line);
+        if (!phase) continue;
         var deny = /\bdeny=([0-9]+)\b/.exec(line);
         var unlock = /\bunlock_time=([0-9]+)\b/.exec(line);
-        if (deny && unlock && Number(deny[1]) > 0) return { deny: Number(deny[1]), unlockSeconds: Number(unlock[1]) };
+        if (!deny || !unlock || Number(deny[1]) === 0 || phases[phase[1]]) return null;
+        var next = { deny: Number(deny[1]), unlockSeconds: Number(unlock[1]) };
+        if (policy !== null && (policy.deny !== next.deny || policy.unlockSeconds !== next.unlockSeconds)) return null;
+        policy = next;
+        phases[phase[1]] = true;
     }
-    return null;
+    return phases.preauth && phases.authfail && phases.authsucc ? policy : null;
 }
 
 // A pause of SECONDS in words, whole minutes when it is one.
@@ -27,14 +32,38 @@ function pauseText(seconds) {
     return seconds + " seconds";
 }
 
-// The line under the password field after FAILURES failed attempts in this
-// lock. From the stack's `deny` failures on, pam_faillock refuses every
-// password, the right one too, until `unlock_time` passes; its own message
-// is `silent`, so the pause is told from POLICY, faillockPolicy's answer.
-// Before that, PAM's last error MESSAGE when it sent one, else the count.
-function failureText(failures, message, policy) {
-    if (policy !== null && policy !== undefined && failures >= policy.deny)
-        return "Too many wrong passwords. Wait " + pauseText(policy.unlockSeconds) + " before you try again.";
+function pauseMessage(policy) {
+    return "Too many wrong passwords. Wait " + pauseText(policy.unlockSeconds) + " before you try again.";
+}
+
+function submitDecision(state, policy) {
+    if (!state.locked || state.checking || !state.hasPassword) return { kind: "ignored" };
+    if (state.elapsed < state.pauseMs) return { kind: "paused", text: pauseMessage(policy) };
+    return { kind: "start", failures: state.pauseMs === 0 ? state.failures : 0 };
+}
+
+function completionDecision(result, checking, failures, policy, message) {
+    if (!checking) return null;
+    if (result === "success") return { kind: result, failures: 0, pauseMs: 0, text: "" };
+    if (result === "fault")
+        return { kind: result, failures: failures, pauseMs: 0, text: "Could not check your password. Try again." };
+    if (result !== "failed") throw new Error("completionDecision: result " + result);
+    failures += 1;
+    if (policy !== null && failures >= policy.deny) {
+        // pam_faillock 1.7.1 compares whole seconds and includes the last second.
+        return { kind: result, failures: failures, pauseMs: (policy.unlockSeconds + 1) * 1000, text: pauseMessage(policy) };
+    }
+    return { kind: result, failures: failures, pauseMs: 0, text: failureText(failures, message) };
+}
+
+function strandedDecision(state, locked, secure) {
+    if (secure) return "done";
+    if (locked || state === "unknown") return "retry";
+    return state === "locked" ? "restore" : "done";
+}
+
+// Before the pause, show PAM's last error when it sent one, else the count.
+function failureText(failures, message) {
     var text = String(message || "").trim();
     if (text !== "") {
         console.warn("lock: pam=" + text);

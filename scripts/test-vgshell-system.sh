@@ -989,7 +989,7 @@ cp -- "$tmp/unattended-restart.py.orig" "$unattended_lib"
 # This fixture crosses the real transaction and login boundary. Its only
 # executables are stand-ins. The password pipe carries a synthetic answer.
 restart_fixture() {
-  timeout 20 python3 -I -B - "$1" "$tmp" <<'PYRESTART'
+  timeout 20 python3 -I -B - "$1" "$tmp" "${2:-}" <<'PYRESTART'
 import contextlib, copy, importlib.util, io, json, os, stat, subprocess, sys, tempfile, tomllib
 from pathlib import Path
 from types import SimpleNamespace
@@ -1075,15 +1075,42 @@ Path('enrolled').touch(exist_ok=False)""",
         run=lambda args, **kw: launch(subprocess.run, args, **kw))
     return root / "device"
 
+CRYPTTAB = {
+    "crypttab-installer": ("crypttab", "{name}\tUUID={uuid} none\n", True),
+    "crypttab-installer-crlf": ("crypttab", "# Root disk\r\n{name}\tUUID={uuid} none\r\n", True),
+    "crypttab-no-key": ("crypttab", "# Root disk\n\n{name} UUID={uuid}  \n", True),
+    "crypttab-dash": ("crypttab", "{name} UUID={uuid} -\n", True),
+    "crypttab-key-file": ("crypttab", "{name} UUID={uuid} /keys/root.key\n", False),
+    "crypttab-tpm": ("crypttab", "{name} UUID={uuid} none tpm2-device=auto\n", False),
+    "crypttab-early": ("crypttab", "{name} UUID={uuid} none x-initrd.attach\n", False),
+    "crypttab-second-disk": ("crypttab", "{name} UUID={uuid} none\nother UUID=22222222-2222-3333-4444-555555555555 none\n", False),
+    "crypttab-duplicate": ("crypttab", "{name} UUID={uuid} none\n{name} UUID={uuid} none\n", False),
+    "crypttab-wrong-name": ("crypttab", "other UUID={uuid} none\n", False),
+    "crypttab-wrong-uuid": ("crypttab", "{name} UUID=22222222-2222-3333-4444-555555555555 none\n", False),
+    "crypttab-initramfs": ("crypttab.initramfs", "{name} UUID={uuid} none\n", False),
+}
+for filename in ("crypttab", "crypttab.initramfs"):
+    for ending, delimiter in (("bare-cr", "\r"), ("nul", "\0")):
+        CRYPTTAB[f"{filename}-{ending}"] = (
+            filename, delimiter.join(("# Root disk", "{name} UUID={uuid} none x-initrd.attach", "")), False
+        )
+
+def refusal_lines(error):
+    diagnostics = io.StringIO()
+    with contextlib.redirect_stderr(diagnostics):
+        owner.report_refusal(error)
+    return diagnostics.getvalue().splitlines()
+
 def exercise(case, root):
     device = prepare(root)
     disk = copy.deepcopy(original)
     events = []
+    name = f"luks-{identity}" if case in CRYPTTAB else "root"
     def commands(*argv, data=None, prompt=False, deadline=None):
         if argv == ("/usr/bin/findmnt", "-rn", "--mountpoint", "/", "-o", "FSTYPE"):
             return b"btrfs\n"
         if argv == ("findmnt", "-rn", "--mountpoint", "/", "-o", "SOURCE"):
-            return b"/dev/mapper/root[/@]\n"
+            return f"/dev/mapper/{name}[/@]\n".encode()
         if argv == ("cryptsetup", "luksUUID", device):
             return identity.encode()
         if argv == ("cryptsetup", "luksDump", "--dump-json-metadata", device):
@@ -1184,9 +1211,22 @@ def exercise(case, root):
         assert owner.status("", uid) == "needed off"
     if case == "rejected-enrollment":
         (root / "reject").touch()
+    if case in CRYPTTAB:
+        # Match the installer's rd.luks.uuid and generated mapping name.
+        (root / "proc/cmdline").write_text(f"rd.luks.uuid={identity}")
+        (root / "dev/mapper/root").rename(root / "dev/mapper" / name)
+        (root / "sys/class/block/dm-0/dm/uuid").write_text(f"CRYPT-LUKS2-{identity.replace('-', '')}-{name}")
+        filename, text, allowed = CRYPTTAB[case]
+        (root / "etc" / filename).write_text(text.format(name=name, uuid=identity))
     try:
         owner.apply(uid)
     except owner.Refusal as error:
+        if case in CRYPTTAB and not allowed:
+            assert str(error) == "foreign-unlock-policy"
+            assert disk == original and not events and owner.load() is None and not (root / "asked").exists()
+            lines = refusal_lines(error)
+            assert lines[-1] == f"{owner.TAG}: refused: {error}" and len(lines) == 2, lines
+            return
         assert case == "rejected-enrollment" and str(error) == "enrollment-failed"
         assert disk == original and owner.load() is None
         assert owner.READING.read_bytes() == b"off\n" and owner.status("", uid) == "needed off"
@@ -1195,6 +1235,10 @@ def exercise(case, root):
         assert str(error) == "cut" and case in {"cut-before-mark", "cut-after-mark"}
     assert (root / "asked").exists()
     rec = owner.load()
+    if case in CRYPTTAB:
+        assert allowed and rec["phase"] == "armed" and events == ["test"]
+        assert disk["tokens"]["3"][owner.TAG]["name"] == name
+        return
     if case.startswith("cut-"):
         assert rec["phase"] == "enrolling"
         assert not owner.READING.exists() and owner.status("", uid) == "unknown reconcile"
@@ -1258,7 +1302,8 @@ def exercise(case, root):
     events.clear()
     if case in {"first-start", "bad-password", "missing-reading", "failed-publication"}:
         assert owner.greeter_login() == owner.LOGIN_CONFIG
-        assert tomllib.loads(owner.LOGIN_CONFIG.read_text())["initial_session"]["user"] == "user"
+        initial = tomllib.loads(owner.LOGIN_CONFIG.read_text())["initial_session"]
+        assert initial == {"user": "user", "command": "/usr/bin/start-hyprland -- --locked-cmd true"}, initial
         assert events == ["test"]
     else:
         assert owner.greeter_login() == owner.GREETER_CONFIG
@@ -1277,8 +1322,11 @@ def exercise(case, root):
                 "replaced-recovery", "moved-token", "moved-slot", "wrong-disk"}:
         assert not owner.READING.exists()
     if case == "first-start":
+        # Reboot with the same installed drop-in and enrolled key, but no /run state.
         owner.CONSUMED.rmdir()
+        owner.LOGIN_CONFIG.unlink()
         assert owner.greeter_login() == owner.LOGIN_CONFIG
+        assert tomllib.loads(owner.LOGIN_CONFIG.read_text())["initial_session"] == initial
         assert events == ["test", "test"]
     before = copy.deepcopy(disk)
     try:
@@ -1312,7 +1360,7 @@ def exercise(case, root):
     if case != "failed-publication":
         assert owner.READING.read_bytes() == b"off\n" and owner.status("", uid) == "needed off"
 
-for case in ("first-start", "off-at-start", "token-failure", "stale-greeter", "already-off",
+cases = (*CRYPTTAB, "first-start", "off-at-start", "token-failure", "stale-greeter", "already-off",
              "rejected-enrollment",
              "blocked-header", "failed-header", "untrusted-reading", "unreadable-root", "stale-off",
              "missing-reading", "failed-publication",
@@ -1320,10 +1368,17 @@ for case in ("first-start", "off-at-start", "token-failure", "stale-greeter", "a
              "missing", "stale", "cut-before-mark", "cut-after-mark", "unmarked",
              "other-token", "changed-token", "changed-slot", "replaced-recovery", "moved-slot",
              "moved-token", "other-account", "wrong-disk", "bad-password", "bad-password-disarming",
-             "failed-wipe", "changed-recovery"):
+             "failed-wipe", "changed-recovery", "generic-refusal")
+for case in (sys.argv[3],) if sys.argv[3] else cases:
     with tempfile.TemporaryDirectory(dir=sys.argv[2]) as scratch:
         try:
-            exercise(case, Path(scratch))
+            if case == "generic-refusal":
+                prepare(Path(scratch))
+                error = owner.Refusal("root-required")
+                lines = refusal_lines(error)
+                assert lines[-1] == f"{owner.TAG}: refused: {error}" and len(lines) == 2, lines
+            else:
+                exercise(case, Path(scratch))
         except Exception:
             print("restart fixture failed:", case, file=sys.stderr)
             raise

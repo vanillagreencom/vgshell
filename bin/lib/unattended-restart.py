@@ -35,9 +35,7 @@ REPAIR_TEXT = "The disk key needs repair. Check the disk before you restart."
 
 
 class Refusal(Exception):
-    def __init__(self, reason, text=""):
-        super().__init__(reason)
-        self.text = text
+    pass
 
 
 def require(condition, reason):
@@ -166,7 +164,7 @@ def normal_root(prefix="", *, deadline=None):
                  deadline=deadline).decode().strip()
     require(fstype, "root-mapping-unsupported")
     if fstype == "overlay":
-        raise Refusal("overlay-root", OVERLAY_TEXT)
+        raise Refusal("overlay-root")
 
 
 def supported(root):
@@ -293,8 +291,7 @@ def verify_passphrase(device, slot):
         run("cryptsetup", "open", "--type", "luks2", "--disable-external-tokens", "--tries", "1",
             "--test-passphrase", "--key-slot", slot, device, prompt=True)
     except (Refusal, OSError, KeyboardInterrupt):
-        raise Refusal("recovery-check-failed",
-                      "VGS could not verify the disk passphrase. VGS made no changes to the disk key.") from None
+        raise Refusal("recovery-check-failed") from None
 
 
 def eligible(uid):
@@ -407,7 +404,7 @@ def owned_binding(metadata, identity, name, uid, rec):
         slot = token.get("keyslots", [])
         if (NUMBER.fullmatch(token_id) and isinstance(slot, list) and len(slot) == 1
                 and isinstance(slot[0], str) and NUMBER.fullmatch(slot[0])):
-            raise Refusal(f"unmarked-key token={token_id} slot={slot[0]}", REPAIR_TEXT)
+            raise Refusal(f"unmarked-key token={token_id} slot={slot[0]}")
         raise Refusal("enrollment-ownership-uncertain")
     binding = live_binding(metadata, identity, name, uid, rec["generation"])
     require(all(binding.get(key) == value for key, value in rec.items()
@@ -415,14 +412,33 @@ def owned_binding(metadata, identity, name, uid, rec):
     return binding
 
 
+def check_crypttab(identity, name):
+    for filename in ("/etc/crypttab.initramfs", "/etc/crypttab"):
+        path = Path(filename)
+        if not exists(path):
+            continue
+        data = read(path)
+        # systemd v263 read_line_full (src/basic/fileio.c) also ends records
+        # on bare CR and NUL; do not let either hide a record after a comment.
+        require(not re.search(rb"\r(?!\n)|\0", data), "foreign-unlock-policy")
+        lines = [line.strip(" \t\r") for line in data.decode().split("\n")]
+        active = [line for line in lines if line and not line.startswith("#")]
+        if not active:
+            continue
+        # mkinitcpio sd-encrypt does not copy this entry into the initramfs.
+        # systemd v263 cryptsetup-generator.c creates the host unit; cryptsetup.c
+        # returns on an active mapping before checking keys or the LUKS token.
+        require(filename == "/etc/crypttab" and len(active) == 1, "foreign-unlock-policy")
+        fields = re.split(r"[ \t]+", active[0])
+        root = [name, f"UUID={identity}"]
+        require(fields in (root, root + ["none"], root + ["-"]), "foreign-unlock-policy")
+
+
 def apply(uid):
     with transaction(system=True):
         identity, name, device = root_mapping()
         require(supported(Path("/")), "boot-setup-unsupported")
-        for path in (Path("/etc/crypttab.initramfs"), Path("/etc/crypttab")):
-            if exists(path):
-                require(not any(line.strip() and not line.lstrip().startswith("#")
-                                for line in read(path).decode().splitlines()), "foreign-unlock-policy")
+        check_crypttab(identity, name)
         prior = load()
         require(prior is None or (prior["uid"] == uid and prior["phase"] == "armed"),
                 "turn-off-before-rearming")
@@ -558,7 +574,8 @@ def greeter_login():
             except (OSError, Refusal, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
                 clear_reading()
                 raise
-            session = f'\n[initial_session]\nuser = "{user}"\ncommand = "/usr/bin/start-hyprland"\n'
+            # Hyprland needs a nonempty command before VGS starts; only the lock plugin's stranded check takes over.
+            session = f'\n[initial_session]\nuser = "{user}"\ncommand = "/usr/bin/start-hyprland -- --locked-cmd true"\n'
             put(LOGIN_CONFIG, base + session.encode(), 0o600)
             return LOGIN_CONFIG
     except Refusal as problem:
@@ -590,23 +607,48 @@ def main():
 
 
 def report_refusal(problem):
-    print(f"{TAG}: refused: {problem}", file=sys.stderr)
-    if problem.text:
-        print(problem.text, file=sys.stderr)
-        if str(problem) != "recovery-check-failed":
-            return
-    if str(problem) in {"enrollment-ownership-uncertain", "enrollment-revocation-unverified",
-                        "enrollment-commit-unverified", "journal-invalid", "luks-header-changed"}:
-        print(REPAIR_TEXT, file=sys.stderr)
-    else:
+    messages = {
+        "account-locked": "This account cannot sign in with a password; restore that access before trying again.",
+        "account-unsupported": "This account cannot use Unattended restart; sign in with a local user account.",
+        "boot-arguments-unsupported": "VGS does not recognize this disk's startup settings; ask your administrator to check them.",
+        "boot-setup-unsupported": "This computer's startup setup does not support Unattended restart; leave it off.",
+        "enrollment-commit-unverified": REPAIR_TEXT,
+        "enrollment-failed": "VGS could not add the disk key; check your disk passphrase before trying again.",
+        "enrollment-ownership-uncertain": REPAIR_TEXT,
+        "enrollment-revocation-unverified": REPAIR_TEXT,
+        "file-not-regular": "A required settings file is not a regular file; ask your administrator to check it.",
+        "foreign-unlock-policy": "VGS found another disk unlock setting; ask your administrator to check it before trying again.",
+        "greeter-foreign": "VGS could not verify the sign-in setup; ask your administrator to check it.",
+        "greeter-unsupported": "Unattended restart requires the VGS sign-in screen; set it up before trying again.",
+        "header-read-timeout": "The disk did not respond in time; check the disk before trying again.",
+        "incomplete-operation": REPAIR_TEXT,
+        "journal-invalid": REPAIR_TEXT,
+        "luks-header-changed": REPAIR_TEXT,
+        "luks2-header-unreadable": "VGS could not read the disk's encryption settings; check the disk before trying again.",
+        "other-account": "Another account turned on Unattended restart; use that account to turn it off.",
+        "overlay-root": OVERLAY_TEXT,
+        "recovery-check-failed": "VGS left the disk key unchanged because it could not verify the passphrase; try again with the passphrase you use at startup.",
+        "recovery-slot-unverified": "VGS could not verify the disk's passphrase key; check the disk before trying again.",
+        "root-mapping-unsupported": "VGS could not verify the system disk; ask your administrator to check the disk setup.",
+        "terminal-required": "This change needs an interactive terminal; open Unattended restart from Settings.",
+        "turn-off-before-rearming": "An earlier setup still needs attention; turn off Unattended restart before trying again.",
+        "unmarked-key": REPAIR_TEXT,
+        "untrusted-file": "VGS could not trust a required settings file; ask your administrator to check its permissions.",
+        "wrong-disk": "The disk does not match the startup settings; ask your administrator to check the system disk.",
+    }
+    code = str(problem).partition(" ")[0]
+    text = messages.get(code, "VGS could not finish the change; ask your administrator to check the details below.")
+    print(text, file=sys.stderr)
+    if text not in (OVERLAY_TEXT, REPAIR_TEXT):
         # An armed record alone says nothing about a failed write.
         try:
             rec = load()
         except (Refusal, OSError, ValueError, KeyError, TypeError):
             print(REPAIR_TEXT, file=sys.stderr)
-            return
-        if rec is not None and rec["phase"] in {"enrolling", "disarming"}:
-            print(REPAIR_TEXT, file=sys.stderr)
+        else:
+            if rec is not None and rec["phase"] in {"enrolling", "disarming"}:
+                print(REPAIR_TEXT, file=sys.stderr)
+    print(f"{TAG}: refused: {problem}", file=sys.stderr)
 
 
 if __name__ == "__main__":
@@ -616,6 +658,5 @@ if __name__ == "__main__":
         report_refusal(problem)
         sys.exit(1)
     except (OSError, ValueError, KeyError, TypeError, KeyboardInterrupt):
-        print(f"{TAG}: refused: incomplete-operation", file=sys.stderr)
-        print(REPAIR_TEXT, file=sys.stderr)
+        report_refusal(Refusal("incomplete-operation"))
         sys.exit(1)
