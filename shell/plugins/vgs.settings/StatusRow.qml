@@ -107,6 +107,7 @@ GroupList {
         info: row.keys === null ? row.view.info : ""
         tone: row.keys === null ? row.view.tone : ""
         text: row.keys === null ? row.view.text : ""
+        plainState: row.view.plainState
         lines: row.keys === null ? row.view.lines : []
         muted: row.view.muted
         error: row.actionReply !== "" ? row.actionReply : row.replyOf()

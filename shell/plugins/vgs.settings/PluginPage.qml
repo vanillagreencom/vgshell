@@ -189,6 +189,43 @@ FocusScope {
     // own: those the manifest places on Settings, and the Details ones.
     readonly property var settingsRows: settingsContent.lists
     readonly property var detailRows: row === null ? [] : Steps.rowsEntries(row.status, "Details").map(entry => entry.key)
+    readonly property int settingsGroupCount: sections.length + lists.length + settingsRows.length + Number(fields.length > 0)
+        + Number(extras.length > 0) + Number(keysDrawn) + Number(problems.length > 0) + Number(paneHolder !== null || moreSettings.length > 0)
+    readonly property var tools: Steps.toolsView(row === null ? [] : row.requirements)
+    readonly property bool toolsStandalone: tools.tools.length > 0 && (statusSections.length === 0 || detailRows.length > 0)
+    // About always has Version. Tools and other sections depend on the plugin.
+    readonly property int detailsGroupCount: 1 + statusSections.length + detailRows.length + Number(toolsStandalone)
+
+    function settingsTitle(section) {
+        const rows = section.keys.length + section.rows.length + section.keys.reduce((count, key) => count + rowsUnder(key).length, 0);
+        const meaningful = section.builtin !== null || (section.lists ?? []).length > 0 || section.rows.some(beside => beside.kind === "keys");
+        return Steps.shortGroupTitle(section.group, settingsGroupCount, rows, meaningful);
+    }
+
+    Component {
+        id: toolsDisclosure
+        Disclosure {
+            flush: true
+            text: "Tools"
+            trailing: [
+                Label {
+                    role: "value"
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: page.tools.text
+                }
+            ]
+            GroupList {
+                rowStyle: "settings"
+                Repeater {
+                    model: ScriptModel {
+                        values: page.tools.tools
+                        objectProp: "name"
+                    }
+                    RequirementRow { required property var modelData; width: parent === null ? 0 : parent.width; requirement: modelData }
+                }
+            }
+        }
+    }
 
     // The rows editor open the plugin asked for (PluginStatus.openEditor),
     // { id, key, form }, or null while none is open, and the state of its
@@ -368,6 +405,7 @@ FocusScope {
                 info: view.info
                 tone: view.tone
                 text: view.text
+                plainState: view.plainState
                 muted: view.muted
                 lines: view.lines
                 hint: view.hint
@@ -694,7 +732,7 @@ FocusScope {
     Pane {
         id: layout
         anchors.fill: parent
-        container: "window"
+        container: "pluginPage"
         bodySpacing: 0
         // This page's pinned tab track is its scrolling header's line.
         dividerWidth: 0
@@ -724,6 +762,7 @@ FocusScope {
                 width: parent.width
                 text: page.row === null ? "" : page.row.name
                 menu: menu
+                leadingGap: Theme.settingsPage.titleLeadGap
 
                 leading: [
                     IconButton {
@@ -778,6 +817,7 @@ FocusScope {
             TabPages {
                 id: tabs
                 width: parent.width
+                spacing: Theme.pluginTabGap()
                 model: ["Settings", "Details"]
                 // The pinned strip's resting offset keeps its focus ring
                 // inside the viewport; content clears that same offset.
@@ -912,7 +952,7 @@ FocusScope {
                             required property int index
                             readonly property bool revealed: page.revealPlace.group === index
                             width: body.width
-                            title: section.modelData.group
+                            title: page.settingsTitle(section.modelData)
 
                             GroupList {
                                 rowStyle: "settings"
@@ -1117,7 +1157,7 @@ FocusScope {
                             id: extrasSection
                             readonly property Item besideRows: extrasPart
                             width: parent.width
-                            title: Steps.EXTRAS_TITLE
+                            title: Steps.shortGroupTitle(Steps.EXTRAS_TITLE, page.settingsGroupCount, page.extras.length, page.extras.some(beside => beside.kind === "keys"))
                             GroupList {
                                 rowStyle: "settings"
                                 width: extrasSection.width
@@ -1183,9 +1223,10 @@ FocusScope {
                     onPositioningComplete: if (page.revealing !== "" && page.revealTab === "Details") Qt.callLater(page.revealField)
 
                     Label {
-                        role: "hint"
+                        role: "body"
                         color: Theme.color.textMuted
                         text: page.row === null ? "" : page.row.description
+                        visible: text !== ""
                         width: parent.width
                         wrapMode: Text.Wrap
                     }
@@ -1235,6 +1276,13 @@ FocusScope {
                                         secretLabel: page.row === null ? "" : page.row.secretLabel
                                     }
                                 }
+                                Loader {
+                                    id: toolsUnderStatus
+                                    width: parent.width
+                                    active: page.tools.tools.length > 0 && !page.toolsStandalone
+                                        && statusSection.modelData.group === page.statusSections[page.statusSections.length - 1]?.group
+                                    sourceComponent: toolsDisclosure
+                                }
                             }
                         }
                     }
@@ -1262,34 +1310,19 @@ FocusScope {
                     // Every tool the plugin uses, closed until asked for,
                     // the ones that lack first. Settings installs them.
                     GroupList {
-                        id: toolsRow
-                        readonly property var view: Steps.toolsView(page.row === null ? [] : page.row.requirements)
-                        rowStyle: "entries"
+                        rowStyle: "settings"
                         width: parent.width
-                        visible: view.tools.length > 0
-                        Disclosure {
+                        visible: page.toolsStandalone
+                        Loader {
                             width: parent.width
-                            text: "Tools"
-                            trailing: [
-                                Label {
-                                    role: "value"
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: toolsRow.view.text
-                                }
-                            ]
-                            Repeater {
-                                model: ScriptModel {
-                                    values: toolsRow.view.tools
-                                    objectProp: "name"
-                                }
-                                RequirementRow { required property var modelData; width: parent === null ? 0 : parent.width; requirement: modelData }
-                            }
+                            active: page.toolsStandalone
+                            sourceComponent: toolsDisclosure
                         }
                     }
 
                     Section {
                         width: body.width
-                        title: "About"
+                        title: Steps.shortGroupTitle("About", page.detailsGroupCount, about.groups.filter(child => child.visible && child.height > 0).length, about.added)
 
                         GroupList {
                             id: about

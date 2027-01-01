@@ -1216,15 +1216,18 @@ bt_main() {
   type_keys -k Return || fail "typing Return on the PIN prompt failed"
   expect_poll "Return sends the PIN, and the pairing releases the agent's lease" "[$bt_default, \"0000\", $bt_off, \"EOF\"]" bt_agent_stdin "$agent_before"
   expect_poll "the third pairing ends done" done bt_phase
-  local bt_held
-  bt_held="$(bt_rect)" || fail "the first row's box is unreadable"
-  expect "the third pairing's line shows while the first row is read" '"Paired with Smoke Speaker"' bt_line
   expect_poll "the pairing's failed connect shows the row's one failure sentence" '["Smoke Speaker did not answer. Check that it is on, nearby and not connected to another device."]' bt_failures
   expect "the speaker's Connect accepts again" installed bt_connect_answer "$bt_speaker" accept
   bt_row_click "Smoke Speaker" || fail "the click on the speaker's row failed"
   expect_poll "a click after the failure connects the paired speaker" "True" bt_device "$bt_speaker" Connected
   expect_poll "the connect clears the speaker's failure sentence" '[]' bt_failures
+  # The click can scroll the speaker into view. Hold the first row's
+  # window box after that scroll and while the result line still shows.
+  local bt_held
+  bt_held="$(bt_rect)" || fail "the first row's box is unreadable"
+  expect "the third pairing's line shows while the first row is read" '"Paired with Smoke Speaker"' bt_line
   expect_poll "the third pairing's result line clears once its time passed" '""' bt_line
+  echo "bluetooth: first row before the timed clear: $bt_held"
   expect "the line's timed clear moves no row control" "$bt_held" bt_rect
   device_transcript -
 

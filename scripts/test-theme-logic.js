@@ -201,7 +201,12 @@ const DEFAULTS = [
     ["stack.page", 20],
     ["stack.section", 24],
     ["stack.heading", 48],
-    ["navList.headingSpace", 48],
+    ["navList.headingSpace", 43],
+    ["settingsPage.sideExtra", 5],
+    ["settingsPage.verticalExtra", 10],
+    ["settingsPage.tabShift", 5],
+    ["settingsPage.titleLeadGap", 4],
+    ["groupList.dividerRoom", 13],
     ["stack.inline", 8],
     ["button.paddingX", 12],
     ["textField.paddingX", 10],
@@ -1726,12 +1731,9 @@ function verifyDrawnWeights(judge) {
     assert.equal(dangerRows(600, "#b74339").length, 1, "control: the judge rejects one red unit lighter at bodyStrong weight");
     assert.equal(dangerRows(400).length, 1, "the actual bodyStrong weight is judged");
     verifyDrawingWeightSources(judge);
-    // Every default typography colour has its drawing role represented, and
-    // `eyebrow`, which nothing draws (the note in Tokens.js), has none.
+    // Every default typography colour has its drawing role represented.
     const sources = judge.readabilityWeights(judge.defaults(TOKENS).values);
-    assert.ok(!Object.values(sources).flat().includes("text.eyebrow.weight"), "a role nothing draws is not judged");
     for (const [role, type] of Object.entries(TOKENS.text)) {
-        if (role === "eyebrow") continue;
         // A role that names one colour is judged as that colour; a role
         // whose colour is an expression is judged under its own path.
         const reference = /^\{([^}]+)\}$/.exec(type.color.value);
@@ -2633,6 +2635,7 @@ const GRID_EXCEPTIONS = [
     [/^textField\.paddingX$/, "optical insets inside one component"],
     [/^(space\.sm|badge\.size\.sm\.paddingX|kbd\.paddingX|menu\.inset)$/, "6 px padding inside a chip, a key cap or a menu's list"],
     [/^groupList\.paddingY$/, "the 6 px that stands a 36 px row in a 48 px box row, the height the owner saw (VGS-2924 design)"],
+    [/^(settingsPage\.(sideExtra|verticalExtra|tabShift)|groupList\.dividerRoom|navList\.headingSpace)$/, "owner-measured optical room in Settings (VGS-3015)"],
     [/^pathChip\.padding$/, "the owner's 3 px path chip padding (Slack 1793993418)"],
     [/^bar\.spacer\.(gap|inset)$/, "the owner's bar gap and separator room"],
     [/^motion\./, "motion distances"],

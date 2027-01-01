@@ -23,9 +23,8 @@
 # requirement once the core's scan reports it, and its Install raises the
 # core's requirement notice; the doctor capability answers for the core's
 # commands and refuses a disabled or unknown owner; the Settings page reads
-# the status rows back; on a narrow monitor the VGS row's own Details
-# opens its clipped error while database rows a failing docker the row
-# plants leaves unknown draw Details too; and, as the controls, a copy
+# the status rows back; on a narrow monitor the VGS retry wraps and
+# database rows with a planted Docker failure offer Details; and, as the controls, a copy
 # whose rows focus only on a change of the target row leaves the second
 # summon unfocused, and a copy of the plugin whose service ignores a run's
 # end and a change of the scan's missing commands leaves the list as it
@@ -160,7 +159,7 @@ row_texts() { ipc smoke itemTexts window vgs.devtools ToolRow | py_reply 'import
 devtools_vgs_button_count() {
   ipc smoke itemTexts window vgs.devtools ToolRow | py_reply 'import json,sys; rows=[row for row in json.load(sys.stdin) if row and row[0]=="VGS"]; assert len(rows)==1, "one VGS ToolRow required"; print(rows[0].count(sys.argv[1]))' "$1"
 }
-vgs_code_lines() { ipc smoke itemTexts window vgs.devtools CodeLine | py_reply 'import json,sys; print(len([row for row in json.load(sys.stdin) if row]))'; }
+devtools_code_lines() { ipc smoke itemTexts window vgs.devtools CodeLine | py_reply 'import json,sys; print(len([row for row in json.load(sys.stdin) if row]))'; }
 # The ended record the presenter of KEY's last run wrote, by file name, or
 # `none`: the presenter writes it when it exits and keeps only the newest.
 ended_record() { local stem="${1/\//@}" f found=none; for f in "$rt_dir/vgshell/tui/$stem@"*.ended.json; do [[ -e $f ]] && found="${f##*/}"; done; echo "$found"; }
@@ -331,18 +330,23 @@ expect "IPC open summons the window again after the keyboard path" ok devtools o
 expect_poll "the window is shown again after the keyboard path" shown window_shown
 expect_poll "the Catalog tab is first and draws every catalog section in order" \
   '["VGS", "Agents", "Apps", "Command-line tools", "Languages", "Editors", "Databases", "Terminals", "Other tools"]' section_titles
+devtools_update_caption() {
+  ipc smoke itemTexts window vgs.devtools Label | py_reply 'import json,re,sys
+print(sum(1 for row in json.load(sys.stdin) for text in row if re.fullmatch(r"Update [0-9]+ tools?", text)))'
+}
+expect "only the update button gives the tool count" 1 devtools_update_caption
 expect "the window switches to Info for the VGS section" '[' select_devtools_tab Info
 # The error fits at the window's width, so no Details button is drawn.
-# This wide reading controls the narrow disclosure check below.
+expect "the VGS heading uses the capitals role" '"eyebrow"' ipc smoke readShownDescendant window vgs.devtools SectionHeader titleRole
 expect_poll "the wide VGS row offers no Details for its unclipped error" 0 devtools_vgs_button_count Details
-expect "the wide VGS row keeps its detail folded" 0 vgs_code_lines
+expect "the wide VGS row keeps its detail folded" 0 devtools_code_lines
 # The window's insets: the content starts, at the VGS section's heading,
 # the same distance in from the window's left side as the VGS row's last
 # chip ends from its right side, within one pixel. The control moves the
 # chip 8 px left in a copy of the same reading, which the check refuses.
 # `[]` is the pass.
 devtools_insets() {
-  python3 - "$(ipc smoke shownWindowGeometry window vgs.devtools SectionHeader VGS)" "$(ipc smoke scopedWindowGeometry window vgs.devtools ToolRow VGS Badge Unknown)" "$(ipc smoke readInstance window vgs.devtools width)" "${1:-}" <<'PY'
+  python3 - "$(ipc smoke shownWindowGeometry window vgs.devtools SectionHeader VGS)" "$(ipc smoke scopedWindowGeometry window vgs.devtools ToolRow VGS Badge "Update unavailable")" "$(ipc smoke readInstance window vgs.devtools width)" "${1:-}" <<'PY'
 import json, sys
 head, chip, width, plant = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "narrow"
 if not head.startswith("[") or not chip.startswith("[") or not width.replace(".", "", 1).isdigit():
@@ -475,7 +479,7 @@ expect_poll "the monitor is 360 logical pixels wide" 360 first_width
 # Other tool rows with a clipped error draw their own Details. The row
 # plants them: a docker whose container list fails leaves every database
 # row docker serves at State unknown, and that error line is longer than
-# the VGS row's, so it clips wherever the VGS line does. The open below
+# the retry guidance. The open below
 # lists again over it.
 cp -- "$shim/docker" "$dev_state/docker.saved"
 printf '#!/bin/sh\necho "docker: planted failure" >&2\nexit 1\n' >"$devtools_row_keep/docker.next"
@@ -492,14 +496,19 @@ planted_details() {
 expect "IPC open summons the window on the narrow monitor" ok devtools open
 expect_poll "the window is shown on the narrow monitor" shown window_shown
 expect_poll "the other mise tool's actions move under its name on a narrow monitor" under actions_place github:acme/extra Update
-expect "the narrow window switches to Info for the VGS Details row" '[' select_devtools_tab Info
-# The same error clips here. Details must expose a copyable line.
-expect_poll "the narrow VGS row offers Details for its clipped error" 1 devtools_vgs_button_count Details
-expect "the narrow VGS row keeps its detail folded" 0 vgs_code_lines
+expect "the narrow window switches to Info for the VGS retry" '[' select_devtools_tab Info
+expect_poll "the VGS row shows the full retry instruction" 1 devtools_vgs_button_count "The check failed. Open Dev Tools again after 10 minutes to retry."
+expect "the retry instruction wraps without Details" 0 devtools_vgs_button_count Details
+vgs_retry_lines() {
+  ipc smoke itemValues window vgs.devtools Label text,lineCount,truncated | py_reply 'import json,sys
+lines = [r for r in json.load(sys.stdin) if r["text"] == "The check failed. Open Dev Tools again after 10 minutes to retry."]
+print(any(r["lineCount"] > 1 and not r["truncated"] for r in lines))'
+}
+expect_poll "the retry instruction wraps without clipping" True vgs_retry_lines
 expect "the narrow window switches to Catalog for planted database rows" '[' select_devtools_tab Catalog
 # The narrow header can put Details below the body viewport. Reveal that
 # exact row's button, then press in the application window's coordinates.
-# Other narrow tool rows can also draw Details. Only VGS owns this click.
+# Other narrow tool rows can also draw Details. Only the chosen database owns this click.
 devtools_any_button_count() {
   ipc smoke itemTexts window vgs.devtools RowAction | py_reply 'import json,sys; print(sum(1 for row in json.load(sys.stdin) if sys.argv[1] in row))' "$1"
 }
@@ -507,23 +516,18 @@ devtools_old_button_guard() { [[ $1 == 1 ]] && echo accepted || echo refused; }
 devtools_details_global="$(devtools_any_button_count Details)"
 expect "control: each planted database row draws its own Details button" "$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])))' "$docker_rows")" planted_details
 expect "control: the old any-action count refuses the planted Details buttons" refused devtools_old_button_guard "$devtools_details_global"
-mv -T -- "$dev_state/docker.saved" "$shim/docker"
-expect "the narrow window switches back to Info for VGS Details" '[' select_devtools_tab Info
-expect "the VGS ToolRow owns exactly one Details button" 1 devtools_vgs_button_count Details
+database="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[0])' "$docker_rows")"
 devtools_details_press() {
-  local shown count
-  count="$(devtools_vgs_button_count "$1")" || return 1
-  [[ $count == 1 ]] || { echo "devtools_details_press: buttons=$count label=$1" >&2; return 1; }
-  shown="$(ipc smoke revealScopedText window vgs.devtools ToolRow VGS RowAction "$1")" || return 1
-  [[ $shown =~ ^[0-9.]+$ ]] || { echo "devtools_details_press: reveal=$shown label=$1" >&2; return 1; }
-  click_scoped_in "window:Dev Tools" window vgs.devtools ToolRow VGS RowAction "$1"
+  local shown
+  shown="$(ipc smoke revealScopedText window vgs.devtools ToolRow "$database" RowAction "$1")" || return 1
+  [[ $shown =~ ^[0-9.]+$ ]] || return 1
+  click_scoped_in "window:Dev Tools" window vgs.devtools ToolRow "$database" RowAction "$1"
 }
-devtools_details_press Details || fail "the click on the VGS row's Details failed"
-expect_poll "Details expands one copyable error line" 1 vgs_code_lines
-expect_poll "the expanded VGS row offers Hide details" 1 devtools_vgs_button_count "Hide details"
-devtools_details_press "Hide details" || fail "the click on the VGS row's Hide details failed"
-expect_poll "Hide details folds the error line again" 0 vgs_code_lines
-expect_poll "the folded narrow VGS row offers Details again" 1 devtools_vgs_button_count Details
+devtools_details_press Details || fail "the click on the database row's Details failed"
+expect_poll "Details expands one copyable error line" 1 devtools_code_lines
+devtools_details_press "Hide details" || fail "the click on the database row's Hide details failed"
+expect_poll "Hide details folds the error line again" 0 devtools_code_lines
+mv -T -- "$dev_state/docker.saved" "$shim/docker"
 expect "the narrow window hides" ok ipc shell hide window vgs.devtools
 expect_poll "the narrow window is gone" hidden window_shown
 release_mode "the nested compositor restores its monitor's mode" "$narrow_monitor" "$narrow_main_mode"

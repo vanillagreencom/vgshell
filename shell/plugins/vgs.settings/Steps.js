@@ -8,6 +8,12 @@ var CHECKING_LINE = Setup.CHECKING_LINE;
 // The group of the extras that serve no setting and name no group, last on
 // the page.
 var EXTRAS_TITLE = "Extras";
+
+// Two simple rows can name the only group on a tab themselves. A title
+// that carries help, a navigation target or a structure of its own stays.
+function shortGroupTitle(title, groups, rows, meaningful) {
+    return groups === 1 && rows > 0 && rows <= 2 && !meaningful ? "" : title;
+}
 // The rows Settings draws beside its fields, of STATUS and REQUIREMENTS,
 // each { slot, key, kind, setting, group }: KEY the page reference's key
 // of the row and KIND `keys`, a stored key list, `step`, a required step
@@ -245,8 +251,8 @@ function listItem(spec, item, choices) {
 // published reads that it is checked: the page draws one only while its
 // first reading is sure to come (detailEntries, stepView).
 function statusView(entry, timeText) {
-    if (entry === null) return { label: "", hint: "", info: "", link: null, tone: "", text: "", lines: [], muted: true, items: [] };
-    var out = { label: entry.label, hint: entry.hint, info: entry.info, link: entry.link, tone: "", text: CHECKING_LINE, lines: [], muted: true, items: [] };
+    if (entry === null) return { label: "", hint: "", info: "", link: null, tone: "", text: "", lines: [], muted: true, items: [], plainState: false };
+    var out = { label: entry.label, hint: entry.hint, info: entry.info, link: entry.link, tone: "", text: CHECKING_LINE, lines: [], muted: true, items: [], plainState: false };
     if (entry.report !== "reported") return out;
     out.muted = false;
     out.tone = problemChip(entry.tone);
@@ -259,6 +265,7 @@ function statusView(entry, timeText) {
         return out;
     case "state":
         out.text = entry.value.text;
+        out.plainState = out.tone === "";
         if (entry.value.lines !== undefined) out.lines = entry.value.lines;
         return out;
     case "text": out.text = entry.value; return out;

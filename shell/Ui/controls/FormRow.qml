@@ -95,6 +95,7 @@ Item {
     property Item setupMark: null
     property bool setupOwnerReady: false
     property bool referenced: false
+    property string stateLine: ""
     property string warning: ""
     property var warningLink: ""
     property string warningTone: "warning"
@@ -233,15 +234,17 @@ Item {
     }
     readonly property string dialogText: labelTooltip === "" ? info : info === "" ? labelTooltip : labelTooltip + "\n" + info
     // A row a Field places leaves this room to the Field.
-    readonly property real subTextRoom: placed === root ? Theme.subTextRoom(warning !== "", Positioner.index, Positioner.isLastItem, parent) : 0
+    readonly property real subTextRoom: placed === root ? Theme.subTextRoom(stateLine !== "" || warning !== "", Positioner.index, Positioner.isLastItem, parent) : 0
     readonly property real labelHeight: labelColumn && label !== "" ? labelText.implicitHeight : 0
-    readonly property real messageHeight: warning === "" ? 0 : messageLine
+    readonly property real stateHeight: stateLine === "" ? 0 : stateNote.height
+    readonly property real stateGap: stateLine !== "" && warning !== "" ? Theme.row.lineGap : 0
+    readonly property real messageHeight: stateHeight + stateGap + (warning === "" ? 0 : messageLine)
     // The label and its message as one block beside the control, and the
     // blank its fonts leave at the two ends, so the block centres on what
     // it draws.
     readonly property real textHeight: labelHeight + messageHeight
     readonly property real textAbove: labelHeight > 0 ? fontAbove(labelText.labelItem) : fontAbove(messageProbe)
-    readonly property real textBelow: messageHeight === 0 ? 0 : actionBelow ? 0 : fontBelow(messageProbe)
+    readonly property real textBelow: warning !== "" ? (actionBelow ? 0 : fontBelow(messageProbe)) : stateNote.item === null ? 0 : fontBelow(stateNote.item)
     // Where the control and the label start while the row box follows them:
     // under each other, and beside a control that wraps into lines, whose
     // first line stands on the row's.
@@ -259,8 +262,9 @@ Item {
         : messageHeight === 0 && labelText.lineCount <= 1 ? labelText.topForCapCenter(boxHeight)
         : Math.round((boxHeight - (textHeight - textAbove - textBelow)) / 2 - textAbove)
     readonly property real slotTop: centred ? Math.round((boxHeight - slot.height) / 2) : slotLead
-    readonly property real messageTop: beside || (labelHeight > 0 && valueExtent === 0) ? labelTop + labelHeight : slotTop + controlInk + Theme.field.gap
-    readonly property real ownHeight: Math.max(boxHeight, warning === "" ? 0 : messageTop + messageLine) + subTextRoom
+    readonly property real stateTop: beside || (labelHeight > 0 && valueExtent === 0) ? labelTop + labelHeight : slotTop + controlInk + Theme.field.gap
+    readonly property real messageTop: stateTop + stateHeight + stateGap
+    readonly property real ownHeight: Math.max(boxHeight, warning === "" && stateLine === "" ? 0 : stateTop + messageHeight) + subTextRoom
     // The first line of a control that wraps into lines, 0 beside a control of one box.
     readonly property real controlFirstLine: {
         for (const child of slot.children) {
@@ -341,6 +345,8 @@ Item {
             if (child.visible) bottom = Math.max(bottom, slot.y + child.y + child.height - (byFont && child instanceof Label ? fontBelow(child) : Theme.inkBelow(child)));
         }
         if (tagLoader.visible) bottom = Math.max(bottom, tagLoader.y + tagLoader.height);
+        if (stateNote.visible && stateNote.item !== null)
+            bottom = Math.max(bottom, stateNote.y + stateNote.height - (byFont ? fontBelow(stateNote.item) : Theme.inkBelow(stateNote)));
         if (message.visible) bottom = Math.max(bottom, message.y + message.height - (byFont ? messageBelow() : message.inkBelow));
         if (actionSlot.visible && root.actionBelow) bottom = Math.max(bottom, actionSlot.y + actionSlot.height);
         return height - bottom;
@@ -351,6 +357,8 @@ Item {
     function drawnAbove(byFont) {
         let top = labelColumn && label !== "" ? labelTop + (byFont ? fontAbove(labelText.labelItem) : labelText.inkAbove) : ownHeight;
         if (tagLoader.visible) top = Math.min(top, tagLoader.y - shift);
+        if (stateNote.visible && stateNote.item !== null)
+            top = Math.min(top, stateTop + (byFont ? fontAbove(stateNote.item) : Theme.inkAbove(stateNote)));
         if (message.visible) top = Math.min(top, messageTop + (byFont ? fontAbove(messageProbe) : message.inkAbove));
         for (const child of slot.children) {
             if (child.visible) top = Math.min(top, slotTop + child.y + (byFont && child instanceof Label ? fontAbove(child) : Theme.inkAbove(child)));
@@ -457,6 +465,21 @@ Item {
             for (const child of children) {
                 if (child instanceof Label) child.horizontalAlignment = Qt.binding(() => root.beside ? Text.AlignRight : Text.AlignLeft);
             }
+        }
+    }
+
+    Loader {
+        id: stateNote
+        active: root.stateLine !== ""
+        visible: active
+        y: root.shift + root.stateTop
+        width: root.textWidth
+        sourceComponent: Label {
+            role: "hint"
+            color: Theme.color.text
+            text: root.stateLine
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
         }
     }
 

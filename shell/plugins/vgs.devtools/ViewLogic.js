@@ -503,8 +503,7 @@ function vgsRow(answer, entry) {
         return out;
     }
     if (answer.value === null) {
-        out.secondary = "State unknown";
-        out.chips.push({ text: "Unknown", tone: "danger" });
+        out.chips.push({ text: "Version unavailable", tone: "danger" });
         out.lines.push(errorText(answer.error, "vgs"));
         return out;
     }
@@ -519,7 +518,7 @@ function vgsRow(answer, entry) {
     } else if (s.behind === false) {
         out.chips.push({ text: "Up to date", tone: "success" });
     } else {
-        out.chips.push({ text: "Unknown", tone: "neutral" });
+        out.chips.push({ text: "Update unavailable", tone: "neutral" });
     }
     if (s.error !== null) out.lines.push(errorText(s.error, "vgs"));
     return out;

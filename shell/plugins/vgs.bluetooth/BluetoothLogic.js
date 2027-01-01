@@ -197,8 +197,8 @@ function serviceRow(step, adapters) {
         return { tone: "info", text: "Turned off", available: false,
             hint: "An administrator turned Bluetooth off on this computer. It stays off until they turn it back on." };
     case "unknown":
-        if (RECHECK_REASONS.indexOf(step.reason) !== -1) return { tone: "info", text: "Unknown", available: false, hint: RECHECK_HINT };
-        if (Object.prototype.hasOwnProperty.call(LASTING_HINTS, step.reason)) return { tone: "info", text: "Unknown", available: false, hint: LASTING_HINTS[step.reason] };
+        if (RECHECK_REASONS.indexOf(step.reason) !== -1) return { tone: "info", text: "Bluetooth check incomplete", available: false, hint: RECHECK_HINT };
+        if (Object.prototype.hasOwnProperty.call(LASTING_HINTS, step.reason)) return { tone: "info", text: "Bluetooth unavailable", available: false, hint: LASTING_HINTS[step.reason] };
         throw new Error("bluetooth: service step unknown reason " + JSON.stringify(step.reason) + " is not one of " + RECHECK_REASONS.concat(Object.keys(LASTING_HINTS)).join(", "));
     }
     throw new Error("bluetooth: service step " + JSON.stringify(step.state) + " is not one of ready, needed, denied, absent, unknown or nixos");

@@ -238,8 +238,16 @@ DISPLAYS_LAYOUT = (
     AddMethod(DISPLAYS_PANE, "FocusScope", "hideCopyBody", "content.visible = false;", "trialActionCalls", "root"),
     AddBinding(
         DISPLAYS_PANE, "FocusScope", "vrrGrouped",
-        "vrrRow.parent === refreshRow.parent && vrrRow.y >= refreshRow.y + refreshRow.height\n"
-        "    && vrrRow.y <= refreshRow.y + refreshRow.height + 2 * Theme.groupList.paddingY + Theme.divider.thickness",
+        "{\n"
+        "    const list = refreshRow.parent.parent;\n"
+        "    if (!(list instanceof GroupList) || list.rowStyle !== 'settings' || vrrRow.parent !== refreshRow.parent) return false;\n"
+        "    const rows = Array.from(list.groups).filter(row => row.visible && row.width > 0 && row.height > 0);\n"
+        "    const index = rows.indexOf(refreshRow);\n"
+        "    if (index < 0 || rows[index + 1] !== vrrRow) return false;\n"
+        "    const line = list.hairlines[index];\n"
+        "    return refreshRow.mapToItem(list, 0, refreshRow.height).y <= line\n"
+        "        && line + Theme.divider.thickness <= vrrRow.mapToItem(list, 0, 0).y;\n"
+        "}",
         "trialActionCalls", "root", declaration="readonly property bool",
     ),
     AddBinding(

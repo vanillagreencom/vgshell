@@ -505,9 +505,9 @@ function unattendedRestartState(step) {
             hint: "This computer still starts without the disk password." };
         break;
     case "unknown:status-unavailable":
-        rows.unattendedRestart = { tone: "info", text: "Unknown", hint: RESTART_RISK, action: "on" };
-        rows.restartRecovery = { tone: "info", text: "Unknown", action: true,
-            hint: "VGS could not read the disk unlock status. Turn off checks the disk and removes only a key VGS can verify as its own." };
+        rows.unattendedRestart = { tone: "info", text: "VGS checks the disk at the next start", hint: RESTART_RISK, action: "on" };
+        rows.restartRecovery = { tone: "info", text: "The disk may still unlock without its password", action: true,
+            hint: "Turn off removes only VGS’s setup. If it was present, you’ll need the disk password at the next start." };
         break;
     case "ready:armed":
         rows.unattendedRestart = { tone: "ok", text: "On", hint: RESTART_RISK, action: "off" };
@@ -526,7 +526,7 @@ function unattendedRestartState(step) {
         unavailable = ["Boot setup unsupported", "This needs a supported encrypted disk, security chip and VGS login screen"];
         break;
     default:
-        unavailable = ["Unknown", "VGS could not check the disk and login setup"];
+        unavailable = ["Disk and login setup unavailable", "VGS could not check the disk and login setup"];
     }
     if (unavailable) rows.unattendedRestart = { tone: "info", text: unavailable[0], hint: unavailable[1], available: false };
     return rows;

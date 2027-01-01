@@ -1,12 +1,18 @@
 import QtQuick
 import QtTest
 import qs.Core
+import qs.Commons
+import qs.Ui
+import qs.Unit
+import "../../shell/plugins/vgs.settings"
 
 // PluginStatus notifies per plugin: a status write re-runs the bindings
 // that read the writing plugin's status and no other plugin's. A record
 // holds the values as the plugin wrote them.
 Item {
     id: root
+    width: 520
+    height: 300
     readonly property var aValues: PluginStatus.valuesOf("acme.a")
     readonly property var bValues: PluginStatus.valuesOf("acme.b")
     readonly property int bRevision: PluginStatus.revisionOf("acme.b")
@@ -33,7 +39,19 @@ Item {
     SignalSpy { id: aReads; target: root; signalName: "aValuesChanged" }
     SignalSpy { id: bReads; target: root; signalName: "bValuesChanged" }
 
-    TestCase {
+    Component {
+        id: statusLine
+        StatusLine {
+            width: 500
+            label: "Disk unlock"
+            text: "Disk checked"
+            hint: "VGS checks the disk at the next start"
+            hintLink: "checks the disk"
+            plainState: true
+        }
+    }
+
+    UnitCase {
         name: "plugin-status"
 
         function init() {
@@ -62,6 +80,31 @@ Item {
             compare(root.aValues.pending, 2);
             compare(bReads.count, 0);
             compare(root.bRevision, bRevision);
+        }
+
+        function test_a_plain_state_moves_under_the_name_when_the_row_offers_an_action() {
+            const line = createTemporaryObject(statusLine, root);
+            const reading = () => displayedTextItems(line).find(item => displayedText(item) === line.text);
+            verify(renderedFrame(line));
+            compare(displayedTextRenderer(reading()).font.pixelSize, Theme.text.value.size);
+            verify(reading().mapToItem(line, 0, 0).x > 0, "the passive reading stands on the right");
+
+            line.action = SetupState.lineButton("status", "step", "Turn off");
+            verify(renderedFrame(line));
+            compare(reading(), undefined);
+            const shown = displayedTextItems(line);
+            const state = shown.find(item => displayedText(item) === line.text + ".");
+            const message = shown.find(item => displayedText(item) === line.hint);
+            verify(state !== undefined && message !== undefined);
+            compare(state.font.pixelSize, Theme.text.hint.size);
+            compare(String(state.color), String(Qt.color(Theme.color.text)));
+            verify(message.linked);
+            compare(message.link, line.hintLink);
+            const label = semanticLabelItems(line)[0];
+            compare(state.mapToItem(line, 0, 0).x, label.mapToItem(line, 0, 0).x);
+            verify(state.mapToItem(line, 0, 0).y > label.mapToItem(line, 0, 0).y);
+            compare(message.mapToItem(line, 0, 0).x, state.mapToItem(line, 0, 0).x);
+            verify(message.mapToItem(line, 0, 0).y >= state.mapToItem(line, 0, state.height).y);
         }
 
         // A daemon's state message repeats most of its keys: a write that

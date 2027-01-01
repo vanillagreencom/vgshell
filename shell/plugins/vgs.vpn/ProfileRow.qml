@@ -93,6 +93,7 @@ Disclosure {
     Column {
         width: parent.width
         spacing: Theme.stack.group
+        bottomPadding: Theme.stack.group
 
         Column {
             objectName: root.expanded ? "vpn-details:" + root.modelData.uuid : ""

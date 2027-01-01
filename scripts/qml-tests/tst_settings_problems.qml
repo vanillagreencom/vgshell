@@ -93,7 +93,7 @@ Item {
             compare(line.tone, "danger");
             const barBottom = tabs.tabs.mapToItem(page, 0, tabs.tabs.height).y;
             const lineTop = line.mapToItem(page, 0, 0).y;
-            fuzzyCompare(lineTop, barBottom + Theme.stack.section, 1, "problem content starts at the normal tab gap");
+            fuzzyCompare(lineTop, barBottom + Theme.stack.section + Theme.settingsPage.tabShift, 1, "problem content starts at the normal tab gap");
             verify(line.visible && lineTop >= barBottom, "the pinned strip does not cover the line");
             const contentTop = tabs.currentPage.mapToItem(page, 0, 0).y;
             fuzzyCompare(contentTop, lineTop + line.height + Theme.stack.page, 1, "content follows the visible problem without a blank band");

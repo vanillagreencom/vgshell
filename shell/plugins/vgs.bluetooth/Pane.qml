@@ -131,62 +131,67 @@ FocusScope {
         width: root.width
         spacing: Theme.stack.group
 
-        PowerField {
-            id: power
-            width: parent.width
-            shell: root.shell
-        }
+        GroupList {
+            rowStyle: "settings"
 
-        RowAction {
-            visible: root.serviceAction !== null
-            text: root.serviceAction === null ? "" : root.serviceAction.label
-            onClicked: root.turnOnService()
-        }
-
-        RowAction {
-            visible: power.power !== null && power.power.key === "rfkill-missing"
-            text: "Install rfkill"
-            onClicked: {
-                const reply = root.shell.requirements.offer(["rfkill"]);
-                if (reply !== "ok" && reply !== "satisfied") console.warn("bluetooth: requirements " + reply);
+            PowerField {
+                id: power
+                width: parent.width
+                shell: root.shell
             }
-        }
 
-        Field {
-            width: parent.width
-            label: "Discoverable"
-            inline: true
-            enabled: root.powerOn
-            hint: root.discoverLeaseState === "refused"
-                ? "Another app handles Bluetooth pairing, so pairing requests go there."
-                : "Other devices can find this computer while this page is open."
-            Switch {
-                size: "sm"
-                Accessible.name: "Discoverable"
-                checked: root.discoverable
-                onToggled: {
-                    const wanted = checked;
-                    checked = Qt.binding(() => root.discoverable);
-                    root.setDiscoverable(wanted);
+            RowAction {
+                visible: root.serviceAction !== null
+                text: root.serviceAction === null ? "" : root.serviceAction.label
+                onClicked: root.turnOnService()
+            }
+
+            RowAction {
+                visible: power.power !== null && power.power.key === "rfkill-missing"
+                text: "Install rfkill"
+                onClicked: {
+                    const reply = root.shell.requirements.offer(["rfkill"]);
+                    if (reply !== "ok" && reply !== "satisfied") console.warn("bluetooth: requirements " + reply);
                 }
             }
-        }
 
-        Field {
-            width: parent.width
-            label: "Hide when off"
-            inline: true
-            error: root.problem
-            Switch {
-                size: "sm"
-                Accessible.name: "Hide when off"
-                checked: root.hideWhenOff
-                onToggled: {
-                    const wanted = checked;
-                    checked = Qt.binding(() => root.hideWhenOff);
-                    root.setHideWhenOff(wanted);
+            Field {
+                width: parent.width
+                label: "Discoverable"
+                inline: true
+                enabled: root.powerOn
+                hint: root.discoverLeaseState === "refused"
+                    ? "Another app handles Bluetooth pairing, so pairing requests go there."
+                    : "Other devices can find this computer while this page is open."
+                Switch {
+                    size: "sm"
+                    Accessible.name: "Discoverable"
+                    checked: root.discoverable
+                    onToggled: {
+                        const wanted = checked;
+                        checked = Qt.binding(() => root.discoverable);
+                        root.setDiscoverable(wanted);
+                    }
                 }
             }
+
+            Field {
+                width: parent.width
+                label: "Hide when off"
+                inline: true
+                error: root.problem
+                Switch {
+                    size: "sm"
+                    Accessible.name: "Hide when off"
+                    checked: root.hideWhenOff
+                    onToggled: {
+                        const wanted = checked;
+                        checked = Qt.binding(() => root.hideWhenOff);
+                        root.setHideWhenOff(wanted);
+                    }
+                }
+            }
+
         }
 
         PairLine {

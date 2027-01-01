@@ -130,22 +130,12 @@ Item {
                     }
                 }
 
-                Row {
-                    width: parent.width
-                    spacing: root.look.row.gap
-                    Label {
-                        anchors.verticalCenter: parent.verticalCenter
-                        role: "hint"
-                        text: root.updateAllCount === 1 ? "Update 1 tool" : "Update " + root.updateAllCount + " tools"
-                    }
-                    Button {
-                        anchors.verticalCenter: parent.verticalCenter
-                        enabled: root.updateAllCount > 0
-                        text: root.updateAllCount === 1 ? "Update 1 tool" : "Update " + root.updateAllCount + " tools"
-                        onClicked: {
-                            const reply = root.shell.tui.run("update-all", ["update-all"]);
-                            root.problem = ViewLogic.replyLine(reply);
-                        }
+                Button {
+                    enabled: root.updateAllCount > 0
+                    text: root.updateAllCount === 1 ? "Update 1 tool" : "Update " + root.updateAllCount + " tools"
+                    onClicked: {
+                        const reply = root.shell.tui.run("update-all", ["update-all"]);
+                        root.problem = ViewLogic.replyLine(reply);
                     }
                 }
 

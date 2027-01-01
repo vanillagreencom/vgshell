@@ -297,7 +297,18 @@ Item {
 
         function init() { UnitTheme.reset(); }
 
-        function test_tabbed_settings_first_key_gap_is_unchanged() {
+        function test_page_headings_keep_the_full_space_above_them() {
+            const column = createTemporaryQmlObject('import QtQuick; import qs.Ui; Column { width: 400; '
+                + 'Label { text: "Introduction"; readonly property real followingHeadingSpace: 40 } '
+                + 'SectionHeader { text: "Status" } }', root);
+            verify(renderedFrame(column));
+            const heading = column.children[1];
+            compare(heading.spaceAbove, Theme.stack.heading);
+            compare(heading.spaceAbove, 48);
+            verify(heading.spaceAbove > heading.spaceBelow);
+        }
+
+        function test_tabbed_settings_give_five_pixels_more_room_below_the_tabs() {
             const page = createTemporaryObject(pageComponent, root, { row: rowOf("vgs.notifications") });
             verify(page !== null);
             verify(renderedFrame(page));
@@ -309,9 +320,9 @@ Item {
             const label = semanticLabelItems(row).find(item => item.objectName === "fieldLabel");
             // The row takes the list's padding above and below.
             const inset = Theme.groupList.paddingY;
-            compare(row.mapToItem(tabs, 0, 0).y - tabs.tabs.height, tabs.topInset + Theme.stack.section + inset);
+            compare(row.mapToItem(tabs, 0, 0).y - tabs.tabs.height, tabs.topInset + Theme.stack.section + inset + 5);
             compare(label.mapToItem(tabs, 0, label.capTop()).y - tabs.tabs.height,
-                tabs.topInset + Theme.stack.section + inset + row.labelTop + label.capTop());
+                tabs.topInset + Theme.stack.section + inset + row.labelTop + label.capTop() + 5);
         }
 
         function manifest(id) {
@@ -435,6 +446,10 @@ Item {
                 const tabs = descendants(page).find(item => item instanceof TabPages);
                 const first = headings(page).reduce((a, b) => a.mapToItem(tabs, 0, 0).y <= b.mapToItem(tabs, 0, 0).y ? a : b);
                 compare(displayedText(first) === "Needs attention", missing, "the group stands first only while something needs the user");
+                const font = displayedTextRenderer(first).font;
+                compare(font.family, Theme.text.eyebrow.family);
+                compare(font.pixelSize, Theme.text.label.size);
+                compare(font.capitalization, Font.AllUppercase);
                 tops.push(first.mapToItem(tabs, 0, first.capTop()).y);
                 page.visible = false;
             }

@@ -638,6 +638,7 @@ FocusScope {
             width: parent.width
             visible: root.expanded && !!root.network.hasWifi
             title: "Hotspot"
+            rowSpacing: Theme.stack.group
             Label {
                 objectName: "network-hotspot-warning"
                 width: parent.width

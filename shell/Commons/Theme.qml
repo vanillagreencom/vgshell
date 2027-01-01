@@ -139,6 +139,9 @@ Singleton {
     readonly property var control: published.control
     readonly property var row: published.row
     readonly property var inset: published.inset
+    readonly property var settingsPage: published.settingsPage
+    // The strip moves up by tabShift and gives that room to the page below.
+    function pluginTabGap() { return stack.section + settingsPage.tabShift; }
     readonly property var stack: published.stack
     readonly property var surface: published.surface
     readonly property var divider: published.divider
@@ -205,6 +208,13 @@ Singleton {
     // (Inset.controlPadding).
     function controlPadding(pad, radius, height, contentHeight) {
         return Inset.controlPadding(pad, radius, height, contentHeight, inset.cornerStep);
+    }
+
+    // The nearest Pane sets the heading role, including for a panel inside a window.
+    function sectionTitleRole(item) {
+        for (let parent = item.parent; parent !== null; parent = parent.parent)
+            if (parent.windowLayout !== undefined) return parent.windowLayout ? "eyebrow" : "h3";
+        return "h3";
     }
 
     // The corner a menu or select entry's highlight draws: `menu.item.radius`

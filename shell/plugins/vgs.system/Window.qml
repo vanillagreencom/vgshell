@@ -203,7 +203,7 @@ FocusScope {
         Pane {
             id: page
             anchors.fill: parent
-            container: "window"
+            container: "settingsPage"
             // Window destruction can clear mountBox before this binding stops.
             footer: mountBox !== null && mountBox.mounted !== null && mountBox.mounted.footer !== null ? [mountBox.mounted.footer] : []
 

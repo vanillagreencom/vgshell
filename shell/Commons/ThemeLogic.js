@@ -389,14 +389,14 @@ var TEXT_STROKE_COVERAGE = { regular: 0.966, bold: 1.000 };
 function readabilityWeights(values) {
     var tileWeight = "text." + valueAt(values, "tileGroup.captionRole") + ".weight";
     return {
-        "color.text": ["text.body.weight", "text.bodyStrong.weight", "text.item.weight", "text.itemCode.weight", "text.menuItem.weight", "text.label.weight", "text.button.weight", "text.kbd.weight", "text.code.weight", "text.bar.weight", "text.tooltip.weight", "button.variant.secondary.weight", "button.variant.tertiary.weight", "button.variant.ghost.weight", "avatarGroup.weight", "text.pathChip.weight"],
+        "color.text": ["text.body.weight", "text.bodyStrong.weight", "text.hint.weight", "text.item.weight", "text.itemCode.weight", "text.menuItem.weight", "text.label.weight", "text.button.weight", "text.kbd.weight", "text.code.weight", "text.bar.weight", "text.tooltip.weight", "button.variant.secondary.weight", "button.variant.tertiary.weight", "button.variant.ghost.weight", "avatarGroup.weight", "text.pathChip.weight"],
         "color.textHeading": ["text.display.weight", "text.h1.weight", "text.h2.weight", "text.h3.weight", "text.windowTitle.weight"],
         "color.textMuted": ["text.subheading.weight", "text.subheader.weight", "text.tag.weight", "text.calendarWeekday.weight", "text.body.weight", "text.hint.weight", "text.itemHint.weight", "text.bar.weight", "text.value.weight", "text.bodyStrong.weight", "text.code.weight", "text.item.weight", "text.button.weight", "text.kbd.weight", "text.calloutDismiss.weight", tileWeight],
         "color.textFaint": ["text.menuItemHint.weight", "text.item.weight", "text.body.weight", "text.kbd.weight"],
         "text.keyHint.color": ["text.keyHint.weight"],
         "kbd.foreground": ["text.keyName.weight"],
         "kbd.valueForeground": ["text.kbd.weight"],
-        "color.accent": ["text.body.weight", "text.bar.weight", "text.button.weight", "text.label.weight", "button.variant.primary.weight", "button.variant.secondary.weight", "button.variant.tertiary.weight", "button.variant.ghost.weight", "button.variant.danger.weight", tileWeight],
+        "color.accent": ["text.body.weight", "text.bar.weight", "text.button.weight", "text.label.weight", "text.eyebrow.weight", "button.variant.primary.weight", "button.variant.secondary.weight", "button.variant.tertiary.weight", "button.variant.ghost.weight", "button.variant.danger.weight", tileWeight],
         "color.success": ["text.body.weight", "text.hint.weight", "text.value.weight"],
         "color.warning": ["text.body.weight", "text.hint.weight", "text.value.weight", "text.bar.weight"],
         "color.danger": ["text.body.weight", "text.hint.weight", "text.itemHint.weight", "text.bodyStrong.weight", "text.bar.weight"],

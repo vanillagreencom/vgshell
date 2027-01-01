@@ -59,6 +59,8 @@ Column {
     property Item stackedSetup: null
     property bool setupOwnerReady: false
     property bool referenced: false
+    // A state sentence in normal ink before the muted hint.
+    property string stateLine: ""
     property string hint: ""
     property string info: ""
     property string labelTooltip: ""
@@ -87,7 +89,7 @@ Column {
     readonly property real valueX: leftPadding + controlRow.valueX
     readonly property real valueWidth: controlRow.valueWidth
     readonly property bool lined: lines.length > 0 || output.length > 0
-    readonly property bool subText: lined || error !== "" || hint !== ""
+    readonly property bool subText: lined || stateLine !== "" || error !== "" || hint !== ""
     // A row a key/value row under it is spaced from by ink; a column that
     // holds rows of one setting, such as a SettingField, declares it too.
     readonly property bool keyValueRow: controlRow.keyValueRow
@@ -191,6 +193,7 @@ Column {
         standsWithoutLabel: root.standsWithoutLabel
         marksHelp: root.marksHelp
         placed: root
+        stateLine: root.stateLine
         warning: root.error !== "" ? root.error : root.hint
         warningTone: root.error !== "" ? "danger" : root.hintTone === "warning" ? "warning" : "muted"
         warningLink: root.error !== "" ? "" : root.hintLink

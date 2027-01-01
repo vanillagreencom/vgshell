@@ -35,6 +35,17 @@ const PLASMA = ["wayland-sessions", "/usr/share/wayland-sessions/plasma.desktop"
 const XFCE = ["xsessions", "/usr/share/xsessions/xfce.desktop", entry("Name=Xfce Session", "Exec=startxfce4", "DesktopNames=XFCE")];
 
 function verify(logic) {
+    // The Settings rows explain the next reading and the separate recovery action.
+    const restart = logic.unattendedRestartState({ state: "unknown", reason: "status-unavailable" });
+    assert.equal(restart.unattendedRestart.text, "VGS checks the disk at the next start");
+    assert.equal(restart.unattendedRestart.action, "on");
+    assert.equal(restart.restartRecovery.text, "The disk may still unlock without its password");
+    assert.equal(restart.restartRecovery.hint, "Turn off removes only VGS’s setup. If it was present, you’ll need the disk password at the next start.");
+    assert.equal(restart.restartRecovery.action, true);
+    const unavailable = logic.unattendedRestartState({ state: "unknown", reason: "" }).unattendedRestart;
+    assert.equal(unavailable.text, "Disk and login setup unavailable");
+    assert.equal(unavailable.available, false);
+
     // Accounts: uids 1000 to 59999 with a login shell, in getent's order.
     const PASSWD = [
         "root:x:0:0::/root:/usr/bin/bash",

@@ -9,9 +9,10 @@ import qs.Ui
 // `hintLink` names drawn as a link that emits `hintLinkActivated`, or a page reference in it
 // (LinkText) as a link that emits `hintPageActivated`; a page reference in
 // the label's `info` emits `infoPageActivated`. A problem's `text` is
-// the tag after the label. Otherwise it is a reading in the value role,
-// or the itemHint role while `muted`. Further lines are plain text under
-// the row, followed by the program's output.
+// the tag after the label. A plain published state reads first under the
+// label when an action takes the right edge. Passive readings use the
+// value role, or itemHint while `muted`. Further lines are plain text
+// under the row, followed by the program's output.
 //
 // The step is one of: `action`, a line action (SetupState.lineButton) or
 // null, which emits `act`, with `asideAction` after it, which emits
@@ -47,6 +48,7 @@ Column {
     property string info: ""
     property string tone: ""
     property string text: ""
+    property bool plainState: false
     property var lines: []
     // A program's own text under `lines`, such as a
     // failed install's last lines (Field `output`).
@@ -72,6 +74,8 @@ Column {
     readonly property bool adds: access === "connect"
     readonly property bool stored: access === "disconnect"
     readonly property bool stepShown: action !== null || asideAction !== null || adds || stored
+    readonly property bool stateUnderLabel: plainState && (action !== null || asideAction !== null)
+    readonly property string stateSentence: !stateUnderLabel || text === "" ? "" : /[.?!…]$/.test(text) ? text : text + "."
     readonly property bool sourceShown: sourceLabel !== ""
     readonly property bool subText: field.subText && !sourceShown
     // Where a list's cross stands (EntryList).
@@ -170,6 +174,7 @@ Column {
         // the sentence wraps to.
         standsWithoutLabel: true
         marksHelp: line.marksHelp
+        stateLine: line.stateSentence
         hint: SetupState.hintOf([line.hint, line.replaceNote])
         hintLink: line.hintLink
         onHintLinkActivated: line.hintLinkActivated()
@@ -224,7 +229,7 @@ Column {
                     // The text's own font once it is built; a tag
                     // measures no text.
                     font: value.item !== null && value.item.font !== undefined ? value.item.font : Qt.font({ family: Theme.text.value.family, pixelSize: Theme.text.value.size })
-                    text: line.tone !== "" ? "" : line.text
+                    text: line.tone !== "" || line.stateUnderLabel ? "" : line.text
                 }
                 Loader {
                     id: value

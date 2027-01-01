@@ -356,8 +356,11 @@ Item {
             verify(open !== undefined && enabled !== undefined && placed !== undefined);
             tryVerify(() => open.width > 0 && placed.width > 0 && page.parent.x === -window.width);
             const label = control => control.parent.children.find(item => item instanceof Label);
+            const openLabel = displayedTextItems(open).find(item => displayedText(item) === "Open");
+            compare(displayedTextRenderer(openLabel).font.pixelSize, 15);
             for (const control of [enabled, placed]) {
                 const name = label(control);
+                compare(name.font.pixelSize, displayedTextRenderer(openLabel).font.pixelSize);
                 compare(control.mapToItem(name, 0, 0).x, name.implicitWidth + Theme.stack.inline);
             }
             compare(label(placed).mapToItem(enabled, 0, 0).x, enabled.width + Theme.stack.page);
@@ -383,8 +386,9 @@ Item {
         }
         function test_an_extra_stands_in_extras_with_its_action(data) {
             const window = opened(); window.openPlugin(data.id, Qt.OtherFocusReason);
-            const extras = onTab(window, Section).find(section => section.title === Steps.EXTRAS_TITLE);
+            const extras = onTab(window, Section).find(section => descendants(section).includes(fieldOf(window, "Extra")));
             verify(extras !== undefined);
+            compare(extras.title, "", "one extra needs no group title");
             compare(descendants(extras).filter(item => item instanceof Field && item.visible).map(field => semanticLabelText(field)), ["Extra"]);
             compare(badges(extras), data.chips);
             const line = descendants(extras).find(item => item instanceof StatusLine && item.visible);
@@ -409,8 +413,15 @@ Item {
             verify(tool.mapToItem(null, 0, 0).y >= setting.mapToItem(null, 0, setting.height).y, "the tool stands under its setting");
             const list = onTab(window, GroupList).find(item => item.hairlines.length === 1 && descendants(item).includes(tool) && descendants(item).includes(setting));
             verify(list !== undefined, "one divider separates the optional tool from its setting");
-            compare(list.hairlines[0], setting.mapToItem(list, 0, setting.height).y + Theme.groupList.paddingY);
-            compare(tool.mapToItem(list, 0, 0).y, list.hairlines[0] + Theme.divider.thickness + Theme.groupList.paddingY);
+            const preceding = Array.from(list.groups).filter(item => item.visible && item.height > 0);
+            const before = preceding[0], after = preceding[1];
+            const below = Math.floor(Theme.inkBelow(before));
+            const above = Math.floor(Theme.inkAbove(after));
+            const bottom = before.mapToItem(list, 0, before.height - below).y;
+            const top = after.mapToItem(list, 0, above).y;
+            const room = Math.max(Theme.groupList.dividerRoom, below + Theme.groupList.paddingY, above + Theme.groupList.paddingY);
+            compare(list.hairlines[0] - bottom, room);
+            compare(top - list.hairlines[0] - Theme.divider.thickness, room);
             const install = buttons(tool)[0];
             compare(install.text, "Install");
             mouseClick(install);
@@ -524,7 +535,7 @@ Item {
             }
             tabsOf(window).currentIndex = 1;
             verify(renderedFrame(window));
-            const about = onTab(window, Section).find(section => section.title === "About");
+            const about = onTab(window, Section).find(section => descendants(section).includes(fieldOf(window, "Version")));
             const guides = buttons(about).filter(button => button.text === root.guide.link);
             compare(guides.length, data.link && !data.callout ? 1 : 0);
             if (guides.length) {
@@ -862,7 +873,7 @@ Item {
             compare(labels.map(item => item.text), [data.label], "only the destination label is marked");
             const label = labels[0];
             verify(Qt.colorEqual(label.color, Theme.color.accent), "the destination label uses the accent");
-            compare(label.labelItem.font.weight, Theme.text.bodyStrong.weight);
+            compare(label.labelItem.font.weight, Math.max(Theme.text.bodyStrong.weight, Theme.text[label.role].weight));
             const position = label.mapToItem(far, 0, 0);
             const geometry = [far.height, label.height, position.x, position.y];
             area.contentY = 0;

@@ -106,7 +106,7 @@ def under(j, kind):
         if rows[j]["type"] == kind: return j
         j = rows[j]["parent"]
     return -1
-heads = sorted((r["box"][1], r["words"]) for i, r in enumerate(rows) if r["semanticLabel"] and r.get("role") == "subheader" and rows[r["parent"]]["type"] == "SectionHeader" and under(i, "Sidebar") != -1 and shown(i))
+heads = sorted((r["box"][1], r["words"]) for i, r in enumerate(rows) if r["semanticLabel"] and r.get("role") == "eyebrow" and rows[r["parent"]]["type"] == "SectionHeader" and under(i, "Sidebar") != -1 and shown(i))
 items = sorted((r["box"][1], r["text"]) for i, r in enumerate(rows) if r["type"] in ("NavigationRow", "ContentRow") and under(i, "Sidebar") != -1 and shown(i))
 print(json.dumps([[t for _, t in heads], [t for _, t in items]], separators=(",", ":")))'
 }
@@ -409,12 +409,13 @@ expect_poll "Show in bar follows the placement" true sys_switch_checked
 # stands between the columns, and the section's icon, its Show in bar
 # switch and the mounted section share the detail's.
 sys_edges() {
-  local rows inset pane
+  local rows inset pane extra
   rows="$(ipc smoke descendantGeometry window vgs.system)" && inset="$(ipc smoke themeValue inset.window)" && pane="$(ipc smoke instanceGeometry window acme.pane)" || return 1
   [[ $rows == \[* && $pane == \[* ]] || { echo "window=${rows:0:20} pane=$pane"; return; }
-  py_dumps "$rows" "$inset" "$pane" <<'PY'
+  extra="$(ipc smoke themeValue settingsPage.sideExtra)" || return
+  py_dumps "$rows" "$inset" "$pane" "$extra" <<'PY'
 import json, sys
-rows, inset, pane = (json.loads(a) for a in sys.argv[1:])
+rows, inset, pane, extra = (json.loads(a) for a in sys.argv[1:])
 out = []
 def inside(j, i):
     while j != -1:
@@ -435,7 +436,7 @@ if len(side) != 1 or len(rules) != 1: print(json.dumps(["sidebars=%d rules=%d" %
 sb, rule, win = rows[side[0]], rows[rules[0]], rows[0]
 under = lambda kind: [i for i, r in enumerate(rows) if r["type"] == kind and inside(i, side[0]) and shown(i)]
 search, items = under("TextField"), sorted(under("NavigationRow") + under("ContentRow"))
-headings = [i for i, r in enumerate(rows) if r["semanticLabel"] and r.get("role") == "subheader" and rows[r["parent"]]["type"] == "SectionHeader" and inside(i, side[0]) and shown(i)]
+headings = [i for i, r in enumerate(rows) if r["semanticLabel"] and r.get("role") == "eyebrow" and rows[r["parent"]]["type"] == "SectionHeader" and inside(i, side[0]) and shown(i)]
 if len(search) != 1 or len(items) < 2 or not headings: print(json.dumps(["search=%d items=%d headings=%d" % (len(search), len(items), len(headings))])); sys.exit()
 edge_l, edge_r = rows[items[0]]["box"][0], right(rows[items[0]])
 check("sidebar.leftInset", edge_l - sb["box"][0], inset)
@@ -463,6 +464,7 @@ check("detail.right", right(rows[dp]), right(win))
 head = [i for i, r in enumerate(rows) if r["type"] == "Icon" and inside(i, dp) and shown(i)]
 switch = [i for i, r in enumerate(rows) if r["type"] == "Switch" and inside(i, dp) and shown(i)]
 if len(head) < 1 or len(switch) != 1: print(json.dumps(out + ["head=%d switch=%d" % (len(head), len(switch))])); sys.exit()
+inset += extra
 left, end = rows[dp]["box"][0] + inset, right(rows[dp]) - inset
 check("head.icon.x", rows[head[0]]["box"][0], left)
 check("head.switch.right", right(rows[switch[0]]), end)

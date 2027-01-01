@@ -37,14 +37,18 @@ Column {
     property bool expanded: false
     property bool expandable: true
     property bool chevron: true
+    // A disclosure among settings rows shares the adjacent rows' edges.
+    property bool flush: false
     property alias cursor: row.cursor
     readonly property alias focusItem: row
     default property alias content: body.data
+    spacing: flush ? Math.max(0, Theme.groupList.dividerRoom - Math.floor(Theme.inkBelow(row)) - Math.floor(Theme.inkAbove(body))) : 0
 
     // focus-indicator: ListItem draws its FocusRing for the disclosure row
     NavigationRow {
         id: row
         width: root.width
+        leftPadding: root.flush ? 0 : row.sidePadding
         chevronName: !root.expandable || !root.chevron ? "" : root.expanded ? "chevron-up" : "chevron-down"
         focusPolicy: Qt.StrongFocus
         clickable: root.expandable
@@ -70,7 +74,7 @@ Column {
 
     Column {
         id: body
-        readonly property real inset: row.textStart
+        readonly property real inset: root.flush ? 0 : row.textStart
         x: inset
         width: Math.max(0, root.width - inset - row.rightPadding)
         visible: root.expandable && root.expanded

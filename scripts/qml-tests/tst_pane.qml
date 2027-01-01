@@ -532,6 +532,43 @@ Item {
             }
         }
 
+        function test_section_titles_follow_the_nearest_pane_data() {
+            return [
+                { tag: "Window", container: "window", role: "eyebrow" },
+                { tag: "System", container: "settingsPage", role: "eyebrow" },
+                { tag: "Plugin", container: "pluginPage", role: "eyebrow" },
+                { tag: "Panel", container: "panel", role: "h3" }
+            ];
+        }
+
+        function test_section_titles_follow_the_nearest_pane(data) {
+            const pane = createTemporaryQmlObject('import QtQuick; import qs.Ui; Pane { width: 500; height: 300; container: '
+                + JSON.stringify(data.container) + '; Section { title: "Run settings" } }', root);
+            verify(renderedFrame(pane));
+            const heading = semanticLabelItems(pane).find(item => item.text === "Run settings");
+            verify(heading !== undefined);
+            compare(heading.role, data.role);
+            compare(displayedTextRenderer(heading).font.pixelSize, Theme.text[data.role].size);
+        }
+
+        function test_settings_page_insets_by_axis_data() {
+            return [
+                { tag: "System page", container: "settingsPage", side: 5, vertical: 10 },
+                { tag: "Plugin page", container: "pluginPage", side: 5, vertical: 0 },
+                { tag: "Window", container: "window", side: 0, vertical: 0 },
+                { tag: "Flyout", container: "panel", side: 0, vertical: 0 },
+            ];
+        }
+
+        function test_settings_page_insets_by_axis(data) {
+            const pane = createTemporaryQmlObject('import QtQuick; import qs.Ui; Pane { width: 500; height: 300; container: '
+                + JSON.stringify(data.container) + '; Item { width: parent.width; height: 40 } }', root);
+            const base = data.container === "panel" ? Theme.surface.padding : Theme.inset.window;
+            tryCompare(pane, "contentInset", base + data.side);
+            compare(pane.topPadding, base + data.vertical);
+            compare(pane.bottomPadding, base + data.vertical);
+        }
+
         function test_container_sets_the_header_to_body_gap() {
             const windowPane = Qt.createQmlObject('import QtQuick\nimport qs.Ui\nPane { width: 240; height: 160; container: "window"; header: [ Item { width: 10; height: 20 } ]\nItem { width: parent.width; height: 20 } }', root, "windowPane");
             const panelPane = Qt.createQmlObject('import QtQuick\nimport qs.Ui\nPane { width: 240; height: 160; container: "panel"; header: [ Item { width: 10; height: 20 } ]\nItem { width: parent.width; height: 20 } }', root, "panelPane");
@@ -661,6 +698,23 @@ Item {
             compare(made.toggles, [["Hotspot", true]]);
             compare(hotspot.control.checked, false);
             compare(wifi.control.checked, true);
+            made.destroy();
+        }
+
+        function test_settings_header_switch_names_match_other_header_controls_data() {
+            return [
+                { tag: "System", container: "settingsPage", size: 15 },
+                { tag: "Plugin", container: "pluginPage", size: 15 },
+                { tag: "Flyout", container: "panel", size: 13 }
+            ];
+        }
+
+        function test_settings_header_switch_names_match_other_header_controls(data) {
+            const made = switchPane("Plugin", ['name: "Enabled"']);
+            made.container = data.container;
+            const label = pairLabel(pairs(made)[0]);
+            compare(label.font.pixelSize, data.size);
+            compare(String(label.color), String(Qt.color(Theme.text.hint.color)));
             made.destroy();
         }
 

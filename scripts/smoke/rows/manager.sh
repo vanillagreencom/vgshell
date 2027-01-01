@@ -389,10 +389,12 @@ expect "the two bounded numbers draw sliders" 2 sliders
 # the whole column's right inset. Unit mutations in tst_pane, tst_scroll
 # and tst_spacing are the controls for these geometry rules. `[]` is the pass.
 page_alignment() {
-  local rows label_gap inset ring_width ring_offset max_width
+  local rows label_gap inset ring_width ring_offset max_width extra
   rows="$(settings_geometry)" || return
   label_gap="$(ipc smoke themeValue field.labelGap)" || return
   inset="$(ipc smoke themeValue inset.window)" || return
+  extra="$(ipc smoke themeValue settingsPage.sideExtra)" || return
+  inset=$((inset + extra))
   ring_width="$(ipc smoke themeValue focusRing.width)" || return
   ring_offset="$(ipc smoke themeValue focusRing.offset)" || return
   max_width="$(ipc smoke themeValue field.maxWidth)" || return
@@ -456,7 +458,7 @@ check("content.leftInset", content_left - rows[page[0]]["box"][0], inset)
 check("content.rightInset", right(rows[page[0]]) - column_right, inset)
 headers = [i for i, r in enumerate(rows) if r["type"] == "SectionHeader" and inside(i, page[0])]
 for n, i in enumerate(headers):
-    labels = [j for j, r in enumerate(rows) if r["semanticLabel"] and r["parent"] == i and r.get("role") == "h3"]
+    labels = [j for j, r in enumerate(rows) if r["semanticLabel"] and r["parent"] == i and r.get("role") == "eyebrow"]
     if len(labels) != 1: out.append("section%d labels=%d" % (n, len(labels))); continue
     check("section%d.x" % n, rows[labels[0]]["box"][0], content_left)
 setting_roots = [i for i, r in enumerate(rows) if r["type"] == "SettingField" and inside(i, page[0]) and visible(i)]
@@ -939,24 +941,25 @@ settings_show acme.bare
 settings_settings
 expect_poll "Needs attention holds the required tool and both steps VGS still checks" '[["vgs-smoke-absent", "todo", ["Install"], ["A command no sandbox has"]], ["First step", "waiting", [], ["Checking\u2026"]], ["Second step", "waiting", [], ["Checking\u2026"]]]' manager_work
 # Its rows are the groups of one list (GroupList): two shown groups
-# sit `groupList.paddingY` on each side of one Divider apart, within a
-# pixel. tst_grouplist.qml reads the drawn divider from an image. One control plants a copy of the
+# keep their box padding and have equal ink room beside a second line.
+# tst_grouplist.qml checks the drawing. One control plants a copy of the
 # same reading with the second group 8 px lower, one with the first
 # hairline gone and one with it 20 px low, inside the next group, which
 # the check refuses on each rule. `[]` is the pass.
 group_geometry() { # [gap|line|low]
-  local rows padding line
+  local rows room pad row_height
   rows="$(settings_geometry)" || return
-  padding="$(ipc smoke themeValue groupList.paddingY)" || return
-  line="$(ipc smoke themeValue divider.thickness)" || return
-  python3 - "$rows" "$((2 * padding + line))" "${1:-}" <<'PY'
+  room="$(ipc smoke themeValue groupList.dividerRoom)" || return
+  pad="$(ipc smoke themeValue groupList.paddingY)" || return
+  row_height="$(ipc smoke themeValue row.height)" || return
+  python3 - "$rows" "$room" "$pad" "$row_height" "${1:-}" <<'PY'
 import json, re, sys
 sys.argv[1] = open(sys.argv[1]).read()
-words = [a for a in sys.argv[1:3] if not re.match(r"^(\[|-?[0-9])", a)]
+words = [a for a in sys.argv[1:5] if not re.match(r"^(\[|-?[0-9])", a)]
 if words:
     print(json.dumps(["unread=%s" % ",".join(words)])); sys.exit()
-rows, gap = (json.loads(a) for a in sys.argv[1:3])
-plant = sys.argv[3]
+rows, room, pad, row_height = (json.loads(a) for a in sys.argv[1:5])
+plant = sys.argv[5]
 out = []
 def shown(i):
     while i != -1:
@@ -984,8 +987,15 @@ for n, i in enumerate(lists):
     for k in range(1, len(groups)):
         top = groups[k - 1]["box"][1] + groups[k - 1]["box"][3]
         start = groups[k]["box"][1]
-        if abs(start - top - gap) > 1: out.append("list%d.gap%d=%.2f want=%d" % (n, k, start - top, gap))
         line_top, line_height = lines[k - 1]["box"][1], lines[k - 1]["box"][3]
+        below, above = groups[k - 1]["inkInsets"][1], groups[k]["inkInsets"][0]
+        gaps = [line_top - top, start - line_top - line_height]
+        if max(groups[k - 1]["box"][3], groups[k]["box"][3]) > row_height:
+            room_with_padding = max(room, below + pad, above + pad)
+            want = [room_with_padding - below, room_with_padding - above]
+        else:
+            want = [pad, pad]
+        if any(abs(gap - expected) > 1 for gap, expected in zip(gaps, want)): out.append("list%d.gap%d=%s want=%s" % (n, k, gaps, want))
         if line_top < top or line_top + line_height > start: out.append("list%d.hairline%d=%.2f outside %.2f to %.2f" % (n, k, line_top, top, start))
         checked += 1
 if checked == 0 and not out: out.append("gaps=0")
@@ -1017,7 +1027,7 @@ settings_details
 geometry expect_poll "the Details page's rows share the Settings fields' label edge, control edge and right edge" '[]' page_alignment 0 0
 # The plugin page's header and metadata, on its Details page. The header row is at least
 # `size.control.md` tall; the back button's glyph, not its box, sits on the
-# content edge the page's first hint line starts at; the title's capital centre sits
+# content edge the page's intro starts at; the title's capital centre sits
 # on the row's centre; each read-only metadata row (Author, Version)
 # uses `row.height`. A row with a hint grows to fit the label, hint and
 # field gap. The hidden Settings tab keeps its own boxes. Each check holds
@@ -1055,16 +1065,16 @@ pages = [i for i, r in enumerate(rows) if r["type"] == "PluginPage" and shown(r)
 if len(pages) != 1: print(json.dumps(["pages=%d" % len(pages)])); sys.exit()
 under = lambda kind: [i for i, r in enumerate(rows) if r["type"] == kind and inside(i, pages[0]) and shown(r)]
 headers, backs, titles = under("PageHeader"), under("IconButton"), under("TitleButton")
-hints = [i for i, r in enumerate(rows) if r["displayedOwner"] and r.get("role") == "hint" and inside(i, pages[0]) and shown(r)
+intro = [i for i, r in enumerate(rows) if r["displayedOwner"] and r.get("role") == "body" and inside(i, pages[0]) and shown(r)
     and headers and r["box"][1] >= rows[headers[0]]["box"][1] + rows[headers[0]]["box"][3]]
-if len(headers) != 1 or not backs or len(titles) != 1 or not hints:
-    print(json.dumps(["headers=%d backs=%d titles=%d hints=%d" % (len(headers), len(backs), len(titles), len(hints))])); sys.exit()
+if len(headers) != 1 or not backs or len(titles) != 1 or not intro:
+    print(json.dumps(["headers=%d backs=%d titles=%d intro=%d" % (len(headers), len(backs), len(titles), len(intro))])); sys.exit()
 header, back, title = rows[headers[0]], rows[backs[0]], rows[titles[0]]
 if plant:
     back = dict(back, box=[back["box"][0] + 8] + back["box"][1:])
     title = dict(title, box=[title["box"][0], title["box"][1] + 8] + title["box"][2:])
 if header["box"][3] < md - 1: out.append("header.height=%.2f min=%d" % (header["box"][3], md))
-check("back.glyph.x", back["box"][0] + glyph, rows[hints[0]]["box"][0])
+check("back.glyph.x", back["box"][0] + glyph, rows[intro[0]]["box"][0])
 check("title.capCentre", title["box"][1] + cap, header["box"][1] + header["box"][3] / 2)
 field_rows = [i for i, r in enumerate(rows) if r.get("name") == "fieldRow" and inside(i, pages[0]) and shown(r)]
 if plant and field_rows:

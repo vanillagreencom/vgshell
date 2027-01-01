@@ -18,6 +18,7 @@ Item {
     property string text: ""
     property string role: "windowTitle"
     property Item menu: null
+    property real leadingGap: Theme.control.gap
     property alias leading: leadingSlot.data
     property alias trailing: trailingSlot.data
     readonly property alias titleButton: titleControl
@@ -60,7 +61,7 @@ Item {
         role: root.role
         text: root.text
         visible: root.menu === null
-        x: leadingSlot.width > 0 ? Math.round(leadingSlot.x + leadingSlot.width) + Theme.control.gap : 0
+        x: leadingSlot.width > 0 ? Math.round(leadingSlot.x + leadingSlot.width) + root.leadingGap : 0
         width: Math.max(0, root.width - x - (trailingSlot.width > 0 ? trailingSlot.width + Theme.control.gap : 0))
         elide: Text.ElideRight
         y: topForCapCenter(root.height)

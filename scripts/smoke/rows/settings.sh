@@ -1730,7 +1730,7 @@ expect_poll "a missing optional tool draws no list mark" absent bare_mark Badge 
 settings_click NavigationRow Bare || fail "the click on the fixture failed"
 expect_poll "the row opens the fixture" '"acme.bare"' settings_page
 expect_poll "no required work opens Settings" Settings settings_tab_text
-expect_poll "a present required tool draws nothing, and the optional one stands in Extras" '["Extras"]' section_names
+expect_poll "the optional tool is the only row and needs no group title" '[]' section_names
 expect "the optional tool offers its install" '["vgs-smoke-absent", "", "Install", "A command no sandbox has"]' step_drawn vgs-smoke-absent
 cp -- "$bare_manifest" "$sandbox/bare-setup-manifest"
 settings_optional_owned=false

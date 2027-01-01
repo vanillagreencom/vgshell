@@ -54,16 +54,20 @@ Item {
 
     property string container: "panel"
     property real padding: paddingOf(container)
+    readonly property bool settingsPageLayout: container === "settingsPage" || container === "pluginPage"
+    readonly property bool windowLayout: container === "window" || settingsPageLayout
+    readonly property real paddingX: padding + (settingsPageLayout ? Theme.settingsPage.sideExtra : 0)
+    readonly property real paddingY: padding + (container === "settingsPage" ? Theme.settingsPage.verticalExtra : 0)
     property real cornerRadius: radiusOf(container)
     property bool fitToContent: false
     property real maximumHeight: 0
     // The height of each row of a body made only of evenly pitched rows,
     // spaced `bodySpacing` apart, or 0 for any other body.
     property real bodyRowHeight: 0
-    property real gap: container === "window" ? Theme.stack.section : Theme.stack.group
-    property real bodySpacing: container === "window" ? Theme.stack.page : Theme.stack.group
+    property real gap: windowLayout ? Theme.stack.section : Theme.stack.group
+    property real bodySpacing: windowLayout ? Theme.stack.page : Theme.stack.group
     property string title: ""
-    property string titleRole: container === "window" ? "windowTitle" : "h3"
+    property string titleRole: windowLayout ? "windowTitle" : "h3"
     property int titleWrapMode: Text.NoWrap
     property alias titleContent: titleSlot.data
     property alias subtitle: subtitleColumn.data
@@ -85,8 +89,10 @@ Item {
     // The viewport's ring room and its scrollbar gutter must fit inside
     // the container, including when its requested padding is smaller.
     readonly property real contentInset: clearingInset.inset
-    readonly property real topPadding: clearingInset.topPadding
-    readonly property real bottomPadding: clearingInset.bottomPadding
+    readonly property real minimumInset: scroll.focusInset + Math.max(ringRoom, Theme.scrollArea.gutter)
+    readonly property real verticalInset: Math.max(paddingY, minimumInset)
+    readonly property real topPadding: verticalInset - Math.floor(clearingInset.topInk)
+    readonly property real bottomPadding: verticalInset - Math.floor(clearingInset.bottomInk)
     readonly property real contentWidth: Math.max(0, width - 2 * contentInset)
     // The nearest ancestor that declares `settingsPage`, the slot that hosts
     // this plugin, or null, as it is for a pane inside another pane, which
@@ -127,7 +133,8 @@ Item {
     readonly property real subtitleGap: titleRowHeight > 0 && subtitleHeight > 0 ? Theme.row.lineGap : 0
     readonly property real titleBlockHeight: titleRowHeight + subtitleGap + subtitleHeight
     readonly property real headerSlotImplicitHeight: headerSlot.children.length > 0 ? headerSlot.implicitHeight : 0
-    readonly property real titleToHeaderGap: hasTitle && titleBlockHeight > 0 && headerSlotImplicitHeight > 0 ? Theme.stack.titleSpace : 0
+    readonly property real titleSpace: container === "pluginPage" ? Math.max(0, Theme.stack.titleSpace - Theme.settingsPage.tabShift) : Theme.stack.titleSpace
+    readonly property real titleToHeaderGap: hasTitle && titleBlockHeight > 0 && headerSlotImplicitHeight > 0 ? titleSpace : 0
     // The header's width: the content width less the gear and its gap
     // while the gear shows.
     readonly property real headerWidth: Math.max(0, contentWidth - gearRoom)
@@ -135,10 +142,11 @@ Item {
     readonly property real headerHeight: hasTitle ? titleBlockHeight + titleToHeaderGap + headerSlotImplicitHeight : Math.max(subtitleHeight + (subtitleHeight > 0 && headerSlotImplicitHeight > 0 ? gap : 0) + headerSlotImplicitHeight, gear.item ? gear.item.height : 0)
     readonly property real footerHeight: footerSlot.implicitHeight
     readonly property bool contentBelowHeader: bodyContentHeight > 0 || footerHeight > 0
-    readonly property real headerBodyGap: hasTitle && headerSlotImplicitHeight === 0 ? Math.max(0, Theme.stack.titleSpace - firstLabelInset(bodyColumn)) : gap
+    readonly property real headerBodyGap: hasTitle && headerSlotImplicitHeight === 0 ? Math.max(0, titleSpace - firstLabelInset(bodyColumn)) : gap
     // A sticky bar keeps the container inset between its content and its
     // line. Leave the viewport's ring room on the other side of that line.
-    readonly property real stickyGap: contentInset + dividerWidth + ringRoom
+    readonly property real stickyInset: settingsPageLayout ? verticalInset : contentInset
+    readonly property real stickyGap: stickyInset + dividerWidth + ringRoom
     readonly property real bodyGap: hasTitle && headerSlotImplicitHeight === 0 ? headerBodyGap : Math.max(headerBodyGap, stickyGap)
     readonly property real headerGap: headerHeight > 0 && contentBelowHeader ? (bodyContentHeight > 0 ? bodyGap : headerBodyGap) : 0
     readonly property real footerGap: footerHeight > 0 && bodyContentHeight > 0 ? Math.max(gap, stickyGap) : 0
@@ -149,7 +157,7 @@ Item {
     // short output; the body then scrolls and the footer stays inside.
     // A fitted window pane only opens its window at that height, then
     // fills the height the user drags the window to.
-    readonly property real boxHeight: fitToContent ? (height > 0 ? (container === "window" ? height : Math.min(cappedHeight, height)) : cappedHeight) : height
+    readonly property real boxHeight: fitToContent ? (height > 0 ? (windowLayout ? height : Math.min(cappedHeight, height)) : cappedHeight) : height
     // The height a body with content shows at the pane's limit: a fitted
     // pane's `maximumHeight`, unbounded without one, else its height, less
     // the insets, the header, the footer and the gaps a header and a
@@ -228,13 +236,11 @@ Item {
 
     ClearingInset {
         id: clearingInset
-        // The gutter and ring establish a real minimum side gap. Use that
-        // same gap vertically, rather than silently keeping a smaller pad.
-        pad: Math.max(root.padding, scroll.focusInset + Math.max(root.ringRoom, Theme.scrollArea.gutter))
+        pad: Math.max(root.paddingX, root.minimumInset)
         radius: root.cornerRadius
         width: root.width
         height: root.boxHeight
-        top: root.padding
+        top: root.paddingY
         content: root === null ? null : root.firstInkItem
         // A fixed viewport ends at its clip, not at the last descendant's
         // ink. Virtual lists leave unbuilt space there; trimming it would
@@ -247,7 +253,9 @@ Item {
         case "dialog": return Theme.dialog.padding;
         case "popover": return Theme.popover.padding;
         case "panel": return Theme.surface.padding;
-        case "window": return Theme.inset.window;
+        case "window":
+        case "settingsPage":
+        case "pluginPage": return Theme.inset.window;
         case "overlay": return Theme.inset.overlay;
         }
         console.error("Pane: no padding rule named " + JSON.stringify(name));
@@ -263,7 +271,9 @@ Item {
         case "popover": return Theme.border.thin;
         case "panel": return Theme.surface.border;
         case "overlay":
-        case "window": return 0;
+        case "window":
+        case "settingsPage":
+        case "pluginPage": return 0;
         }
         console.error("Pane: no frame border rule named " + JSON.stringify(name));
         return Theme.surface.border;
@@ -275,7 +285,9 @@ Item {
         case "popover": return Theme.popover.radius;
         // Hyprland draws a window's corner (Settings > Windows), which its
         // content clears.
-        case "window": return Theme.hyprland.window.radius;
+        case "window":
+        case "settingsPage":
+        case "pluginPage": return Theme.hyprland.window.radius;
         case "panel": return Theme.surface.radius;
         case "overlay": return 0;
         }
@@ -346,7 +358,8 @@ Item {
 
                     Label {
                         id: pairLabel
-                        role: "hint"
+                        role: root.settingsPageLayout ? "item" : "hint"
+                        color: Theme.text.hint.color
                         text: pair.paneSwitch.name
                         visible: pair.labelShown
                         y: topForCapCenter(root.titleRowHeight)
@@ -528,13 +541,13 @@ Item {
 
     Rule {
         id: headerDivider
-        y: root.topPadding + root.headerHeight + Math.min(root.contentInset, root.headerGap - root.ringRoom - height)
+        y: root.topPadding + root.headerHeight + Math.min(root.stickyInset, root.headerGap - root.ringRoom - height)
         visible: root.dividerUnderHeader && root.headerHeight > 0 && scroll.contentY > 0
     }
 
     Rule {
         id: footerDivider
-        y: footerSlot.y - root.contentInset - height
+        y: footerSlot.y - root.stickyInset - height
         visible: root.footerHeight > 0 && !root.cardGrowing && scroll.contentY + scroll.height < scroll.contentHeight - 1
     }
 }

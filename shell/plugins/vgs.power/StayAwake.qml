@@ -5,11 +5,13 @@ Field {
     id: root
 
     property var shell: null
+    property alias switchSize: toggle.size
     readonly property bool active: shell?.status.values.power?.stayAwake?.active === true
     label: "Stay awake"
     inline: true
 
     Switch {
+        id: toggle
         objectName: "power-stay-awake"
         Accessible.name: root.label
         checked: root.active

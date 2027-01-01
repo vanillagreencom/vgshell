@@ -2,7 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 
-// The heading of one section of a panel: its title and an optional
+// The heading of one section of a window or panel: its title and an optional
 // description under it. `titleRole` sets another type role for a heading
 // inside a group, such as a card's details or a navigation list's group,
 // `subheader`. It spans its parent, as a heading does, unless
@@ -37,7 +37,7 @@ Column {
     property string description: ""
     property string info: ""
     property string infoTitle: text
-    property string titleRole: "h3"
+    property string titleRole: Theme.sectionTitleRole(root)
     property bool referenced: false
     signal pageActivated(string page, string tab)
     // The width the title and the description share: the column's own,
@@ -83,6 +83,7 @@ Column {
     readonly property real parentSpacing: parent instanceof Column ? parent.spacing : 0
 
     width: parent ? parent.width : implicitWidth
+    visible: text !== "" || description !== ""
 
     // The title is the column's first item, at its top padding; its
     // capitals start this far below it. Its own `y` is that padding, which
@@ -103,6 +104,7 @@ Column {
     InfoButton {
         id: titleLabel
         width: root.bodyWidth
+        visible: text !== ""
         role: root.titleRole
         referenced: root.referenced
         text: root.text

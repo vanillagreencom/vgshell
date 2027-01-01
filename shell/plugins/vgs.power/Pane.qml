@@ -210,6 +210,7 @@ FocusScope {
                 rowStyle: "settings"
                 StayAwake {
                     id: stayAwake
+                    switchSize: "sm"
                     width: parent.width
                     shell: root.shell
                 }

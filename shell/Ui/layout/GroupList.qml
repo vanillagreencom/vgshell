@@ -24,9 +24,9 @@ import qs.Ui
 // the first shown group's drawn content starts and the last one's ends, so
 // an outer list and a section after the list measure from that ink.
 // `rowStyle` selects the default ink-spaced groups, self-padded entries,
-// or settings rows. A row divider spans the list on the upper row's
-// bottom edge after its padding. Settings rows take `groupList.paddingY`
-// above and below and align with the section title.
+// or settings rows. Entries divide at the row edge. One-line settings
+// rows keep their box pitch. If either row has a second line, equalize
+// the ink room on both sides without reducing either row's box padding.
 Item {
     id: root
 
@@ -34,10 +34,32 @@ Item {
 
     property string rowStyle: "groups"
     readonly property bool dividedRows: rowStyle !== "groups"
+    readonly property bool inkDividers: rowStyle === "settings"
     readonly property real rowPadding: rowStyle === "settings" ? Theme.groupList.paddingY : 0
     // A nested list shares its outer edges with its parent's row. Only the
     // parent spaces those edges, so a setting and its extras have one pitch.
     readonly property real edgePadding: parent !== null && parent.parent instanceof GroupList ? 0 : rowPadding
+    readonly property bool firstRowHasSecondLine: hasSecondLine(column.shown[0], true)
+    readonly property bool lastRowHasSecondLine: hasSecondLine(column.shown[column.shown.length - 1], false)
+
+    // Read the row at the boundary. Earlier rows in a nested list and
+    // details opened below a disclosure's header keep their own gaps.
+    function hasSecondLine(item, first) {
+        if (item === undefined || item === null) return false;
+        if (item instanceof GroupList) return first ? item.firstRowHasSecondLine : item.lastRowHasSecondLine;
+        if (item instanceof Loader) return hasSecondLine(item.item, first);
+        if (first && item instanceof Disclosure) return hasSecondLine(item.focusItem, first);
+        return item.subText === true || item.height > Theme.row.height;
+    }
+
+    readonly property var dividerPads: !dividedRows ? [] : column.shown.slice(1).map((child, i) => {
+        const before = column.shown[i];
+        if (!inkDividers || !hasSecondLine(before, false) && !hasSecondLine(child, true)) return [rowPadding, rowPadding];
+        const below = Math.floor(Theme.inkBelow(before));
+        const above = Math.floor(Theme.inkAbove(child));
+        const room = Math.max(Theme.groupList.dividerRoom, below + rowPadding, above + rowPadding);
+        return [room - below, room - above];
+    })
 
     // A settings list has no plate. The surrounding heading measures
     // from the last control's ink, including the list's unused padding.
@@ -52,11 +74,13 @@ Item {
         return rows === undefined ? 0 : Math.max(0, Math.round(Theme.inkAbove(group) - rows.inkAbove));
     }
     // The y of each hairline, one per gap between two shown groups.
-    readonly property var hairlines: column.shown.slice(1).map((child, i) => {
-        if (dividedRows) return column.y + column.tops[i + 1] - rowPadding - Theme.divider.thickness;
-        const above = column.tops[i] + column.shown[i].height - Theme.inkBelow(column.shown[i]);
-        return Math.round((above + column.tops[i + 1] + Theme.inkAbove(child) - Theme.divider.thickness) / 2);
-    })
+    readonly property var hairlines: {
+        if (dividedRows) return dividerPads.map((pads, i) => column.y + column.tops[i + 1] - pads[1] - Theme.divider.thickness);
+        return column.shown.slice(1).map((child, i) => {
+            const above = column.tops[i] + column.shown[i].height - Theme.inkBelow(column.shown[i]);
+            return Math.round((above + column.tops[i + 1] + Theme.inkAbove(child) - Theme.divider.thickness) / 2);
+        });
+    }
 
     // A Control sets its contentItem's width to its availableWidth, inside
     // its padding, each time its own size changes. Bound to the Control's
@@ -78,7 +102,10 @@ Item {
             const out = [];
             let y = root.edgePadding;
             shown.forEach((child, i) => {
-                if (i > 0) y += root.dividedRows ? 2 * root.rowPadding + Theme.divider.thickness : Theme.groupList.gap - root.headingLift(child);
+                if (i > 0) {
+                    const pads = root.dividerPads[i - 1];
+                    y += pads === undefined ? Theme.groupList.gap - root.headingLift(child) : pads[0] + Theme.divider.thickness + pads[1];
+                }
                 out.push(y);
                 y += child.height;
             });

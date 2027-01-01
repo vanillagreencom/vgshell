@@ -9,9 +9,9 @@ import qs.Ui
 // RowActions. The trailing group
 // sits at the right while it takes at most `look.row.stackShare` of the
 // text's room, and moves under the text past that, so a narrow window
-// never starves the name. A problem line shows one elided line; when it
-// does not fit, a Details action shows every line whole in a CodeLine the
-// reader copies. A click on an action emits `acted` with the action and
+// never starves the name. Retry guidance wraps in place. A longer tool
+// diagnostic elides and offers Details with the copyable lines. A click
+// on an action emits `acted` with the action and
 // the channel the Select holds, "" for none; the window decides what runs.
 // Every value the row draws itself reads `look`, the plugin's own table
 // (Appearance.js).
@@ -36,6 +36,7 @@ Item {
     // under the text.
     readonly property real room: Math.max(0, width - tile.width - look.row.gap)
     readonly property bool stacked: trailing.implicitWidth > 0 && trailing.implicitWidth > room * look.row.stackShare
+    readonly property bool wrapRetry: view.networkRetry === true
     property bool detailsOpen: false
     readonly property bool clipped: {
         for (let i = 0; i < lineRepeater.count; i++) {
@@ -93,7 +94,7 @@ Item {
             Item {
                 required property string modelData
                 readonly property bool linked: PageReference.parse(modelData).page !== ""
-                readonly property bool truncated: plain.truncated
+                readonly property bool truncated: !root.wrapRetry && plain.truncated
                 width: texts.width
                 implicitHeight: linked ? link.implicitHeight : plain.visible ? plain.implicitHeight : 0
                 Label {
@@ -102,7 +103,8 @@ Item {
                     role: "hint"
                     text: parent.modelData
                     visible: !parent.linked && !root.detailsOpen
-                    elide: Text.ElideRight
+                    wrapMode: root.wrapRetry ? Text.Wrap : Text.NoWrap
+                    elide: root.wrapRetry ? Text.ElideNone : Text.ElideRight
                 }
                 LinkText {
                     id: link

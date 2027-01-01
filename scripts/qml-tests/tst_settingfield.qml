@@ -1305,6 +1305,12 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
             const groups = () => Array.from(list.groups).filter(item => item.visible && item.height > 0);
             compare(list.rowStyle, "settings");
             compare(groups().length, data.labels.length, "one list holds the group's rows");
+            function verifyClearance(list, line, before, after) {
+                const bottom = before.mapToItem(list, 0, before.height).y;
+                const top = after.mapToItem(list, 0, 0).y;
+                verify(line - bottom >= Theme.groupList.paddingY);
+                verify(top - line - Theme.divider.thickness >= Theme.groupList.paddingY);
+            }
             groups().forEach((group, i) => {
                 const label = data.labels[i];
                 verify(descendants(group).includes(byLabel(label)), label + " keeps its place");
@@ -1313,12 +1319,7 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
                 const row = byLabel(label);
                 compare(row.mapToItem(list, row.valueX + row.valueExtent, 0).x, list.width, label + "'s control ends on the one edge");
                 if (i === 0) compare(group.mapToItem(list, 0, 0).y, Theme.groupList.paddingY);
-                else {
-                    const above = groups()[i - 1];
-                    const bottom = above.mapToItem(list, 0, above.height).y + Theme.groupList.paddingY;
-                    compare(list.hairlines[i - 1], bottom, "the divider is on the upper row's edge, after its padding");
-                    compare(group.mapToItem(list, 0, 0).y, bottom + Theme.divider.thickness + Theme.groupList.paddingY);
-                }
+                else verifyClearance(list, list.hairlines[i - 1], groups()[i - 1], group);
             });
             const notes = rows().filter(item => item.label === "").sort((a, b) => a.mapToItem(root, 0, 0).y - b.mapToItem(root, 0, 0).y);
             compare(notes.length, 2, "the page draws the sentence of each key list with no key");
@@ -1327,9 +1328,8 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
                 compare(group.rowStyle, "settings");
                 const parts = Array.from(group.groups).filter(item => item.visible && item.height > 0);
                 compare(parts.length, 2);
-                const line = parts[0].y + parts[0].height + Theme.groupList.paddingY;
-                compare(group.hairlines, [line]);
-                compare(parts[1].y, line + Theme.divider.thickness + Theme.groupList.paddingY);
+                compare(group.hairlines.length, 1);
+                verifyClearance(group, group.hairlines[0], parts[0], parts[1]);
             }
         }
 

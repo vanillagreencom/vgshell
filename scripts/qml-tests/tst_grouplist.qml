@@ -418,6 +418,84 @@ Item {
             made.destroy();
         }
 
+        function test_plain_entries_with_menus_keep_one_pitch() {
+            const list = createTemporaryQmlObject('import QtQuick; import qs.Ui; EntryList { width: 550 }', root);
+            list.rows = ["Firefox", "Files", "Ghostty", "Spotify", "VSCodium"].map(text => ({
+                key: text, text: text, menu: [{ key: "move", name: "Move " + text, text: "Move" }]
+            }));
+            verify(renderedFrame(list));
+            const rows = list.groups.filter(row => row.row !== undefined);
+            compare(rows.length, 5);
+            for (let i = 0; i < rows.length; i++) {
+                verify(rows[i].control !== null, rows[i].row.text + " keeps its menu");
+                compare(rows[i].height, Theme.listItem.height, rows[i].row.text);
+                if (i > 0) compare(rows[i].y - rows[i - 1].y, rows[0].height + Theme.divider.thickness);
+            }
+        }
+
+        function test_one_line_settings_keep_the_same_pitch_for_each_control() {
+            const list = createTemporaryQmlObject('import QtQuick; import qs.Ui; GroupList { width: 550; rowStyle: "settings"; '
+                + 'Field { width: parent.width; inline: true; label: "Enabled"; Switch {} } '
+                + 'Field { width: parent.width; inline: true; label: "Duration"; Slider {} } '
+                + 'Field { width: parent.width; inline: true; label: "Mode"; Select { model: ["First", "Second"] } } '
+                + 'Field { width: parent.width; inline: true; label: "Version"; Label { role: "value"; text: "1.0" } } '
+                + 'Field { width: parent.width; inline: true; label: "Readme"; Button { variant: "secondary"; text: "Open on GitHub" } } }', root);
+            verify(renderedFrame(list));
+            const rows = list.groups;
+            compare(rows.length, 5);
+            compare(list.hairlines.length, 4);
+            for (let i = 0; i < list.hairlines.length; i++) {
+                const rowBottom = rows[i].y + rows[i].height;
+                compare(rows[i + 1].y - rows[i].y, 49);
+                compare(list.hairlines[i] - rowBottom, 6);
+                compare(rows[i + 1].y - list.hairlines[i] - Theme.divider.thickness, 6);
+            }
+        }
+
+        function test_settings_equalize_clearance_at_multiline_boundaries() {
+            const pane = createTemporaryQmlObject('import QtQuick; import qs.Ui; Pane { width: 500; height: 300; container: "settingsPage"; '
+                + 'GroupList { objectName: "settingsInk"; rowStyle: "settings"; '
+                + 'Item { width: parent.width; height: 36; readonly property int inkAbove: 3; readonly property int inkBelow: 7 } '
+                + 'Item { width: parent.width; height: 50; readonly property int inkAbove: 4; readonly property int inkBelow: 16 } '
+                + 'Item { width: parent.width; height: 36; readonly property int inkAbove: 1 } } }', root);
+            const list = findChild(pane, GroupList);
+            verify(list !== null);
+            const rows = list.groups;
+            compare(list.hairlines.length, 2);
+            for (let i = 0; i < list.hairlines.length; i++) {
+                const before = rows[i], after = rows[i + 1];
+                const line = list.hairlines[i];
+                const lastInk = before.mapToItem(list, 0, before.height - Theme.inkBelow(before)).y;
+                const nextInk = after.mapToItem(list, 0, Theme.inkAbove(after)).y;
+                const room = i === 0 ? 13 : 22;
+                compare(line - lastInk, room);
+                compare(nextInk - line - Theme.divider.thickness, room);
+                verify(line - before.y - before.height >= 6);
+                verify(after.y - line - Theme.divider.thickness >= 6);
+            }
+        }
+
+        function test_tools_disclosure_shares_the_rows_content_edge() {
+            const list = createTemporaryQmlObject('import QtQuick; import qs.Ui; GroupList { width: 400; rowStyle: "settings"; '
+                + 'Label { text: "Last check" } '
+                + 'Disclosure { objectName: "tools"; width: parent.width; text: "Tools"; flush: true; '
+                + 'Label { objectName: "tool"; text: "vsys" } } }', root);
+            const tools = list.groups[1];
+            const label = displayedTextItems(tools).find(item => displayedText(item) === "Tools");
+            verify(label !== undefined);
+            const before = list.groups[0];
+            const detail = findChild(tools, Label, "tool");
+            tryVerify(() => list.hairlines.length === 1);
+            for (const expanded of [false, true]) {
+                tools.expanded = expanded;
+                compare(detail.visible, expanded);
+                compare(label.mapToItem(list, 0, 0).x, 0);
+                compare(list.hairlines[0] - before.y - before.height, Theme.groupList.paddingY);
+                compare(tools.y - list.hairlines[0] - Theme.divider.thickness, Theme.groupList.paddingY);
+                if (expanded) compare(detail.mapToItem(list, 0, 0).x, 0);
+            }
+        }
+
         function test_settings_share_their_padding_with_nested_rows() {
             const list = createTemporaryQmlObject('import QtQuick; import qs.Ui; GroupList { width: 400; rowStyle: "settings"; '
                 + 'GroupList { rowStyle: "settings"; Item { width: parent.width; height: 36 } '
@@ -425,20 +503,20 @@ Item {
                 + 'Item { width: parent.width; height: 36 } }', root);
             const nested = list.groups[0];
             const extra = nested.groups[1];
-            const pad = Theme.groupList.paddingY;
-            const pitch = 36 + 2 * pad + Theme.divider.thickness;
-            tryCompare(list, "height", 3 * pitch - Theme.divider.thickness);
-            compare(extra.mapToItem(list, 0, 0).y, pad + pitch);
-            compare(nested.hairlines, [36 + pad]);
-            compare(list.hairlines, [pitch + 36 + 2 * pad]);
+            const edge = Theme.groupList.paddingY;
+            const gap = 2 * edge + Theme.divider.thickness;
+            tryCompare(list, "height", 3 * 36 + 2 * gap + 2 * edge);
+            compare(extra.mapToItem(list, 0, 0).y, edge + 36 + gap);
+            compare(nested.hairlines, [36 + edge]);
+            compare(list.hairlines, [2 * edge + 2 * 36 + gap]);
             for (const at of [nested, list]) {
                 const line = hairlinesOf(at)[0];
                 compare([line.x, line.width, line.height], [0, list.width, Theme.divider.thickness]);
             }
             extra.visible = false;
-            tryCompare(list, "height", 2 * pitch - Theme.divider.thickness);
+            tryCompare(list, "height", 2 * 36 + gap + 2 * edge);
             compare(nested.hairlines, []);
-            compare(list.hairlines, [36 + 2 * pad]);
+            compare(list.hairlines, [2 * edge + 36]);
         }
 
         function test_a_nested_list_divides_its_own_groups() {
@@ -663,10 +741,10 @@ Item {
         // the line's frame.
         function stepOf(line) { return findChild(line, Button) || findChild(line, RowAction); }
         function chipOf(line) { return findChild(line, Badge); }
-        function findChild(item, type) {
+        function findChild(item, type, name) {
             for (const child of item.children) {
-                if (child instanceof type && child.visible) return child;
-                const found = findChild(child, type);
+                if (child instanceof type && (name === undefined ? child.visible : child.objectName === name)) return child;
+                const found = findChild(child, type, name);
                 if (found !== null) return found;
             }
             return null;

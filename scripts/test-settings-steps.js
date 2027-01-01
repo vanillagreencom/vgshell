@@ -299,6 +299,14 @@ function verify(logic, producer, readiness = setup) {
     const facts = (values, plugin) => logic.detailEntries(producer.statusRows(probe, values), plugin).map(row => [row.key, logic.statusView(row, String).text]);
     same([facts({}, on), facts({}, off), facts({}, failed), facts({ access: ready, note: "Hello" }, off)],
         [[["access", readiness.CHECKING_LINE]], [], [], [["access", "Ready"], ["note", "Hello"]]], "Details: a reading stands once published, or while the core's first probe runs");
+    const inlineViews = producer.statusRows(probe, { access: ready, note: "Hello" }).map(row => logic.statusView(row, String));
+    same(inlineViews.map(row => row.plainState), [true, false], "Details: plain states and comparable readings draw in different places when a button takes the right edge");
+    const tagged = producer.statusRows(probe, { access: { tone: "warning", text: "No access" } }).find(row => row.key === "access");
+    assert.equal(logic.statusView(tagged, String).plainState, false, "Details: a problem stays beside the label as a badge");
+    for (const [groups, rows, meaningful, title] of [
+        [1, 1, false, ""], [1, 2, false, ""], [1, 3, false, "Extras"],
+        [2, 2, false, "Extras"], [1, 2, true, "Extras"]
+    ]) assert.equal(logic.shortGroupTitle("Extras", groups, rows, meaningful), title, "page groups retain their title when it distinguishes a block or carries meaning");
     same(["Settings", "Details"].map(tab => logic.rowsEntries(rows({}), tab).map(row => row.key)).concat([logic.detailEntries(rows(allDone), on).map(row => row.key)]),
         [["pairs"], ["history"], ["fact"]], "Details: a list is a section of its own, and no step or key list is a reading");
     const tools = logic.toolsView(requirements(["required-b", "loose-tool", "request-tool"]));

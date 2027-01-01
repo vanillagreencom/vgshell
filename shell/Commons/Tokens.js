@@ -99,7 +99,6 @@ function merge() {
 //   control.lg.paddingX          no reader since VGS-2466
 //   button.paddingX              no reader since VGS-2466
 //   button.size.{sm,md,lg}.paddingX  no reader since VGS-2466
-//   text.eyebrow                 no reader since VGS-2924
 //   kbd.actionGap                no reader since VGS-2924
 
 // Text draws in sans, in sentence case; keys, code, paths and tool names
@@ -119,7 +118,7 @@ var TEXT = {
     h3: role("sans", 1.07, 600, 0, 1.5, false, "textHeading"),
     // The title of every window: h3 2 px larger, on the same 24 px line box.
     windowTitle: role("sans", 1.2, 600, 0, 1.333, false, "textHeading"),
-    eyebrow: role("caps", 0.8, 700, 0.18, 1, true, "accent"),
+    eyebrow: role("caps", 1, 700, 0.18, 1, true, "accent"),
     // A heading under a section's title: a part of a group, a card's name
     // and a navigation list's group.
     subheader: role("sans", 0.93, 500, 0, 1.429, false, "textMuted"),
@@ -471,6 +470,14 @@ var TOKENS = {
         overlay: length("{space.xxxl}")
     },
 
+    // Settings panes and the rhythm around the plugin page's tab strip.
+    settingsPage: {
+        sideExtra: length(5),
+        verticalExtra: length(10),
+        tabShift: length(5),
+        titleLeadGap: length("{space.xs}")
+    },
+
     // The gaps of a body: `row` between rows of one group, `group` before
     // each logical group of content or actions and nowhere else, such as a
     // button row after text or the row after a row's sub-text, `page`
@@ -515,6 +522,7 @@ var TOKENS = {
     groupList: {
         gap: length("{stack.group}"),
         paddingY: length("{space.sm}"),
+        dividerRoom: length(13),
         divider: color("alpha({palette.foreground}, 0.1)")
     },
 
@@ -1053,7 +1061,7 @@ var TOKENS = {
     // `headingGap` under its title, apart from a page's `stack.heading` and
     // `sectionHeader`, so the page rhythm moves without moving the list.
     navList: {
-        headingSpace: step(12),
+        headingSpace: step(10.75),
         headingGap: length("{space.md}")
     },
 

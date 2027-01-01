@@ -156,6 +156,12 @@ Item {
             const rows = descendants(historyPage).filter(child => child.row !== undefined && child.cursorItem !== undefined);
             verify(rows.length > 0, "the rows in view are built");
             compare(area.contentY, 0);
+            // Put the viewport edge through a visible run, even when the day
+            // heading changes height with the theme or its section role.
+            const target = rows.find(row => row.mapToItem(area, 0, 0).y > area.height / 2);
+            verify(target !== undefined);
+            historyPage.height += target.mapToItem(area, 0, 0).y + target.height / 2 - area.height;
+            verify(renderedFrame(historyPage));
             const edge = rows.find(row => {
                 const top = row.mapToItem(area, 0, 0).y;
                 return top < area.height && top + row.height > area.height;

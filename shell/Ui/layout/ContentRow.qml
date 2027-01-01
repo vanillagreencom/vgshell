@@ -140,8 +140,13 @@ ListItem {
     readonly property real passiveBottom: 2 * stackPad - passiveTop - headInkAbove
     // undefined resets a padding to the control's own, as on a plain row:
     // https://doc.qt.io/qt-6/qml-qtquick-controls-control.html#topPadding-prop
-    topPadding: !stacked ? undefined : plated || divided ? stackPad - Math.floor(headInkAbove) : passiveTop
-    bottomPadding: !stacked ? undefined : plated || divided ? stackSpan + stackPad - Math.floor(endInkBelow) : Math.round(stackSpan + passiveBottom - endInkBelow)
+    // An end control alone adds no line. Centre the ink within the same
+    // total padding as a plain row, even when a name has descenders.
+    readonly property bool menuOnly: divided && stacked && !stackShown
+    topPadding: !stacked ? undefined : menuOnly ? Math.round(Theme.listItem.paddingY + (headInkBelow - headInkAbove) / 2)
+        : plated || divided ? stackPad - Math.floor(headInkAbove) : passiveTop
+    bottomPadding: !stacked ? undefined : menuOnly ? 2 * Theme.listItem.paddingY - topPadding
+        : plated || divided ? stackSpan + stackPad - Math.floor(endInkBelow) : Math.round(stackSpan + passiveBottom - endInkBelow)
 
     onStatusToneChanged: if (["", "success", "info", "warning", "danger"].indexOf(statusTone) === -1) console.error("ContentRow: statusTone " + JSON.stringify(statusTone) + " is not one of \"\", success, info, warning, danger")
 
