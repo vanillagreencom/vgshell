@@ -94,6 +94,14 @@ def capture():
     for output in outputs:
         ran = standin("grim", "-c", "-t", "jpeg", "-q", "75", "-o", output, "-s", "1", "-")
         tell(kind="frame", output=output, captured=ran[2] != "")
+if mode == "captures-paced":
+    tell(kind="waiting")
+    if suite.recv(1) == b"1":
+        capture()
+        tell(kind="waiting")
+        if suite.recv(1) == b"1":
+            capture()
+            capture()
 while mode == "captures": capture(); time.sleep(0.05)
 def accepted(): say('[ 2.10s] [SKYDIVE -> CLIENT] input.accepted: {"type":"input.accepted"}')
 if mode.startswith("takes"): accepted()
@@ -184,6 +192,19 @@ async function main() {
         process.exitCode = 77;
         return;
     }
+    // A confined resolver may point into a masked /run. Check the same
+    // optional mounts as ScreenTask before waiting for a client that cannot start.
+    const resolver = cp.spawnSync("/usr/bin/bwrap", ["--unshare-all", "--share-net",
+        "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib64",
+        "--ro-bind-try", "/etc/resolv.conf", "/etc/resolv.conf",
+        "--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve",
+        "--", "/usr/bin/true"], { encoding: "utf8" });
+    if (resolver.status === 1 && /^bwrap: Can't bind mount .* on \/etc\/resolv\.conf: Unable to mount source on destination: No such file or directory\s*$/.test(resolver.stderr)) {
+        console.log("test-jarvis-screen-task: status=not-measured reason=resolver-bind path=/etc/resolv.conf");
+        process.exitCode = 77;
+        return;
+    }
+    assert.equal(resolver.status, 0, resolver.stderr);
     const Session = load(path.join(plugin, "Session.js"));
     const Protocol = load(path.join(plugin, "JarvisProtocol.js"));
     const Dispatch = load(path.join(tree, "shell/Core/Dispatch.js"));
@@ -1506,24 +1527,33 @@ printf 'frame %s\n' "$$"
             // Keep silence out of the reading. A moved output must close
             // the frames on its own, while the client is still asking.
             const clock = { ...CLOCK, set(fn, ms) { return ms >= 10000 ? null : CLOCK.set(fn, ms); } };
-            await within(folder, "captures", { clock }, async w => {
+            await within(folder, "captures-paced", { clock }, async w => {
                 w.facts.skydiveDisplays = "all";
                 const { answered } = await w.propose();
                 w.yes();
-                await until(() => told("frame").some(frame => frame.captured && frame.output === "FIX-2"), "the second display reaches grim");
+                await until(() => told("waiting").length === 1, "the client waits for the first good reading");
+                const marker = path.join(directory, fs.readdirSync(directory)[0], "private");
+                await until(() => !fs.existsSync(marker), "the first good reading opens the frames");
+                suite.client.write("1");
+                await until(() => told("waiting").length === 2, "both displays have reported before the reload");
+                assert.equal(told("frame").some(frame => frame.captured && frame.output === "FIX-2"), true);
                 assert.deepEqual(hidden(), ["0xa1"], "the private window on the second display is hidden");
                 assert.equal(told("frame").some(frame => frame.captured && frame.output === "FIX-1"), true);
-                const marker = path.join(directory, fs.readdirSync(directory)[0], "private");
                 let reply, restored = false;
                 w.facts.onFocus = done => { reply = done; };
                 await until(() => reply, "focus observation is pending");
                 active = false;
                 refresh();
                 w.facts.reload();
-                assert.equal(fs.existsSync(marker), true, "reload closes the frames before the focus reply");
+                const closed = fs.existsSync(marker);
                 const before = told("frame").length;
+                // The client's waiting message follows both earlier reports
+                // on the same socket. Only this reply starts new attempts.
+                suite.client.write("1");
                 await until(() => told("frame").length >= before + 4, "both tiles are requested again");
-                assert.equal(told("frame").slice(before + 1).some(frame => frame.captured), false);
+                assert.deepEqual(told("frame").slice(before).map(frame => [frame.output, frame.captured]),
+                    [["FIX-1", false], ["FIX-2", false], ["FIX-1", false], ["FIX-2", false]]);
+                assert.equal(closed, true, "reload closes the frames before the focus reply");
                 w.facts.onHide = () => { restored = true; };
                 w.facts.onFocus = null;
                 reply({ kind: "answer", answer: "ok", data: MAIL });
@@ -1955,6 +1985,7 @@ printf 'frame %s\n' "$$"
         ["dies-with-the-daemon", '"--as-pid-1", "--new-session"', '"--as-pid-1", "--die-with-parent", "--new-session"', "daemon-killed"],
         ["kills-the-helper", 'kill -KILL \\"$client\\"; }', "kill -KILL -1; }", "ignores-stop"],
         ["gate-left-open", 'for (const folder of left) fs.writeFileSync(path.join(directory, folder, MARKER), "");', "", "daemon-killed"],
+        ["reload-open", "        running.shut?.();", "", "task-outputs"],
         ["gate-open", 'if (view.kind !== "shared") shut();', "", "frames"]
     ];
     const only = process.argv.slice(3);
