@@ -1,6 +1,6 @@
 # One shell per session, with one owner for every resource
 
-Read before touching anything that starts, stops, measures or talks to the shell, and before adding a watcher, a poller, a cache or a subprocess.
+Read before touching anything that starts, stops, measures or talks to the shell, and before adding a watcher, a poller, a cache, a log or a subprocess.
 
 ## The approach
 
@@ -36,6 +36,10 @@ An inherited lock can outlive the shell through its children. A resource without
 - Bound caches keyed by other applications' data. Dispatch or destroy every Wayland object the shell creates. Review holds these rules; `scripts/sample-shell-memory.sh` observes a long session but does not prove object ownership.
 - State no growth rate below the sampler's duration floor and append no sample to another session's log. `scripts/test-sample-shell-memory.sh` checks both limits.
 - Keep the sampler read-only: it never signals, restarts or drives the shell. A C++ attribution needs a profiled start; `scripts/attribute-heap-profile.py` owns that method.
+
+### Logs
+
+- In shipped code, log or record only what a named reader needs, and give each log or record file the event or age that removes its content (owner, Slack 1798768625.110359). Review holds this rule.
 
 ### Temporary artifacts
 

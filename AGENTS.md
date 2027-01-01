@@ -26,7 +26,7 @@ A Hyprland desktop shell built on Quickshell 0.3.1. A small fixed core starts th
 - Before structural work, writing a plugin, a host or a capability provider, or adding a kind, a capability or a manifest key: [overview.md](docs/architecture/overview.md).
 - Before touching the configuration files or their judge: [configuration.md](docs/architecture/configuration.md).
 - Before touching a token, the theme judge, `Theme`, a component of `qs.Ui`, a plugin-owned look, a pointer, keyboard or focus path, a Settings field, text a user reads, or any value a surface draws with: [design-system.md](docs/architecture/design-system.md).
-- Before work on shell lifecycle, IPC, measurements, watchers, pollers, caches, subprocesses or lane scratch: [runtime.md](docs/architecture/runtime.md).
+- Before work on shell lifecycle, IPC, measurements, logs, watchers, pollers, caches, subprocesses or lane scratch: [runtime.md](docs/architecture/runtime.md).
 - Before touching the Hyprland layer, a dispatch, `Compositor`, `Dispatch.js` or a shortcut: [hyprland.md](docs/architecture/hyprland.md).
 - Before touching the `tui` capability, a floating TUI, a package step, a system step, or any place text could become a command: [commands-are-data.md](docs/architecture/commands-are-data.md).
 - Before touching a password field, a stored token or any text that could carry a secret: [secrets.md](docs/architecture/secrets.md).
