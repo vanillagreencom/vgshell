@@ -335,8 +335,13 @@ function verify(logic) {
     same(shown, place === "" ? [] : [place], label + " stands in one place");
     const row = place === "" ? {} : access[place];
     same([row.tone, row.action, row.pending === true], [tone, action, result === "pending" || grant === "checking"], label);
-    if (place === "step")
-      assert.equal(row.hint === "The change did not finish. Try again.", tone === "danger", label + " says when a change failed");
+    if (["failed", "stale", "unconfirmed"].includes(result)) {
+      assert.match(row.hint, /permission/i, label + " names the change");
+      assert.match(row.hint, action === "retry" ? /choose Allow/ : action === "remove" ? /Take back/ : /Reopen Updates settings/,
+        label + " points to a step that is available");
+    }
+    if (grant === "unknown" && result === "idle")
+      assert.match(row.hint, enabled ? /If you want.*choose Allow/ : /Reopen Updates settings/, label + " names the available step");
   }
   assert.equal(logic.tuiRunEnded({}, {}), false);
   assert.equal(logic.tuiRunEnded(null, { update: { running: false, code: 0, endedAt: "2026-10-05T03:30:10.000Z" } }), false);
@@ -383,6 +388,7 @@ function verify(logic) {
     const notice = autoNotice(outcome);
     same([notice.tone, outcome.unchanged, notice.logRun], [tone, count, ended], label);
     if (notice.tone === "warning" && count === null) assert.equal(outcome.status, "incomplete", label);
+    if (outcome.status === "incomplete") assert.match(notice.text, /Refresh/, label + ": check again after a partial result");
     const rows = notice.text.split("\n").filter(line => /^(one|two|three|dependency|replaced|unknown):/.test(line));
     same(rows, showPackages ? [
       "one: AUR waits for Update all.", "two: VGS waits for Update all.", "three: Unchanged."
@@ -489,7 +495,7 @@ function verify(logic) {
   const stoppedRetry = { ended: "stopped", title: "Update stopped during Quickshell engine", text: "Nothing after it ran. Run Update all and wait for it to succeed before you restart the shell.", remedy: "update-all" };
   const readings = { none: {}, owed: { owed: true }, unread: { unread: true }, both: { owed: true, unread: true } };
   const restartText = "Restart the computer to finish installing updates.";
-  const unreadText = "VGS could not check whether the computer needs a restart.";
+  const unreadText = "VGS could not check whether the computer needs a restart. Check your system’s update history before deciding.";
   const finishText = "Restart the computer to finish installing them.";
   const restartNeeded = { tone: "warning", title: "Restart needed", text: restartText };
   const restartNeededUnread = { tone: "warning", title: "Restart needed", text: restartText + "\n" + unreadText };
@@ -575,6 +581,10 @@ function verifyStream(logic) {
     assert.equal(rows[0].detail, "System packages did not answer within " + duration + ".");
     assert.equal(logic.retryableSource(values.sources, "pacman"), true);
     assert.equal(logic.retryableSource(values.sources, "aur"), false);
+    const partial = { ...values, checkState: { tone: "warning", text: "System failed", hint: logic.errorText(timeout.error) } };
+    assert.match(logic.windowNotice(partial).text, /Retry/);
+    assert.match(logic.windowNotice({ ...partial, sources: [{ ...timeout, retryBlocked: true }] }).text, /Refresh/);
+    assert.equal(logic.windowNotice({ ...partial, checking: true }), null);
   }
 
   for (const [row, unchecked, badge, updatable] of [[group, 2, "1", true], [source("aur", 0, ""), 1, "Failed", false]]) {
@@ -932,6 +942,7 @@ function verifyView(logic) {
   assert.notEqual(banner.title, logic.windowNotice(Object.assign({}, failedSource, { sources: sources.slice(0, 2) })).title, "the banner counts the failed sources");
   assert.match(banner.title, /^2 /, "the banner counts the failed sources");
   assert.equal(banner.tone, "warning", "a failed source limits updates");
+  assert.match(banner.text, /Refresh/, "the failed-source banner offers the next step");
 
   same(logic.tuiRequest("all"), { name: "update", args: [] });
   same(logic.tuiRequest("source", "aur"), { name: "update-source", args: ["aur"] });
@@ -1138,7 +1149,7 @@ const controls = [
   ["the banner's ending names Refresh, not Open", "RETRY_ENDINGS[checkHintRow(check.hint)[1]].window", "RETRY_ENDINGS[checkHintRow(check.hint)[1]].hint"],
   ["an unreached check needs every source unreached", "return requesting.length > 0 && requesting.every(", "return requesting.length > 0 && requesting.some("],
   ["a timeout counts as unreached", '"Update check timed out", true],', '"Update check timed out"],'],
-  ["the banner counts failed sources", 'if (check.tone === "warning" && failing > 0) return', "if (false) return"],
+  ["the banner counts failed sources", 'if (check.tone === "warning" && failing.length > 0) {', "if (false) {"],
   ["a hint from no table row is refused", 'throw new Error("updates: unknown check hint "', 'return [hint, "again"]; throw new Error("updates: unknown check hint "'],
   ["an AUR command updates the release package", '&& row.packages[0].name === "vgshell" && /\\S/.test(String(aurCommand || ""))', '&& row.packages[0].name === "vgshell" && false'],
   ["vgshell-git keeps its helper reason", '&& row.packages[0].name === "vgshell" &&', "&&"],

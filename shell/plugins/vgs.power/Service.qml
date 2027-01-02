@@ -112,6 +112,9 @@ Item {
     property bool profileReadStale: false
     // The newest profile asked for while a write ran: it is written next.
     property string profileWanted: ""
+    // Track the writer's own choice separately from the optimistic mark.
+    property string profileWriting: ""
+    property string failedProfile: ""
     property var bluetoothWake: ({ state: "checking" })
     property var bluetoothWakeQueue: []
     property var wakeRun: null
@@ -132,6 +135,7 @@ Item {
     readonly property bool batteryCritical: shell !== null && Logic.batteryCritical(battery.level, Logic.batteryDischarging(battery), shell.settings.criticalThreshold)
     readonly property bool stayAwakeOn: stayAwakeHold !== null
     readonly property var view: ({ battery: battery, profile: profile, chargeLimit: chargeLimit, stayAwake: { active: stayAwakeOn },
+        profileProblem: Logic.profileWriteProblem(failedProfile),
         wakeAbsent: Logic.wakeAbsent(wakeStep),
         soleBattery: systemBattery !== null, health: Logic.batteryHealth(systemBattery), lastSleep: systemBattery === null ? null : lastSleep })
     readonly property string viewKey: JSON.stringify(view)
@@ -351,7 +355,7 @@ Item {
     function requestSleep(action) {
         const method = Logic.sleepMethod(action, allowed);
         if (method === "") {
-            report("sleepProblem", "This computer cannot do that kind of sleep.");
+            report("sleepProblem", Logic.sleepProblemText("unavailable", Logic.sleepChoices(allowed)));
             return;
         }
         if (sleepRequest.running) return;
@@ -665,12 +669,14 @@ Item {
     // The mark moves at once; the daemon's signal, or the read after a
     // refused write, then states what the daemon holds.
     function writeProfile(name) {
+        failedProfile = "";
         profile = Logic.profileMarked(profile, name);
         if (profileWriter.running) {
             profileWanted = name;
             return;
         }
         profileWanted = "";
+        profileWriting = name;
         profileWriter.command = ["gdbus", "call"].concat(profilesBus, ["--method", "org.freedesktop.DBus.Properties.Set", profilesInterface, "ActiveProfile", "<'" + name + "'>"]);
         profileWriter.running = true;
     }
@@ -980,7 +986,7 @@ Item {
             const code = root.codeOf(completion);
             if (code !== 0) {
                 console.warn("power: sleep request exit=" + code);
-                root.report("sleepProblem", "The computer could not sleep.");
+                root.report("sleepProblem", Logic.sleepProblemText("failed", []));
             }
         }
     }
@@ -1006,6 +1012,10 @@ Item {
         stdout: StdioCollector { id: profileReaderOut; waitForEnd: true }
         onExited: code => {
             root.profile = Logic.profileView(code === 0 ? profileReaderOut.text : "");
+            // A read already running at the failure predates the request
+            // to check it. Only a fresh, available answer can clear it.
+            if (!root.profileReadStale && root.profile.available && root.profile.active === root.failedProfile)
+                root.failedProfile = "";
             if (root.profileReadStale) root.readProfiles();
         }
     }
@@ -1015,6 +1025,7 @@ Item {
         onExited: code => {
             if (code !== 0) {
                 console.warn("power: profile write exit=" + code);
+                if (root.profileWanted === "") root.failedProfile = root.profileWriting;
                 root.readProfiles();
             }
             if (root.profileWanted !== "") root.writeProfile(root.profileWanted);

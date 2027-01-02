@@ -2145,9 +2145,9 @@ POWER_CONTROLS = {
                                'cupHost === "battery" ? CUP : batteryIcon(Number(battery.level || 0), false)'),
     ),
     "acme.power-order": (
-        IfBody(POWER_SERVICE, "Process", "onExited", "root.profileWanted",
-               'console.warn("power: control dropped wanted=" + root.profileWanted);',
-               "profileWriter", in_binding=True),
+        CallArgument(POWER_SERVICE, "Process", "onExited", "root.writeProfile",
+                     'console.warn("power: control dropped wanted=" + root.profileWanted)',
+                     "profileWriter", first_argument_reference="root.profileWanted", replace_call=True),
         CallStatement(POWER_SERVICE, "Process", "onExited", "root.readProfiles",
                       object_id="profileWriter", nested=True, in_binding=True),
     ),

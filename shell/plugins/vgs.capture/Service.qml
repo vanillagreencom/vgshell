@@ -266,7 +266,7 @@ Item {
         if (job === null) {
             phase = "idle";
             action = "";
-            notice("Capture failed", "The capture worker could not start");
+            notice("Capture failed", "VGS could not start the capture tool. Try again.");
             publish();
             return "refused: capture=worker-unavailable";
         }
@@ -386,7 +386,7 @@ Item {
 
     function accept(job, line) {
         let event;
-        try { event = JSON.parse(line); } catch (error) { notice("Capture failed", "The capture tool returned an invalid answer"); return; }
+        try { event = JSON.parse(line); } catch (error) { notice("Capture failed", "The capture tool returned an invalid answer. Try again."); return; }
         switch (event.event) {
         case "selection-ended":
             restoreFocus(job);
@@ -446,7 +446,7 @@ Item {
             finishAction(job);
             break;
         default:
-            notice("Capture failed", "The capture tool returned an unknown answer");
+            notice("Capture failed", "The capture tool returned an unknown answer. Try again.");
         }
         publish();
     }
@@ -458,8 +458,13 @@ Item {
     }
 
     function errorNotice(event) {
+        // Only the helper's classified, user-facing messages are suitable
+        // for the notification. Raw tool output may contain captured text.
+        const known = ["timeout", "no-targets", "invalid-delay", "invalid-processing", "invalid-languages",
+            "language-data-unavailable", "camera-unavailable", "audio-unavailable", "invalid-frame-rate",
+            "freeze", "selection", "crop", "clipboard", "text", "recording", "display", "folder", "screenshot", "tool"];
         notice(event.reason === "language-data-unavailable" ? "Text capture unavailable" : "Capture failed",
-            event.message, event.log);
+            known.includes(event.reason) ? event.message : "VGS could not finish the capture. It could not tell why. Try again.", event.log);
     }
 
     // The sender gets labels and hints. Only this run retains the worker's
@@ -476,7 +481,7 @@ Item {
             message = message.slice(0, 200);
             image = recording ? event.thumbnail : event.path;
             if (recording && event.processing === "failed") {
-                message = "Recording cleanup failed."
+                message = "Recording cleanup failed. The original recording is saved. Open it to check the result."
                     + (event.log ? "\n" + PageReference.fileReference("Log of the recording", event.log) : "");
             }
         }
@@ -582,19 +587,22 @@ Item {
     // SplitParser delivers newline-delimited stderr as it arrives, before
     // a foreground clipboard provider releases this job.
     // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/SplitParser/
-    function workerError(job, line) {
+    function workerError(line) {
         if (line.startsWith("capture: recorder-log-move-failed ")) console.error(line);
-        else job.errorText += line + "\n";
     }
 
-    function finished(job, completion, error) {
+    function finished(job, completion) {
         thaw(job);
         restoreFocus(job);
-        if (job.terminalEvent === "") notice("Capture failed", error || "The capture tool stopped without an answer");
+        if (job.terminalEvent === "") notice("Capture failed", completion === null
+            ? "VGS could not start the capture tool. Try again."
+            : "The capture tool stopped without explaining why. Try again.");
         else if ((job.terminalEvent === "saved" || job.terminalEvent === "copied")
                 && (completion === null || completion.code !== 0 || completion.status !== 0)) {
-            console.error("capture: clipboard exit=" + JSON.stringify(completion) + " " + error.trim().replace(/\s+/g, " ").slice(0, 200));
-            notice("Capture failed", "The capture could not be kept on the clipboard");
+            console.error("capture: clipboard exit=" + JSON.stringify(completion));
+            notice("Capture failed", job.terminalEvent === "saved"
+                ? "The file is saved. VGS could not keep it on the clipboard. Open the file from its folder."
+                : "VGS could not keep the capture on the clipboard. Try the capture again.");
         }
         finishAction(job);
         jobs = jobs.filter(item => item !== job);
@@ -613,7 +621,6 @@ Item {
             property bool freezeCursor: false
             property bool armed: false
             property string terminalEvent: ""
-            property string errorText: ""
             // The share request its recorder opened, "" before one opens.
             property string shareId: ""
             // The outputs the worker launched with.
@@ -621,11 +628,11 @@ Item {
             property var completion: null
             stdinEnabled: true
             stdout: SplitParser { onRead: line => root.accept(worker, line) }
-            stderr: SplitParser { onRead: line => root.workerError(worker, line) }
+            stderr: SplitParser { onRead: line => root.workerError(line) }
             onExited: (code, status) => { completion = { code: code, status: status }; }
             // The pinned engine's src/io/process.cpp ends both parser streams
             // before runningChanged; a failed start emits only runningChanged.
-            onRunningChanged: if (!running && armed) root.finished(worker, completion, errorText)
+            onRunningChanged: if (!running && armed) root.finished(worker, completion)
         }
     }
 

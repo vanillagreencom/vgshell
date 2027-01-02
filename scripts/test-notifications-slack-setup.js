@@ -226,6 +226,8 @@ if (status === 'hold') {
             assert.equal(run.status, row.status, run.stderr);
             assert.deepEqual(run.choices, row.counts);
             assert.equal(run.opens.length, row.opens);
+            if (row.statuses.some(code => code !== 0))
+                assert.match(run.stdout, /could not open Slack.*Retry opening/);
             for (const args of run.opens) creationUrl(args);
             for (const args of run.opens) assert.deepEqual(args, success.opens[0]);
             // Every instructions view is a fresh screen with the five spaced

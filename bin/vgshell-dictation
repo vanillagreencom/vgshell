@@ -46,7 +46,7 @@ if ! command -v voxtype >/dev/null; then
   refuse "Dictation needs voxtype, which you can install in Voice settings."
 fi
 if ! version="$(voxtype --version 2>/dev/null | vgs_voxtype_judge "$root" version 2>/dev/null)" || [[ $version == unread ]]; then
-  refuse "VGS could not check the voxtype version."
+  refuse "VGS could not check the voxtype version. Reopen Voice settings to try again."
 fi
 if [[ $version != current ]]; then
   refuse "Update voxtype to version 2.0.0 or newer in Voice settings."
@@ -61,7 +61,7 @@ if [[ ! -e $config_file && ! -L $config_file ]]; then
 fi
 if ! engine="$(vgs_voxtype_value engine "${config_read[@]}" 2>/dev/null)" ||
    ! model="$(vgs_voxtype_value "$engine.model" "${config_read[@]}" 2>/dev/null)"; then
-  refuse "VGS could not read the speech model in your voxtype settings."
+  refuse "VGS could not read the speech model in your voxtype settings. Check the model in Configure on the Voice page."
 fi
 report() {
   local -a options=()
@@ -70,7 +70,7 @@ report() {
     vgs_voxtype_judge "$root" migration "$engine" "$model" 2>/dev/null)" || reading=unread
   case "$reading" in
     current|migration|retired) ;;
-    *) refuse "VGS could not check the speech model." migration-unread ;;
+    *) refuse "VGS could not check the speech model. Reopen Voice settings to try again." migration-unread ;;
   esac
 }
 # Prints why the user's settings file cannot take the hook, or nothing once
@@ -162,11 +162,11 @@ if [[ $1 == migrate || $reading == migration ]]; then
   # (src/model_upgrade/migrate.rs). A live daemon can also run outside it.
   if ! owner="$(voxtype info variants --json 2>/dev/null | vgs_voxtype_judge "$root" ownership 2>/dev/null)" ||
      [[ $owner == unread ]]; then
-    refuse "VGS could not check whether voxtype is running."
+    refuse "VGS could not check whether voxtype is running. Reopen Voice settings to try again."
   fi
   [[ $owner == absent ]] || refuse "Stop voxtype before updating the speech model."
   unit="$(systemctl --user --property=ActiveState show -- voxtype.service 2>/dev/null)" ||
-    refuse "VGS could not check the voxtype service."
+    refuse "VGS could not check the voxtype service. Reopen Voice settings to try again."
   case "$unit" in
     ActiveState=inactive|ActiveState=failed) ;;
     *) refuse "Stop the voxtype service before updating the speech model." ;;
@@ -177,24 +177,28 @@ if [[ $1 == migrate || $reading == migration ]]; then
   if [[ $1 == migrate ]]; then accept+=(--yes); fi
   report
   [[ $reading == migration ]] || refuse "The speech model offer changed, so reopen Voice settings." offer-changed
-  voxtype "${accept[@]}"
+  voxtype "${accept[@]}" || {
+    status=$?
+    vgs_tui_error "voxtype could not finish updating the speech model. Reopen Voice settings to check the model."
+    exit "$status"
+  }
   add_history_hook
   exit
 fi
 
 compiled="$(vgs_voxtype_compiled "$engine" 2>/dev/null)" ||
-  refuse "VGS could not check which speech engines voxtype supports." engines-unread
-[[ $compiled == yes ]] || refuse "Choose a speech model that your version of voxtype supports in Voice settings." engine-unsupported
+  refuse "VGS could not check which speech engines voxtype supports. Try Set up again." engines-unread
+[[ $compiled == yes ]] || refuse "This version of voxtype cannot use the selected speech engine. Use Choose model in Voice settings." engine-unsupported
 model_installed="$(vgs_voxtype_installed "$engine" "$model" 2>/dev/null)" ||
-  refuse "VGS could not read the speech models in voxtype." models-unread
-[[ $model_installed != absent ]] || refuse "VGS could not find this speech model in voxtype." model-absent
+  refuse "VGS could not read the speech models in voxtype. Try Set up again." models-unread
+[[ $model_installed != absent ]] || refuse "VGS could not find this speech model in voxtype. Use Choose model in Voice settings." model-absent
 vgs_tui_header "Set up dictation" "Your earlier settings of voxtype stay."
 route_status=0
 vgs_tui_logged "$log" python3 "$root/bin/lib/voxtype.py" check-route || route_status=$?
 case "$route_status" in
   0) ;;
   69) vgs_tui_step "Dictation needs one more program for sound (PipeWire)." ;;
-  *) vgs_tui_failed "$log" "Dictation could not check the audio library."; exit "$route_status" ;;
+  *) vgs_tui_failed "$log" "Dictation could not check the audio library. Try Set up again."; exit "$route_status" ;;
 esac
 if [[ $model_installed != yes ]]; then
   vgs_tui_step "The speech model $model is not here yet."
@@ -208,12 +212,12 @@ case "$status" in 0) ;; 1) exit 130 ;; *) exit "$status" ;; esac
 if [[ $route_status != 0 ]]; then
   detected="$(vgs_tui_logged "$log" "$root/bin/vgshell-pkg" detect --json)" || {
     status=$?
-    vgs_tui_failed "$log" "Dictation could not find a package manager for this system."
+    vgs_tui_failed "$log" "Dictation could not find a package manager. Install the PipeWire audio library for your system and try Set up again."
     exit "$status"
   }
   audio_package="$(vgs_tui_logged "$log" python3 "$root/bin/lib/voxtype.py" route-package "$detected")" || {
     status=$?
-    vgs_tui_failed "$log" "Dictation could not find the audio package for this system."
+    vgs_tui_failed "$log" "Dictation could not find the audio package. Install the PipeWire audio library for your system and try Set up again."
     exit "$status"
   }
   mapfile -t audio_package <<<"$audio_package"
@@ -222,19 +226,23 @@ if [[ $route_status != 0 ]]; then
   # so the install keeps both streams on this terminal, not in the log.
   "$root/bin/vgshell-pkg" run install --manager "${audio_package[0]}" "${audio_package[1]}" || {
     status=$?
-    vgs_tui_error "Dictation could not install the audio library."
+    vgs_tui_error "Dictation could not install the audio library. Check the package manager’s message and try Set up again."
     exit "$status"
   }
   vgs_tui_logged "$log" python3 "$root/bin/lib/voxtype.py" check-route || {
     status=$?
-    vgs_tui_failed "$log" "The PipeWire audio library is still unavailable. Dictation setup could not finish."
+    vgs_tui_failed "$log" "The PipeWire audio library is still unavailable. Check the installation and try Set up again."
     exit "$status"
   }
 fi
 # A failed download must leave a fresh setup without a config file.
 if [[ $model_installed != yes ]]; then
   vgs_tui_step "Downloading the speech model"
-  voxtype setup --download --model "$model" --no-post-install
+  voxtype setup --download --model "$model" --no-post-install || {
+    status=$?
+    vgs_tui_error "voxtype could not download the speech model. Try Set up again."
+    exit "$status"
+  }
 fi
 if [[ ${#config_read[@]} != 0 ]]; then
   mkdir -p -- "$config_dir"

@@ -238,7 +238,7 @@ PY
   notice_banner_pane vgs.tailscale
   expect_poll "Tailscale can send changes to its fixture" ready notice_banner_tailscale_state
   expect "Tailscale attempts to disconnect the fixture" ok ipc vgs.tailscale invoke action '{"kind":"disconnect"}'
-  notice_banner_show tailscale window vgs.tailscale 'Tailscale refused the change for this account.' 'window:System Settings'
+  notice_banner_show tailscale window vgs.tailscale 'Tailscale refused the change for this account. Check the Tailscale service and try again.' 'window:System Settings'
   expect "System Settings closes after the Tailscale failure" ok ipc shell hide window vgs.system
 
   expect "Tailscale opens its panel" ok ipc shell summon panel vgs.tailscale '{}'
@@ -248,7 +248,7 @@ PY
   expect_poll "the offline fixture appears in the exit chooser" true notice_banner_offline_exit
   notice_banner_reveal panel vgs.tailscale DeviceRow attic-nas || { fail "the offline exit node could not be revealed"; return 1; }
   click_in vgs:panel panel vgs.tailscale DeviceRow attic-nas || { fail "the offline exit node could not be selected"; return 1; }
-  notice_banner_show tailscale-exit panel vgs.tailscale 'This exit node is offline.' vgs:panel
+  notice_banner_show tailscale-exit panel vgs.tailscale 'This exit node is offline. Choose another exit node.' vgs:panel
   expect "Tailscale closes the exit chooser" ok ipc shell hide panel vgs.tailscale
 }
 

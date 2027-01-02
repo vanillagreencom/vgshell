@@ -974,9 +974,9 @@ Item {
         const senders = plan.raise ? Logic.senderWindows(windows(), entry) : [];
         const message = Logic.messageRequest(choice, offeredIds, entry, slackPhotos.workspaces, slackPhotos.teams);
         if (plan.unavailable)
-            return refuseAction(key, notification ? "The app no longer offers this action." : "This entry can no longer send actions.");
+            return refuseAction(key, notification ? "The app no longer offers this action. Open the app directly." : "This entry can no longer send actions. Open the app directly.");
         if (choice === "open" && !notification && senders.length === 0 && message === null)
-            return fromToast && entry.origin === "restored" ? false : refuseAction(key, "This entry can no longer send actions.");
+            return fromToast && entry.origin === "restored" ? false : refuseAction(key, "This entry can no longer send actions. Open the app directly.");
         let delivered = false;
         if (plan.deliver !== "") {
             try {
@@ -986,7 +986,7 @@ Item {
                 delivered = true;
             } catch (e) {
                 console.warn("notifications: action " + plan.deliver + " failed: " + e.message);
-                return refuseAction(key, "Could not send the action to the app.");
+                return refuseAction(key, "VGS could not send the action. Try it in the app.");
             } finally {
                 delivering = "";
             }

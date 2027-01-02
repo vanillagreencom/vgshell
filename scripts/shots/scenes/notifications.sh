@@ -30,7 +30,7 @@ print(json.dumps(next(([a["label"] for a in v["actions"]] for _, _, v in json.lo
 
 notification_refusal_shown() {
   ipc smoke layerItems vgs.notifications QQuickText objectName,text,visible,parent.opacity | py_reply 'import json,sys
-print(any(v["objectName"] == "notificationCaption" and v["text"] == "The app no longer offers this action."
+print(any(v["objectName"] == "notificationCaption" and v["text"] == "The app no longer offers this action. Open the app directly."
     and v["visible"] and v["parent.opacity"] == 1 for _, _, v in json.load(sys.stdin)))'
 }
 

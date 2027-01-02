@@ -285,6 +285,29 @@ function suite(logic, service = serviceSource) {
     const kinds = ["access-denied", "service-off", "timeout", "other"];
     assert.equal(new Set(kinds.map(kind => logic.failureText(kind))).size, kinds.length);
     assert.throws(() => logic.failureText("future"));
+    assert.match(logic.failureText("access-denied", "Let me control Tailscale"), /refused.*Let me control Tailscale/);
+    assert.match(logic.failureText("service-off", "Turn on"), /off.*Turn on/);
+    const message = service.match(/function failureMessage\(kind\) \{([^]*?)\n    \}/);
+    const failureMessage = new Function("shell", "Logic", "stepState", "kind", message[1]);
+    const offered = name => name === "service-tailscaled" ? "needed" : "nixos";
+    assert.match(failureMessage({ manifest }, logic, offered, "service-off"), /Turn on/);
+    assert.match(failureMessage({ manifest }, logic, offered, "access-denied"), /Let me control Tailscale/);
+    assert.doesNotMatch(failureMessage({ manifest }, logic, () => "denied", "access-denied"), /Let me control Tailscale/);
+    assert.match(logic.failureText("timeout"), /did not answer.*try again/i);
+    assert.match(logic.failureText("other"), /why.*try again/i);
+    assert.match(logic.replyText("refused: account=absent"), /account.*another/i);
+    assert.match(logic.replyText("refused: exit-node=absent"), /exit node.*another/i);
+    assert.match(logic.replyText("refused: exit-node=offline"), /offline.*another/i);
+    assert.match(logic.replyText("refused: action=connect state=service-off", "Turn on"), /off.*Turn on/);
+    assert.match(logic.replyText("refused: action=switch access=unchecked", "Let me control Tailscale"), /Let me control Tailscale/);
+    assert.match(logic.replyText("refused: action=switch state=unavailable"), /status is unavailable.*Try again/);
+    assert.match(logic.terminalProblem([{ connects: true }]), /Connect in terminal/);
+    assert.doesNotMatch(logic.terminalProblem([{ connects: false }]), /Connect in terminal/);
+    assert.match(logic.terminalProblem([]), /check.*again/i);
+    assert.match(logic.replyText("refused: action=exit-node state=stopped"), /Connect.*exit node/i);
+    assert.match(logic.replyText("refused: action=sign-in state=outdated"), /Update/);
+    assert.match(logic.replyText("refused: action=connect state=signed-out"), /Sign in/);
+    assert.doesNotMatch(logic.replyText("refused: action=private"), /private/);
 
     // The sign-in page's address.
     for (const [printed, want] of [
@@ -345,6 +368,7 @@ function suite(logic, service = serviceSource) {
     // The connection line and the bar icon.
     const states = ["missing", "checking", "service-off", "unavailable", "signed-out", "needs-approval", "starting", "stopped", "running"];
     const lines = states.map(state => logic.connection(state === "missing", logic.emptySnapshot(state === "missing" ? "checking" : state)));
+    assert.match(logic.connection(false, logic.snapshot(0, "{}", "")).text, /status is unavailable.*check again/i);
     assert.deepEqual(lines.map(shown => shown.state), states);
     assert.equal(new Set(lines.map(shown => shown.text)).size, states.length);
     assert.throws(() => logic.connection(false, logic.emptySnapshot("future")));
@@ -557,7 +581,7 @@ function suite(logic, service = serviceSource) {
     assert.equal(logic.inboundView(tagged, clock).secondary, "1 device · Port 8080");
     for (const [value, want] of [
         [plain(logic.inbound(0, text("outbound.ss"), sheet.inboundIndex, idle, T)), { shown: true, secondary: "No one right now", info: false, offer: false }],
-        [plain(logic.inboundHeld("unread", later)), { shown: true, secondary: "Could not check connections.", info: false, offer: false }],
+        [plain(logic.inboundHeld("unread", later)), { shown: true, secondary: "Could not check connections. VGS checks again while this view is open.", info: false, offer: false }],
         [plain(logic.inboundHeld("userspace", later)), { shown: true, secondary: logic.USERSPACE_TEXT, info: true, offer: false }],
         [plain(logic.inboundHeld("no-ss", later)), { shown: true, secondary: "To see connections, install iproute2.", info: false, offer: true }],
         [idle, { shown: false, secondary: "", info: false, offer: false }],

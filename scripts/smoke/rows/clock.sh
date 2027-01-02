@@ -102,6 +102,10 @@ clock_zone_problem() {
   ipc smoke readMatchingDescendant window vgs.settings SettingField key timeZone problem | py_reply 'import json,sys
 print(bool(json.load(sys.stdin)))'
 }
+clock_zone_step() {
+  ipc smoke readMatchingDescendant window vgs.settings SettingField key timeZone problem | py_reply 'import json,sys
+print(sys.argv[1] in (json.load(sys.stdin) or ""))' "$1"
+}
 clock_map_link() {
   ipc smoke itemValues window vgs.settings LinkText linked,links | py_reply 'import json,sys
 print(any(row["linked"] and any(link.get("page") == "vgs.clock" and link.get("tab") == "Settings/tool:libKF6I18nLocaleData.so.6" for link in row["links"]) for row in json.load(sys.stdin)))'
@@ -142,6 +146,7 @@ device_reply --stderr "Permission denied" timedatectl 1 "" --no-ask-password set
 expect "a second manual choice reaches the service" chosen clock_zone_pick Europe/Paris
 expect_poll "refusal leaves the confirmed zone selected" '["", "Asia/Tokyo", 410]' clock_zone_state
 expect_poll "the refusal reaches the time zone field" True clock_zone_problem
+expect_poll "the permission refusal names who can help" True clock_zone_step "Ask an administrator to change it."
 expect "the refusal caused just one attempted write" '[["--no-ask-password", "set-timezone", "Asia/Tokyo"], ["--no-ask-password", "set-timezone", "Europe/Paris"]]' clock_zone_writes
 expect "manual attempts make no location request" '[]' device_calls locate
 device_reply timedatectl 0 "" --no-ask-password set-timezone Europe/London
@@ -150,6 +155,7 @@ expect_poll "the write is followed by a fresh system read" True clock_read_after
 expect_poll "Settings displays the actual zone after a mismatched readback" '["", "Asia/Tokyo", 410]' clock_zone_state
 expect_poll "the bar displays the same actual zone" '"Asia/Tokyo"' ipc smoke readInstance "$(bar_key)" vgs.clock zone
 expect_poll "the mismatch reaches the field" True clock_zone_problem
+expect_poll "the mismatch offers a retry" True clock_zone_step "The system kept a different time zone. Try again."
 
 # A failed verification cannot turn the previously confirmed name into
 # authority for a subsequent equality shortcut. Reopening Settings must
@@ -159,6 +165,7 @@ expect "the system accepts a change with unreadable verification" chosen clock_z
 expect_poll "the verification failure invalidates authority" false ipc smoke readInstance service vgs.clock authoritative
 expect_poll "the failed request clears to the last confirmed name" '["", "Asia/Tokyo", 410]' clock_zone_state
 expect_poll "the field reports the unreadable confirmation" True clock_zone_problem
+expect_poll "the unreadable confirmation explains how to check again" True clock_zone_step "Reopen Clock settings to check the current time zone."
 device_reply_clear timedatectl
 settings_page_close vgs.clock
 settings_page_open vgs.clock
@@ -227,6 +234,7 @@ clock_writes_before_failure="$(clock_zone_writes)"
 device_reply locate 1 offline "$clock_lib" "$clock_version"
 expect "wlan0 disconnects on the private fixture" ok clock_link wifi-down
 expect_poll "an unavailable fix reports a problem" True clock_zone_problem
+expect_poll "an unavailable fix offers manual selection" True clock_zone_step "Choose a city in Time zone."
 expect "no fix keeps the last system zone" '"Pacific/Kiritimati"' ipc smoke readInstance service vgs.clock confirmed
 expect "no fix issues no further write" "$clock_writes_before_failure" clock_zone_writes
 device_reply locate 1 map "$clock_lib" "$clock_version"

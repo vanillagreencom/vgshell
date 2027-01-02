@@ -60,6 +60,7 @@ Item {
     // directories are made and its unused images deleted, then `ready`, or
     // `failed` when the store could not be prepared: nothing is recorded.
     property string store: "reading"
+    readonly property string storeProblem: "VGS could not prepare the history folder. Check that you can write to the clipboard folder in VGS state and restart VGS."
     // Image files an entry named and may name no longer.
     property var unusedFiles: []
     // The helper runs that wait, each { name, plan, done }: `plan` answers
@@ -110,7 +111,7 @@ Item {
         store = "sweeping";
         run("sweep", () => ({ args: ["sweep"].concat(History.files(root.entries)), input: null }), code => {
             root.store = code === 0 ? "ready" : "failed";
-            if (code !== 0) root.notice("Clipboard history is off", "The history folder cannot be used.", false);
+            if (code !== 0) root.notice("Clipboard history is off", root.storeProblem, false);
         });
     }
 
@@ -118,7 +119,8 @@ Item {
     // An entry of the last copy that goes with it makes that copy one that
     // stays out, and its id goes too.
     function keep(next) {
-        if (store !== "ready") return refused("store=" + store, "Clipboard history did not change", store === "failed" ? "The history folder cannot be used." : "The history is still loading.");
+        if (store !== "ready") return refused("store=" + store, "Clipboard history did not change",
+            store === "failed" ? storeProblem : "The history is still loading. Wait a moment and try again.");
         const files = History.files(entries);
         if (History.find(entries, lastClipboardCopy) !== null && History.find(next, lastClipboardCopy) === null) {
             clipboard = History.deleted(clipboard, Date.now());
@@ -128,7 +130,8 @@ Item {
         entries = next;
         if (!jobs.some(waiting => waiting.name === "save"))
             run("save", () => ({ args: ["save"], input: History.serialize(root.entries) }), code => {
-                if (code !== 0) root.notice("Clipboard history is not saved", "The history file cannot be written.", false);
+                if (code !== 0) root.notice("Clipboard history is not saved",
+                    "VGS could not write clipboard/history.json. Check that you can write to the clipboard folder in VGS state. VGS tries again at the next change.", false);
             });
         release(files);
         return "ok";
@@ -232,7 +235,7 @@ Item {
     function copied(code) {
         if (code !== 0) {
             putting = null;
-            notice("Copy failed", "Try again.", true);
+            notice("Copy failed", "VGS could not confirm the copy. Check the clipboard and try again.", true);
             return;
         }
         const reply = shell.surfaces.hide("overlay");
@@ -283,15 +286,22 @@ Item {
     // key or notice.
     function unsent(action, reason) {
         console.warn("clipboard: " + action + " key not sent: " + reason);
+        const cause = History.unsentCause(reason);
+        if (cause === "busy" && action !== "pasteEntry") return;
+        let message;
+        if (cause === "unknown") message = "VGS could not identify the active app.";
+        else if (cause === "busy") message = "VGS was busy checking another shortcut.";
+        else if (reason === "target=vgs") message = "VGS cannot paste a history entry into its own window.";
+        else if (reason === "refused: input=timeout") message = "The check for the active app timed out.";
+        else if (reason.startsWith("refused: input=read-failed")) message = "VGS could not read which app has the keyboard.";
+        else if (reason === "clipboard-types=failed") message = "VGS could not read the clipboard types.";
+        else message = "VGS could not send the shortcut. It could not tell why.";
         if (action === "pasteEntry") {
-            notice("Paste failed", "Copied to the clipboard. Paste it in the app.", true);
+            notice("Paste failed", "Copied to the clipboard. " + message + " Paste it in your app.", true);
             return;
         }
-        const cause = History.unsentCause(reason);
-        if (cause === "busy") return;
-        notice(action === "copy" ? "Copy failed" : action === "cut" ? "Cut failed" : "Paste failed",
-            cause === "unknown" ? "VGS could not find the active app. Paste the entry in your app."
-                : "VGS could not paste the entry. Paste it in your app.", true);
+        const verb = action === "copy" ? "Copy" : action === "cut" ? "Cut" : "Paste";
+        notice(verb + " failed", message + " Use " + verb + " in your app.", true);
     }
 
     // A TRANSIENT notice answers one key press and stays out of History; a
@@ -310,7 +320,7 @@ Item {
     }
 
     function unknownEntry() {
-        return refused("entry=unknown", "Entry not found", "The entry is not in the clipboard history.");
+        return refused("entry=unknown", "Entry not found", "The entry is not in the clipboard history. Choose another entry.");
     }
 
     // ------------------------------------------------------------ owners

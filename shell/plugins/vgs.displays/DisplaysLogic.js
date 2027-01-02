@@ -1145,8 +1145,8 @@ function stateText(state) {
     switch (state) {
     case "ready": return "";
     case "no-access": return "Needs your permission";
-    case "no-answer": return "Not responding";
-    case "error": return "Could not be read";
+    case "no-answer": return "The display did not respond. Check its connection, then open Plugins to check again.";
+    case "error": return "VGS could not read the brightness. Open Plugins to check again.";
     case "unsupported": return "Brightness control isn't supported";
     }
     throw new Error("displays: display state " + JSON.stringify(state) + " is not one of " + DISPLAY_STATES.join(", "));
@@ -1173,7 +1173,8 @@ function listText(state, count) {
     switch (state) {
     case "pending": return count === 0 ? "Checking your displays…" : "";
     case "ready": return count === 0 ? "No display with brightness control" : "";
-    case "failed": return count === 0 ? "Displays could not be read." : "Displays could not be read again, so these may be out of date.";
+    case "failed": return count === 0 ? "VGS could not check display brightness. Open Plugins to check again."
+        : "VGS could not check display brightness again. These levels may be out of date. Open Plugins to check again.";
     }
     throw new Error("displays: list state " + JSON.stringify(state) + " is not one of pending, ready, failed");
 }
@@ -1183,16 +1184,58 @@ function listText(state, count) {
 // restarts; any other refusal is a file the service did not read.
 function savedChoicesText(error) {
     if (error === null) return "You matched these displays to their connections yourself. Not all of them have to be connected now.";
-    if (error.indexOf("refused: assignments=unwritten ") === 0) return "Your choice could not be saved and will be lost when VGS restarts.";
-    return "The saved choices could not be read. Your next choice replaces them.";
+    if (error.indexOf("refused: assignments=unwritten ") === 0) return "VGS could not save your choice in assignments.json. It will be lost when VGS restarts. Check that VGS can write to the file, then choose again.";
+    return "VGS could not read the saved choices in assignments.json. Check the file before choosing again. Your next choice replaces them.";
+}
+
+function outputReadProblem(outputsFailed) {
+    return outputsFailed ? "VGS could not check displays. It checks again automatically."
+        : "VGS could not check display support. Close System Settings and reopen Displays to check again.";
 }
 
 // The line a surface shows for REPLY, an answer from the service or the
 // core: "" for `ok`, else a plain sentence; the reply itself goes to the
 // log.
 function replyText(reply) {
-    if (reply === "ok") return "";
-    return "That did not work. Try again.";
+    switch (reply) {
+    case "ok": return "";
+    case "refused: monitors=unread": return outputReadProblem(true);
+    case "refused: monitors-trial=active": return "A display change is in progress. Choose Keep or Revert first.";
+    case "refused: monitors-trial=settling": return "The previous display change is still settling. Wait a moment and try again.";
+    case "refused: monitors-lease=active": return "Another change to the displays is in progress. Wait for it to finish and try again.";
+    case "refused: monitors-lease=recovery-unconfirmed": return "VGS could not confirm that the earlier layout was restored. Check your displays before trying again.";
+    case "refused: monitors-token=claimed": return "VGS could not keep the changes. Check the current layout before trying again.";
+    case "refused: monitors-token=unknown": return "This display trial has ended. Check the current layout before trying again.";
+    case "refused: monitors.layout=all-off": return "At least one display must stay on. Turn one on before saving.";
+    case "refused: monitors.layout=gap": return "There is a gap between displays. Move them so their edges touch.";
+    case "refused: monitor-eval=session=classic": return "Hyprland needs a Lua configuration to apply these changes. Check your Hyprland configuration.";
+    }
+    if (/^refused: dispatch-queue=full /.test(reply)) return "Hyprland is busy. Wait a moment and try again.";
+    if (reply.indexOf("refused: assign=") === 0) {
+        if (/ reason=unlisted$/.test(reply)) return "VGS has no current display list. Open Plugins to check again.";
+        if (/ reason=no-choice$/.test(reply)) return "This choice has already been removed.";
+        if (/ reason=taken$/.test(reply)) return "VGS already matched this connection to a display. Choose another connection.";
+        if (/ output=.+ reason=absent$/.test(reply)) return "This connection is no longer listed. Choose another connection.";
+        if (/ reason=absent$/.test(reply)) return "VGS could not find this display. Check its connection and open Plugins to check again.";
+    }
+    if (/^refused: identify=.* reason=absent$/.test(reply)) return "VGS could not find this display. Check its connection and open Plugins to check again.";
+    if (/^refused: set=.* reason=not-ready$/.test(reply)) return "Brightness control is unavailable. Open Plugins to check again.";
+    if (/^refused: monitors\.layout=overlap /.test(reply)) return "The displays overlap. Move them so their edges touch without overlapping.";
+    if (/^refused: monitors\./.test(reply)) {
+        if (/ output=absent$/.test(reply)) return "A display is missing. Check the connection and choose a connected display.";
+        if (/ output=tiled$/.test(reply)) return "Several outputs share this display name. Choose a single output.";
+        if (/\.mirror=target-absent /.test(reply)) return "The display to mirror is missing. Choose another display.";
+        if (/\.mirror=target-off /.test(reply)) return "The display to mirror is off. Turn it on or choose another display.";
+        if (/\.mirror=chain /.test(reply)) return "That display already mirrors another one. Choose a display that shows its own picture.";
+        if (/\.mirror=(?:target-tiled |self$)/.test(reply)) return "That display cannot be mirrored here. Choose another display.";
+        if (/\.mode unavailable$/.test(reply)) return "This mode is unavailable. Choose another resolution or refresh rate.";
+        if (/\.scale fractional-logical-pixels$/.test(reply)) return "This scale does not fit the resolution. Choose another scale.";
+        if (/ support=unread$/.test(reply)) return "VGS is checking display support. Wait a moment and try again.";
+        if (/ support=absent$/.test(reply)) return outputReadProblem(false);
+        if (/\.cm=unsupported /.test(reply)) return "This display does not support that colour mode. Choose another mode.";
+    }
+    if (/^refused: notices=full limit=\d+$/.test(reply)) return "Close an open setup notice and try again.";
+    return "VGS could not make this change. It could not tell why. Try again.";
 }
 
 // The fixed helper's success protocol, not a transport-success guess.
@@ -1204,5 +1247,5 @@ function greeterLayoutState(ready, copying, copied) {
     if (!ready) return { tone: "info", text: "Login screen is not set up" };
     if (copying) return { tone: "info", text: "Saving" };
     if (copied === null) return { tone: "info", text: "Waiting to save" };
-    return copied ? { tone: "ok", text: "Saved" } : { tone: "danger", text: "Could not save the login screen layout" };
+    return copied ? { tone: "ok", text: "Saved" } : { tone: "danger", text: "VGS could not save the login screen layout. Open Plugins. Turn Displays off and back on to try again." };
 }

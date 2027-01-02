@@ -827,7 +827,7 @@ forget_record
 file_card "Gone file" "$page_gone"
 expect_poll "a card that names a file shows" True has_row live "Gone file"
 expect "a click on the card of a file that is gone is allowed" ok notes invoke-latest
-expect_poll "the gone file says so in a notification" '[["The file did not open", "This file is no longer on this computer."]]' open_lines
+expect_poll "the gone file says so in a notification" '[["The file did not open", "This file is no longer on this computer. Check its folder for a new name."]]' open_lines
 expect_log "the gone file is logged" 1 'notifications: open refused: file=.*page-gone\.log.* reason=missing'
 expected_errors+=('notifications: open refused: file=.*page-gone\.log.* reason=missing')
 expect "the gone file keeps its card" True has_row live "Gone file"
@@ -1152,7 +1152,7 @@ if open_toplevel "$sandbox/toplevel-sender.log" "$sender_class" "Sender window" 
   expect_poll "a producer update removes Edit while the card stays hovered" '["Open", "Dismiss"]' shown_pills "Resident toast"
   expect "the producer update retains the original live key" "$resident_key" key_of "Resident toast"
   expect "a stale Edit press stays on the resident toast" held notes choose "{\"key\": \"$resident_key\", \"choice\": \"action:edit\"}"
-  expect_poll "the toast explains why its former Edit action could not run" '"The app no longer offers this action."' card_value "Resident toast" caption
+  expect_poll "the toast explains why its former Edit action could not run" '"The app no longer offers this action. Open the app directly."' card_value "Resident toast" caption
   expect_poll "the refused action's caption clears" '""' card_value "Resident toast" caption
   focus_other
   act_on "the resident Dismiss" "Resident toast" Dismiss '["Open", "Dismiss"]'
@@ -1303,7 +1303,7 @@ if open_toplevel "$sandbox/toplevel-sender.log" "$sender_class" "Sender window" 
   expect_poll "the closed notification offers only Show and Dismiss" '["Show", "Dismiss"]' history_card_actions "Resident in the inbox"
   expect "withdrawn Edit gives focus to the row without selecting Dismiss" -1 ipc smoke readInstance panel vgs.notifications actionIndex
   expect "a stale Open stays on the closed history card" held notes choose "$resident_open"
-  expect_poll "the card explains why its Open could not run" "This entry can no longer send actions." history_card_caption "Resident in the inbox"
+  expect_poll "the card explains why its Open could not run" "This entry can no longer send actions. Open the app directly." history_card_caption "Resident in the inbox"
   type_keys -k Left || fail "moving focus while the refusal caption shows failed"
   expect "the refusal caption keeps the hidden Dismiss pill out of keyboard navigation" -1 ipc smoke readInstance panel vgs.notifications actionIndex
   expect "the stale Open sends no further action" 2 delivered "$resident_inbox_id" default

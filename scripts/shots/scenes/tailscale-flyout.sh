@@ -352,7 +352,7 @@ tailscale_flyout_shots() { # MODE DIR
   tailscale_flyout_take "tailscale-flyout-$mode-approval"
   device_reply tailscale 1 "" status --json
   expect "Tailscale reads a daemon that does not answer" ok ipc vgs.tailscale invoke refresh ""
-  expect_poll "Tailscale reports that it did not answer" '["unavailable", "Tailscale did not answer."]' tailscale_flyout_published
+  expect_poll "Tailscale reports that its status is unavailable" '["unavailable", "Tailscale status is unavailable. Open Tailscale to check again."]' tailscale_flyout_published
   tailscale_flyout_open "the not answering shot" || return 0
   tailscale_flyout_take "tailscale-flyout-$mode-not-answering"
   device_reply tailscale 0 "" get operator

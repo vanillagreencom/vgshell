@@ -336,6 +336,7 @@ function verifyCallers(logic, source, page) {
 // Save handlers must show the cause returned by their own write. A stale
 // message or the first result of a two-write reset can hide a failed save.
 const saveSources = {};
+saveSources["vgs.capture/Options.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.capture/Options.qml"), "utf8");
 saveSources["vgs.fonts/Pane.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.fonts/Pane.qml"), "utf8");
 saveSources["vgs.glass/Pane.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.glass/Pane.qml"), "utf8");
 saveSources["vgs.keyboard/KeyboardControls.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.keyboard/KeyboardControls.qml"), "utf8");
@@ -385,6 +386,7 @@ function verifySaves(logic, sources) {
     }
     ctx.replied = handler(body, "answered");
     const saves = [
+        [handler("vgs.capture/Options.qml", "save"), ["delay", 3], "failedSave"],
         ...["fonts", "glass", "motion", "ui", "windows"].map(id => [handler("vgs." + id + "/Pane.qml", "answer"), null, "failedSave"]),
         [handler("vgs.sounds/Pane.qml", "choose"), [{ id: "fixture", event: "ping" }, { value: "off" }], "failedSave"],
         [setMouse, ["sensitivity", 0], "failedSave"],
@@ -392,8 +394,8 @@ function verifySaves(logic, sources) {
         [handler(keys, "setValue"), ["layouts", "us"], "failedSave"],
         [handler(keys, "useHyprlandValue"), ["repeatRate"], "failedSave"],
         [resetLayout, [], "failedSave"],
-        [handler(tail, "star"), ["fixture"], "localProblem", tailscale],
-        [poll(tail), [0], "saveProblem"],
+        [handler(tail, "star"), ["fixture"], "failedSave", tailscale],
+        [poll(tail), [0], "failedSave"],
         [handler("vgs.vpn/AutoConnect.qml", "save"), ["autoConnect", ""], "localProblem"],
         [poll(body), [0], "failedSave"],
         [handler("vgs.vpn/Service.qml", "captured"), [], "wiredProblem", vpn]
@@ -403,6 +405,7 @@ function verifySaves(logic, sources) {
     for (const [reply, expected] of [[refused, /newer.*Update VGS/], [future, /could not save this setting.*why.*Try again/], ["ok", /^$/]]) {
         const write = () => reply;
         ctx.shell.configure = { set: write, unset: write };
+        ctx.shell.ipc = { call: write };
         ctx.sounds = { choose: write };
         for (const [save, args, field = "problem", Logic] of saves) {
             ctx.Logic = Logic;
@@ -544,6 +547,44 @@ function verifySaves(logic, sources) {
     assert.equal(focus, 1);
 
     const damaged = "refused: user-config=malformed path=/fixture/other.json";
+    const capture = "vgs.capture/Options.qml";
+    const saveCapture = handler(capture, "save");
+    const openCaptureFile = handler(capture, "openSettingsFile");
+    for (const reply of [damaged, "refused: user-config=unparseable path=/fixture"]) {
+        ctx.shell.ipc.call = () => reply;
+        saveCapture("delay", 3);
+        same([ctx.failedSave.key, ctx.failedSave.message, ctx.failedSave.action], ["delay", logic.settingsFile.message, "Open settings file"]);
+        openCaptureFile();
+        same(editorCalls.at(-1), ["vgshell/shell.json", ""]);
+        completion("refused: tui=core/edit reason=busy-other");
+        assert.match(ctx.failedSave.message, /Close the other editor window/);
+        openCaptureFile();
+        ctx.shell.ipc.call = () => "ok";
+        saveCapture("cursor", true);
+        completion("refused: file=fixture reason=missing");
+        assert.equal(ctx.failedSave, null, "a late editor reply cannot undo the latest choice");
+    }
+    ctx.Logic = tailscale;
+    const openTailscaleFile = handler(tail, "openSettingsFile");
+    const star = handler(tail, "star");
+    const delay = poll(tail);
+    for (const [save, key] of [[() => star("fixture"), "starred"], [() => delay(0), "pollSeconds"]]) {
+        for (const reply of [damaged, "refused: user-config=unparseable path=/fixture"]) {
+            ctx.shell.configure.set = () => reply;
+            save();
+            same([ctx.failedSave.key, ctx.failedSave.message, ctx.failedSave.action], [key, logic.settingsFile.message, "Open settings file"]);
+            openTailscaleFile();
+            same(editorCalls.at(-1), ["vgshell/shell.json", ""]);
+            completion("refused: tui=core/edit reason=busy-other");
+            assert.match(ctx.failedSave.message, /Close the other editor window/);
+            assert.equal(ctx.failedSave.key, key);
+            openTailscaleFile();
+            ctx.shell.configure.set = () => "ok";
+            save();
+            completion("refused: file=fixture reason=missing");
+            assert.equal(ctx.failedSave, null, "a late editor reply cannot undo a successful save");
+        }
+    }
     ctx.modelData = { id: "launcher" };
     for (const [id, fields] of Object.entries({
         fonts: ["interfaceFont", "terminalFont"],

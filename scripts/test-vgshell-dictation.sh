@@ -129,6 +129,9 @@ setup_run() { # EXPECTED_EXIT [ANSWER_STATUS [ACTION]]
 }
 config_dir="$tmp/home/config & # \"quoted\"/voxtype"
 setup_log="$tmp/home/.local/state/vgshell/dictation/setup.log"
+screen_has() {
+  sed -E 's/\x1b\[[0-9;]*m//g' "$tmp/setup.out" | tr -s '\r\n ' ' ' | grep -Fq "$1"
+}
 # What the press says about the history: nothing with `none`, else one line
 # with its cause in the log alone. A refusal still ends the press with 0.
 history_line() { # ACTION none|REASON
@@ -176,6 +179,7 @@ printf '{"engines":{"parakeet":{"models":[{"name":"%s","installed":false}]}}}\n'
 for inventory in engines models; do
   mv -- "$tmp/$inventory.json" "$tmp/$inventory.saved"
   check "failed $inventory probe names the unreadable inventory" probe_refusal setup "$inventory-unread"
+  check "the unreadable $inventory probe offers a retry" screen_has "Try Set up again."
   printf 'broken\n' >"$tmp/$inventory.json"
   check "malformed $inventory probe names the unreadable inventory" probe_refusal setup "$inventory-unread"
   mv -- "$tmp/$inventory.saved" "$tmp/$inventory.json"
@@ -189,6 +193,7 @@ check "No writes no config and starts no daemon, model download or system step" 
 check "cancelling writes no config and starts no daemon, model download or system step" declined_clean 130
 touch "$tmp/download-failed"
 check "failed download returns voxtype's status" setup_run 5
+check "failed download offers a retry" screen_has "Try Set up again."
 check "failed download leaves no config" test ! -e "$config_dir/config.toml"
 rm -f -- "$tmp/download-failed" "$tmp/voxtype.calls"
 check "setup succeeds against the compiled stand-in" setup_run
@@ -200,6 +205,7 @@ check "existing config permits setup and says why it takes no history setting" h
 check "setup preserves existing config bytes" test "$(cat -- "$config_dir/config.toml")" == 'custom config'
 printf '[{"name":"parakeet","compiled":false}]\n' >"$tmp/engines.json"
 check "an uncompiled engine refuses setup" probe_refusal setup engine-unsupported
+check "an uncompiled engine points to the picker" screen_has "Choose model"
 check "an uncompiled engine grants no system step" test ! -e "$tmp/system.calls"
 printf '[{"name":"parakeet","compiled":true}]\n' >"$tmp/engines.json"
 printf '{"engines":{}}\n' >"$tmp/models.json"

@@ -13,6 +13,7 @@ Item {
     property bool awaitingActivation: false
     property Item initialFocus: awaitingActivation ? null : primaryAction
     property string problem: ""
+    property var failedSave: null
     readonly property string mode: modes[modeSwitch.currentIndex]
     // Each mode's own target, kept while the window is open.
     property int screenshotTargetIndex: 0
@@ -71,6 +72,7 @@ Item {
 
     function open(payloadJson) {
         problem = "";
+        failedSave = null;
         if (shell !== null) {
             awaitingActivation = !Window.active && shell.requirements.missing.includes("tesseract");
             shell.ipc.call("probe", "");
@@ -87,14 +89,17 @@ Item {
     function close() {}
     function invoke(name) {
         const reply = shell.ipc.call(name, "");
+        failedSave = null;
         const missing = /^refused: capture=missing ([a-z0-9-]+(?:,[a-z0-9-]+)*)$/.exec(reply);
         if (missing) {
             const names = missing[1].split(",");
             const purpose = mode === "Text" ? "copy text from the screen" : mode === "Record" ? "record the screen" : "take a screenshot";
             problem = "To " + purpose + ", Capture needs " + names.join(" and ") + ". Choose Install in the notice.";
-        } else {
-            problem = reply === "ok" ? "" : "Capture is busy. Wait for it to finish.";
-        }
+        } else if (reply === "ok") problem = "";
+        else if (reply === "refused: capture=busy") problem = "Capture is busy. Wait for it to finish.";
+        else if (reply === "refused: capture=output-unavailable") problem = "The display is unavailable. Choose another display and try again.";
+        else if (reply === "refused: capture=worker-unavailable") problem = "VGS could not start the capture tool. Try again.";
+        else problem = "VGS could not start the capture. It could not tell why. Try again.";
         if (reply === "ok") shell.surfaces.hide("window");
         return reply;
     }
@@ -105,8 +110,16 @@ Item {
     function choiceIndex(choices, value) { return choices.findIndex(choice => choice.value === value); }
     function save(key, value) {
         const reply = shell.ipc.call("setting", JSON.stringify({ key: key, value: value }));
-        problem = reply === "ok" ? "" : "The setting could not be saved.";
+        problem = "";
+        failedSave = Reply.saveRefusal(key, reply);
         return reply;
+    }
+    function openSettingsFile() {
+        const save = failedSave;
+        if (!save?.action) return;
+        Reply.openSettingsFile(shell.surfaces, save, result => {
+            if (root.failedSave === save) root.failedSave = result;
+        });
     }
     function chooseTarget(index) {
         if (mode === "Record") recordTargetIndex = index;
@@ -161,12 +174,15 @@ Item {
                     enabled: root.capture.phase !== "stopping"
                     onClicked: root.invoke(root.primaryActionName)
                 }
-                Label {
+                LinkText {
+                    objectName: "capture-problem"
                     width: parent.width
                     visible: text !== ""
                     role: "hint"
                     wrapMode: Text.Wrap
-                    text: root.problem
+                    text: root.failedSave === null ? root.problem : root.failedSave.message + (root.failedSave.action ? " " + root.failedSave.action : "")
+                    link: root.failedSave?.action || ""
+                    onActivated: root.openSettingsFile()
                 }
             }
 

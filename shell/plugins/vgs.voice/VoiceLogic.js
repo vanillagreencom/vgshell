@@ -71,7 +71,7 @@ function setupState(reads, daemon) {
     if (reads.update) return { tone: "info", text: "Update voxtype", lines: [], action: "update", engine: "", model: "" };
     if (daemon === "failed" && reads.loadFailed) {
         return { tone: "warning", text: "To do", engine: engine, model: model, action: "model",
-            lines: ["voxtype could not load the " + model + " speech model."] };
+            lines: ["voxtype could not load the " + model + " speech model. Use Choose model to try another."] };
     }
     if (daemon !== "elsewhere" && (reads.migration || reads.retired)) {
         return { tone: "warning", text: "To do", engine: engine, model: model,
@@ -81,10 +81,13 @@ function setupState(reads, daemon) {
                 "After this, everything you dictate is also in Clipboard History."] : [] };
     }
     var lines = [];
-    if (!reads.compiled) lines.push("The installed dictation tool cannot use this speech engine." + (daemon === "elsewhere" ? "" : " Press Set up."));
-    if (!reads.installed) lines.push("The " + model + " speech model is not installed.");
-    if (DAEMON_LINES[daemon] !== "" && (daemon !== "absent" || lines.length === 0)) lines.push(DAEMON_LINES[daemon]);
-    if (lines.length > 0) return { tone: "warning", text: "To do", lines: lines, action: daemon === "elsewhere" ? "stop" : "setup", engine: engine, model: model };
+    var action = daemon === "elsewhere" ? "stop" : !reads.compiled ? "model" : "setup";
+    if (!reads.compiled) lines.push("The installed dictation tool cannot use this speech engine." + (action === "model" ? " Use Choose model to pick another." : ""));
+    if (!reads.installed) lines.push("voxtype could not confirm that the " + model + " speech model is installed."
+        + (action === "setup" ? " Try Set up. If voxtype cannot find it, use Choose model." : ""));
+    if (DAEMON_LINES[daemon] !== "" && (daemon !== "absent" || lines.length === 0))
+        lines.push(daemon === "failed" && action === "model" ? "Dictation is stopped." : DAEMON_LINES[daemon]);
+    if (lines.length > 0) return { tone: "warning", text: "To do", lines: lines, action: action, engine: engine, model: model };
     if (daemon === "starting") return { tone: "info", text: "Checking", lines: [], action: "", engine: engine, model: model };
     var version = versionOf(reads.version || "");
     var summary = (version === "" ? "voxtype" : "voxtype " + version) + " \u00b7 " + model;
@@ -179,12 +182,12 @@ var FEEDBACK_STAGES = ["read", "kind", "write", "restart", "verify"];
 var FEEDBACK_PROBLEMS = {
     "": "",
     "missing": "To dictate, install voxtype on the [Voice page](page:vgs.voice/Settings/Attention).",
-    "unread": "VGS could not read the voxtype settings.",
+    "unread": "VGS could not read the voxtype settings. Reopen Sounds to try again.",
     "no-config": "Voice is not set up. Use Set up on the [Voice page](page:vgs.voice/Settings/setup).",
     "link": "Your voxtype config is a link to another file, so VGS did not change it. Use Configure on the [Voice page](page:vgs.voice/Settings).",
-    "write": "VGS could not change the voxtype settings.",
+    "write": "VGS could not change the voxtype settings. Try again in Sounds.",
     "restart": "Saved. It works after the next start of dictation.",
-    "mismatch": "voxtype did not keep the change."
+    "mismatch": "voxtype did not keep the change. Try again in Sounds."
 };
 
 // The value in the stdout of `voxtype config get audio.feedback.enabled
@@ -199,9 +202,8 @@ function feedbackValue(text) {
 
 // What the config file is, from the stdout of `stat --format=%f`, the raw
 // mode in hex: `file`, `link` for a symbolic link, else `none`. voxtype's
-// `config set` replaces a symbolic link with a regular file and leaves the
-// file it pointed at as it was (voxtype 1.1.0 in a scratch home, host
-// cachy, 2026-10-09), so a link is refused, as Configure warns of one.
+// automatic feedback edit refuses a link. Configure and Choose model ask
+// first because the change can affect the file the link points to.
 function fileKind(text) {
     var type = parseInt(String(text).trim(), 16) & 0xf000;
     return type === 0x8000 ? "file" : type === 0xa000 ? "link" : "none";

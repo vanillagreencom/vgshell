@@ -40,5 +40,5 @@ trap 'status=$?; [[ $status == 0 ]] || vgs_tui_close_prompt "$status"' EXIT
 [[ $# -eq 1 ]] || refuse 2 "argument=$#" "usage: open.sh <absolute path>"
 file="$1"
 [[ $file == /* ]] || refuse 2 "path=$file reason=relative"
-[[ -f $file && -r $file ]] || refuse 1 "file=unreadable path=$file" "The file is missing or cannot be read."
+[[ -f $file && -r $file ]] || refuse 1 "file=unreadable path=$file" "The file is missing or cannot be read. Check its location and permissions, then try again."
 vgs_tui_edit "$file"

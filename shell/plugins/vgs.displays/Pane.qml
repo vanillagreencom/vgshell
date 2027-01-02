@@ -149,14 +149,14 @@ FocusScope {
     }
     function setVrr(value) {
         const reply = shell.configure.set("vrr", value);
-        vrrProblem = Logic.replyText(reply);
+        vrrProblem = Reply.line(reply);
         if (reply !== "ok") console.warn("displays pane: vrr " + reply);
         return reply;
     }
 
     function setPrimaryOutput(value) {
         const reply = shell.configure.set("primaryOutput", value);
-        primaryProblem = Logic.replyText(reply);
+        primaryProblem = Reply.line(reply);
         if (reply !== "ok") console.warn("displays pane: primaryOutput " + reply);
         return reply;
     }
@@ -186,7 +186,7 @@ FocusScope {
                 return;
             }
             const write = shell.configure.set("outputs", result.rules);
-            problem = Logic.replyText(write);
+            problem = Reply.line(write);
             if (write === "ok") outputDraft = ({});
             else console.warn("displays pane: outputs " + write);
         });
@@ -297,7 +297,7 @@ FocusScope {
                     visible: root.outputsFailed || root.multipleDisplays
                     label: "Primary display"
                     info: root.shell === null ? "" : root.shell.manifest.schema.primaryOutput.info
-                    warning: root.primaryProblem || (root.outputsFailed ? "Could not check displays." : "")
+                    warning: root.primaryProblem || (root.outputsFailed ? Logic.outputReadProblem(true) : "")
                     warningTone: root.primaryProblem === "" ? "muted" : "danger"
 
                     Select {
@@ -418,7 +418,7 @@ FocusScope {
                     width: parent.width
                     visible: root.vrrShown
                     label: "Variable refresh rate"
-                    warning: root.vrrProblem || (root.hasVrr ? "For every display that supports it." : root.vrrUnknown ? "Could not check display support." : "")
+                    warning: root.vrrProblem || (root.hasVrr ? "For every display that supports it." : root.vrrUnknown ? Logic.outputReadProblem(root.outputsFailed) : "")
                     warningTone: root.vrrProblem === "" ? "muted" : "warning"
 
                     Select {
@@ -466,7 +466,7 @@ FocusScope {
 
                 DisplaySetting {
                     visible: root.outputsFailed || root.values.hdrDisplay === "present"
-                    problem: root.outputsFailed ? "Could not check displays." : ""
+                    problem: root.outputsFailed ? Logic.outputReadProblem(true) : ""
                     key: "automaticHdr"
                 }
 
@@ -751,7 +751,7 @@ FocusScope {
                         required property var modelData
                         width: accessColumn.width
                         label: modelData.label
-                        warning: modelData.value.text
+                        warning: modelData.value.text + (modelData.value.hint ? ". " + modelData.value.hint : "")
                         warningTone: Logic.formWarningTone(modelData.tone)
 
                         RowAction {

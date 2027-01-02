@@ -599,6 +599,7 @@ expect_poll "the source becomes unavailable again" '[["vgs-smoke-voice", "Smoke 
 device_reply pactl 1 '' --format=json list sources
 snd_event server
 expect_poll "a failed collection reports unreadable" '"unreadable"' snd_routes state
+expect_poll "the input row explains how to retry the microphone check" true snd_texts_hold FormRow 'Open the Input device list to check again.'
 expect_poll "unreadable metadata preserves local inputs" '[["vgs-smoke-microphone", "Smoke Microphone"], ["vgs-smoke-voice", "Smoke Voice"]]' snd_input_offers window
 device_reply pactl 0 '[]' --format=json list sources
 device_reply pactl 0 '[]' --format=json list cards
@@ -716,11 +717,17 @@ snd_tab_slider "the output's slider" vgs-smoke-headphones
 type_keys -k Tab || fail "Tab to the input's Select failed"
 expect_poll "Tab reaches the input's Select" '["Select",""]' snd_focus
 expect "the input's Select shows the microphone" true snd_texts_hold Select 'Smoke Microphone'
-expect_poll "the view's input metadata read finishes before opening" '"ready"' snd_routes state
+device_reply pactl 1 '' --format=json list sources
+expect "the input read can fail before opening" ok ipc vgs.sound invoke refresh-inputs ''
+expect_poll "the view's input metadata read fails before opening" '"unreadable"' snd_routes state
+expect_poll "the input row offers a retry" true snd_texts_hold FormRow 'Open the Input device list to check again.'
+device_reply pactl 0 '[]' --format=json list sources
 snd_reads_before="$(snd_source_reads)"
 type_keys -k space || fail "Space on the input Select failed"
 expect_poll "Space opens the input choices" true snd_input_property window listOpen
 expect_poll "opening the input choices starts a fresh shared read" "$((snd_reads_before + 1))" snd_source_reads
+expect_poll "opening the input choices clears the failure" '"ready"' snd_routes state
+expect_poll "the retry hint is gone" false snd_texts_hold FormRow 'Open the Input device list to check again.'
 type_keys -k Escape || fail "Escape in input choices failed"
 expect_poll "Escape closes input choices" false snd_input_property window listOpen
 snd_tab_button "Mute microphone" vgs-smoke-microphone

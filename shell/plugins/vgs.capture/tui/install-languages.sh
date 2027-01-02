@@ -29,7 +29,7 @@ request="$(python3 -c 'import json, sys; print(json.dumps({"action": "probe", "o
 # missing: the helper's probe line read as the codes it names missing.
 missing() {
   local probe
-  probe="$(python3 "$VGS_PLUGIN_DIR/helper/capture.py" "$request")" || refuse 1 "probe" "Capture could not read the installed languages."
+  probe="$(python3 "$VGS_PLUGIN_DIR/helper/capture.py" "$request")" || refuse 1 "probe" "Capture could not read the installed languages. Close this window and try again."
   python3 -c '
 import json, sys
 events = [json.loads(line) for line in sys.argv[1].splitlines()]
@@ -39,7 +39,7 @@ if "missing" not in report:
 print(*report["missing"])
 ' "$probe"
 }
-codes="$(missing)" || refuse 1 "plan" "Capture cannot tell which languages are missing."
+codes="$(missing)" || refuse 1 "plan" "Capture cannot tell which languages are missing. Check Text languages in Capture settings and try again."
 manager="$(python3 -c '
 import json, sys
 row = next((row for row in json.loads(sys.argv[1]) if row["name"] == "tesseract"), None)

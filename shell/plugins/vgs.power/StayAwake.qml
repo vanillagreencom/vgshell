@@ -1,4 +1,5 @@
 import QtQuick
+import qs.Commons
 import qs.Ui
 
 Field {
@@ -20,7 +21,7 @@ Field {
             const reply = root.shell.ipc.call("stay-awake", checked ? "on" : "off");
             checked = Qt.binding(() => root.active);
             root.error = reply === "ok" ? "" : reply === "refused: stay-awake=battery-critical"
-                ? "The battery is too low for Stay awake." : "VGS could not change Stay awake.";
+                ? "The battery is too low for Stay awake. Charge it and try again." : Reply.line(reply);
             if (reply !== "ok") console.warn("power: stay-awake " + reply);
         }
     }

@@ -39,7 +39,7 @@ Column {
 
     // Make the device named NAME of KIND, `output` or `input`, the default.
     function choose(kind, name) {
-        return answered(shell.ipc.call(kind, name));
+        return answered(shell.ipc.call(kind, name), kind);
     }
 
     function refreshInputs() {
@@ -49,13 +49,12 @@ Column {
     onShellChanged: refreshInputs()
 
     function offerPactl() {
-        return answered(shell.requirements.offer(["pactl"]));
+        return answered(shell.requirements.offer(["pactl"]), "pactl");
     }
 
-    function answered(reply) {
-        const failed = Logic.replyFailed(reply);
-        problem = failed ? "That did not work. Try again." : "";
-        if (failed) console.warn("sound: " + reply);
+    function answered(reply, kind) {
+        problem = Logic.controlProblem(kind, reply);
+        if (Logic.replyFailed(reply)) console.warn("sound: " + reply);
         return reply;
     }
 
@@ -63,7 +62,7 @@ Column {
         width: root.width
         visible: root.audio !== null && !root.audio.available
         iconName: "volume-off"
-        text: "Sound is not working, because PipeWire, the sound service, is not running. VGS connects when it starts."
+        text: "Sound is not working. VGS cannot reach PipeWire. Check that PipeWire is running. VGS reconnects automatically."
     }
 
     Section {
@@ -112,9 +111,7 @@ Column {
                 width: parent.width
                 label: "Device"
                 warningTone: "muted"
-                warning: root.audio === null || !Logic.showInputAvailabilityHint(root.audio.currentInput.availability) ? ""
-                    : root.audio.currentInput.availability === "pending" ? "Looking for microphones…"
-                    : root.audio.inputs.length > 0 ? "" : "VGS could not check which microphones are connected. You can still choose one."
+                warning: root.audio === null ? "" : Logic.inputHint(root.audio.currentInput.availability, root.pactlMissing)
                 Select {
                     objectName: "soundInputSelect"
                     readonly property int chosen: root.audio.inputs.findIndex(r => r.name === root.audio.sourceName)

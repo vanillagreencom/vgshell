@@ -791,6 +791,7 @@ row_snapshot() {
   touch "$fix/fail-snapper"
   PIPE_PATH="$snapper_dir" pipeline update.sh
   assert "a failed snapshot warns" out_has "Snapshot failed. The rest of the update goes on."
+  assert "a failed snapshot points to the log" out_has "Check the update log and your snapshot settings."
   assert "a failed snapshot does not stop the update" has_call "vgshell pkg run upgrade --manager pacman"
   assert "a failed snapshot leaves the exit 0" test "$status" == 0
   # With only Flatpak, mise, plugins and themes pending, no package is
@@ -1108,7 +1109,7 @@ row_reboot_unread() {
     pipeline update.sh
     assert "a failed $command read stays in the developer log" diag_has "updates-facts: refused: reboot=unreadable operation=$command cause=1"
     assert "an unread reboot check warns once and adds one result" test "$(grep -cF "VGS could not check whether a restart is needed." "$tmp/out")" == 2
-    assert "an unread reboot check stands in the result list" result_has "VGS could not check whether a restart is needed."
+    assert "an unread reboot check stands in the result list" result_has "VGS could not check whether a restart is needed. Check your system’s update history before deciding."
     assert "an unread reboot check leaves the run successful" test "$status" == 0
   done
   for fault in fail-pacman-q fail-pacman-q-after; do
@@ -2639,8 +2640,8 @@ control test-error-as-fault '    elif [[ $block == 0 ]] && [[ $line =~ $_updates
 control cached-block-sticky '    elif [[ $line =~ ^::\  || $line =~ ^($_updates_package-[^[:space:]-]+-[^[:space:]-]+):\ parsing\ pkg\ list\.\.\.$ ]]; then block=0' '' row_aur_rebuild_stopped
 control stop-cause-unnamed '_updates_cause="$tested failed its own tests." _updates_next="update again to retry it without tests."' ':' row_aur_rebuild_stopped
 control others-installed-unsaid '[[ $others == 0 ]] || _updates_cause+=" The other AUR packages installed."' ':' row_aur_rebuild_stopped
-control reboot-read-silent '  vgs_tui_warn "VGS could not check whether a restart is needed."' '  :' row_reboot_unread
-control reboot-read-result-missing '  _updates_results+=("VGS could not check whether a restart is needed.")' '  :' row_reboot_unread
+control reboot-read-silent '  vgs_tui_warn "$message"' '  :' row_reboot_unread
+control reboot-read-result-missing '  _updates_results+=("$message")' '  :' row_reboot_unread
 control cause-keeps-escapes 'require(loader).load(judge).transcriptLines(fs.readFileSync(file,"utf8"))' 'fs.readFileSync(file,"utf8").split("\n")' row_cause
 control failure-exits-0 '  [[ $ended == finished ]] || exit 1' '  :' row_failure
 control no-failure-next-step ' Next: $_updates_next' '' row_failed_end

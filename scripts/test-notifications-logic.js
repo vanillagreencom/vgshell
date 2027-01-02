@@ -1101,16 +1101,17 @@ function verify(logic) {
         [pluginLogic.tuiRun(openManifest, true, "/x", { ...runner, launcher: "missing" }, "open", ["/file"]).answer, "The file did not open", "danger", "VGS is missing its terminal launcher, xdg-terminal-exec. Reinstall VGS to restore it."],
         [pluginLogic.tuiRun(openManifest, false, "/x", runner, "open", ["/file"]).answer, "The file did not open", "danger", "Enable Notifications in [Plugins](page:vgs.notifications) and try again."],
         [pluginLogic.tuiRun(openManifest, true, "/x", runner, "missing", []).answer, "The file did not open", "danger", "VGS cannot open notification files. Reinstall VGS to restore this feature."],
-        [pluginLogic.tuiRun(openManifest, true, "/x", runner, "open", [null]).answer, "The file did not open", "danger", "VGS could not use the file path in this notification."],
+        [pluginLogic.tuiRun(openManifest, true, "/x", runner, "open", [null]).answer, "The file did not open", "danger", "VGS could not use the file path in this notification. Look for the file in the app that sent it."],
         // The core's file route ends a card's file reference with these
         // (TuiRunner.fileProbed, folderChecked, the editor's busy-other).
-        ["refused: file=\"/home/me/Docs/a b.pdf\" reason=missing", "The file did not open", "danger", "This file is no longer on this computer."],
+        ["refused: file=\"/home/me/Docs/a b.pdf\" reason=missing", "The file did not open", "danger", "This file is no longer on this computer. Check its folder for a new name."],
         ["refused: tui=core/edit reason=busy-other", "Another file is open", "warning", "Close the open file window and try this notification again."],
-        ["refused: file=\"/home/me/Docs/\" reason=not-a-folder", "The folder did not open", "danger", "This folder is no longer on this computer."],
-        ["refused: file=\"/home/me/a.pdf\" reason=unreadable", "The file did not open", "danger", "VGS could not read this file."],
+        ["refused: file=\"/home/me/Docs/\" reason=not-a-folder", "The folder did not open", "danger", "VGS could not find a folder at this location. Check the path in your file manager."],
+        ["refused: file=\"/home/me/a.pdf\" reason=unreadable", "The file did not open", "danger", "VGS could not read this file. Check its permissions and try again."],
+        ["refused: file=\"/home/me/a.pdf\" reason=not-a-file", "The file did not open", "danger", "This path does not name a file or folder. Look for the file in the app that sent the notification."],
         ["refused: file=\"/home/me/a.bin\" reason=program", "The file did not open", "danger", "VGS does not run programs from a notification."],
-        ["refused: tui=open reason=future-private-reason", "The file did not open", "danger", "Try this notification again."],
-        ["error: private-path=/owner/file", "The file did not open", "danger", "Try this notification again."]
+        ["refused: tui=open reason=future-private-reason", "The file did not open", "danger", "VGS could not tell why. Try this notification again."],
+        ["error: private-path=/owner/file", "The file did not open", "danger", "VGS could not tell why. Try this notification again."]
     ];
     for (const [reply, title, tone, message] of replies) {
         assert.equal(typeof reply, "string", "the actual core producer supplied a refusal");
@@ -2074,7 +2075,7 @@ const CONTROLS = [
     ["a refused open keeps the card", "if (text === \"ok\") return { leave: true, notice: null };", "if (true) return { leave: true, notice: null };"],
     ["a busy open names the open file", "    case \"busy\":\n", "    case \"busy-never\":\n"],
     ["a missing launcher names the terminal", "    case \"launcher-missing\":\n", "    case \"launcher-never\":\n"],
-    ["unknown open replies do not leak", 'message: "Try this notification again.",', 'message: text.slice(0, 200),'],
+    ["unknown open replies do not leak", 'message: "VGS could not tell why. Try this notification again.",', 'message: text.slice(0, 200),'],
     ["unknown history states do not leak", 'default: return "Saved history is unavailable";', 'default: return "History unavailable: " + storeState;'],
     ["damaged history differs from unreadable history", 'case "corrupt": return "Saved history is damaged";', 'case "corrupt": return "Saved history cannot be read";'],
     ["the hints include the page hint", ', "x-vgs-page": "hintPage" };', " };"],
@@ -2317,6 +2318,30 @@ function serviceTimesFollowGlass(serviceSource) {
 }
 const slotSource = fs.readFileSync(path.join(notesDir, "CardSlot.qml"), "utf8");
 const serviceSource = fs.readFileSync(path.join(notesDir, "Service.qml"), "utf8");
+// The live service's choice handler over stand-ins for the sender and UI.
+// A failed choice stays on the card. Its caption must offer an alternative
+// that does not require a second delivery to the same withdrawn action.
+{
+    const choice = serviceSource.match(/^    function choose\(key, choice, fromToast = true\) \{[^]*?^    \}/m);
+    const scope = {
+        Logic: load(file, commons), console: { warn() {} }, indexOf: () => -1,
+        entryFor: () => ({ origin: "live", app: "fixture", hintOpen: "", hintClick: "", hintPage: "" }),
+        windows: () => [], slackPhotos: { workspaces: [], teams: [] },
+        offered: () => scope.held.card?.notification.actions || [],
+        refuseAction(key, text) { scope.caption = text; return false; }
+    };
+    vm.runInNewContext(choice[0], scope);
+    scope.held = { card: { notification: { actions: [] } } };
+    assert.equal(scope.choose("card", "action:edit"), false);
+    assert.match(scope.caption, /no longer offers.*open the app/i);
+    scope.held = {};
+    assert.equal(scope.choose("card", "open", false), false);
+    assert.match(scope.caption, /no longer send.*open the app/i);
+    scope.held = { card: { notification: { actions: [{ identifier: "edit", invoke() { throw new Error("private"); } }] } } };
+    assert.equal(scope.choose("card", "action:edit"), false);
+    assert.match(scope.caption, /could not send.*try.*in the app/i);
+    assert.doesNotMatch(scope.caption, /private/);
+}
 same(plainExitPlays(slotSource), ["fade", "close"], "the plain exit plays the fade, then the close");
 assert.ok(/readonly property bool glassOn: service !== null && service\.glassOn/.test(slotSource), "a toast moves as the service's glass state says");
 assert.equal(serviceTimesFollowGlass(serviceSource), true, "the service's timers follow its glass state");

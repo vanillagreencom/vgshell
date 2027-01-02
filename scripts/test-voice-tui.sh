@@ -336,6 +336,7 @@ stop_run elsewhere-nogate "$control" not-found inactive "" pid=123
 if elsewhere_refused elsewhere; then fail "control unit check: the copy without the check still refused cleanly"; else ok "control unit check turns the no-unit idle case red (status=$status calls=[$calls])"; fi
 
 stop_run unread "$stop_screen" "" "" "" show=1
+if ! grep -Fq "Press Stop it again." "$TMP_ROOT/err"; then fail "the unreadable service needs a retry"; fi
 if [[ $status == 1 && $first_err == 'vgs-voice: refused: unit=unread' && $calls == "$show_call" ]]; then ok "stop-other refuses with one keyed line when systemctl cannot answer"; else fail "stop-other unread: status=$status calls=[$calls] err=$(cat "$TMP_ROOT/err")"; fi
 
 # shellcheck disable=SC2016 # the needle and its replacement are source text
@@ -417,7 +418,8 @@ for screen in configure model; do
   rm -f -- "$TMP_ROOT/asked"
   status=0
   env -i PATH="$asked_no" HOME="$home" XDG_CONFIG_HOME="$home/.config" SHELL="$bash_bin" VGS_TUI_LIB="$repo/bin/lib/tui.sh" VGS_PLUGIN_DIR="$plugin" "$script_bin" -qec "$(printf '%q ' "$bash_bin" "$plugin/tui/$screen.sh")" /dev/null </dev/null >"$TMP_ROOT/out" 2>&1 || status=$?
-  if [[ $status == 0 && $(cat "$TMP_ROOT/calls") == 'voxtype --version' && -f $TMP_ROOT/asked && -L $home/.config/voxtype/config.toml ]]; then
+  if [[ $status == 0 && $(cat "$TMP_ROOT/calls") == 'voxtype --version' && -f $TMP_ROOT/asked && -L $home/.config/voxtype/config.toml ]] &&
+      sed -E 's/\x1b\[[0-9;]*m//g' "$TMP_ROOT/out" | tr -s '\r\n ' ' ' | grep -Fq 'Changes can affect the file it points to.'; then
     ok "$screen stops before a symlink change when declined"
   else fail "$screen symlink: status=$status calls=[$(cat "$TMP_ROOT/calls")]"; fi
 done

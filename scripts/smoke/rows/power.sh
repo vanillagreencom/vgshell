@@ -207,6 +207,7 @@ print(json.dumps(sorted({a for run in runs if "org.freedesktop.UPower.PowerProfi
 power_reads() { [[ -s $power_gdbus_calls ]] && py_reply 'import json,sys; runs=[json.loads(line) for line in sys.stdin]; print(sum("org.freedesktop.DBus.Properties.GetAll" in run and "org.freedesktop.UPower.PowerProfiles" in run for run in runs))' <"$power_gdbus_calls" || echo 0; }
 power_has_read() { local n; n="$(power_reads)" || return; [[ $n -gt 0 ]] && echo yes || echo no; }
 power_status_active() { power_status | py_reply 'import json,sys; print(json.load(sys.stdin)["profile"]["active"])'; }
+power_profile_problem() { power_status | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["profileProblem"]))'; }
 power_profile_list() { ipc smoke itemValues panel vgs.power TileGroup model,currentIndex | py_reply 'import json,sys; print(json.dumps([[[m["text"] for m in r["model"]], r["currentIndex"]] for r in json.load(sys.stdin)]))'; }
 power_profile_icons() { ipc smoke itemValues panel vgs.power TileGroup model | py_reply 'import json,sys; print(json.dumps([[m["icon"] for m in r["model"]] for r in json.load(sys.stdin)]))'; }
 power_charge_writes() { [[ -s $power_gdbus_calls ]] && py_reply 'import json,sys
@@ -236,6 +237,7 @@ power_charge_limits() {
   expect_poll "a refused write retains UPower's enabled state and reports the problem" '[true, true, 80, false, true]' power_charge_state
   expect "a refused write leaves the drawn switch on" on power_charge_field
   expect_poll "the refused charge-limit write draws one problem line" shown power_charge_error
+  expect_poll "the charge refusal points to the switch" True power_label_has "VGS could not change the charge limit. It could not tell why. Use the switch to try again."
   power_charge_mock_mode "$power_charge_battery" apply
   expect "a later charge-limit write clears the refusal" ok ipc vgs.power invoke charge-limit on
   expect_poll "the later write retains the system state and clears the problem" '[true, true, 80, false, false]' power_charge_state
@@ -380,6 +382,11 @@ rows = {r["label"]: r["messageKind"] for r in json.load(sys.stdin) if r["visible
 print(json.dumps([rows.get(label, "hidden") for label in ("Wake by key", "Wake by mouse")]))'
 }
 
+power_display_wake_retry() {
+  ipc smoke itemValues window vgs.power ValueSourceRow label,warning,visible | py_reply 'import json,sys
+rows = {r["label"]: r["warning"] for r in json.load(sys.stdin) if r["visible"]}
+print(all(rows.get(label) == "VGS could not check this setting. Reload Hyprland to check again." for label in ("Wake by key", "Wake by mouse")))'
+}
 power_display_wake_check() {
   local key pointer key_state pointer_state key_kind pointer_kind before
   before="$(sha256sum "$home/.config/hypr/hyprland.lua")" || return
@@ -404,6 +411,7 @@ DISPLAY_WAKE
   expect "the private compositor reloads while the options reader is refused" ok hypr reload config-only
   expect_poll "an unreadable batch makes both Power prerequisites unreadable" '["unreadable", "unreadable"]' power_display_wake_read
   expect_poll "an unreadable prerequisite names no override" '["", ""]' power_display_wake_messages
+  expect_poll "both unreadable wake options say how to check again" True power_display_wake_retry
   expect "the transport refusal changes no effective compositor value" '[false, false]' power_display_wake_effective
   power_display_wake_transport real || fail "Power's options transport could not be restored"
   expect "the private compositor reloads after the options refusal" ok hypr reload config-only
@@ -948,6 +956,7 @@ power_buttons_check() {
   expect "Power hides after the button checks" ok ipc shell hide window vgs.system
 }
 power_sleep_problem() { ipc smoke statusValues vgs.power | py_reply 'import json,sys; value=json.load(sys.stdin).get("sleepProblem"); print("reported" if isinstance(value,str) and value.strip() else "clear")'; }
+power_sleep_problem_text() { ipc smoke statusValues vgs.power | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin).get("sleepProblem")))'; }
 power_sleep_field() { # PLUGIN KEY: a drawn field, with the timer anchoring the page
   ipc smoke itemValues window "$1" Field label,visible | py_reply 'import json,sys
 schema = json.load(open(sys.argv[1]))["schema"]
@@ -1036,6 +1045,7 @@ power_sleep_after_idle() {
     type_keys -k Shift_L || fail "the unsupported $action period's nested input failed"
     expect "the unsupported $action idle period starts" ok power_idle_set vgs.power sleepAfterSeconds 2
     expect_poll "the unsupported $action publishes a plain refusal" reported power_sleep_problem
+    expect "the unsupported sleep mode points to another choice" '"This sleep mode is unavailable. Open Sleep mode and choose another option."' power_sleep_problem_text
     expect "no method substitutes for the unsupported $action" 0 power_sleep_no_call_for 2500
     expect "the refused $action remains saved" "\"$action\"" power_setting sleepAction
     expect "Never stops the unsupported $action period" ok power_idle_set vgs.power sleepAfterSeconds 0
@@ -1064,6 +1074,7 @@ power_sleep_after_idle() {
   expect "the refused sleep period starts" ok power_idle_set vgs.power sleepAfterSeconds 2
   expect_poll "the stand-in refuses one sleep request" 1 power_sleep_count
   expect_poll "the refused request publishes a plain status line" reported power_sleep_problem
+  expect "the refused request offers a retry" '"The computer could not sleep. VGS could not tell why. Try again."' power_sleep_problem_text
   expect "a refusal never retries in the same idle period" 1 power_sleep_no_call_for 2500
   type_keys -k Shift_L || fail "the refusal retry's nested input failed"
   expect_poll "the next idle period tries the refused request again" 2 power_sleep_count
@@ -1758,8 +1769,16 @@ EOF_STAND
   expect_log "the service logs the refused write" 1 'power: profile write exit=1$'
   expect_poll "after the refused write the panel marks the daemon's profile" '[[["Power saver", "Balanced", "Performance"], 1]]' power_profile_list
   expect "the refused write never reached the daemon" balanced power_profile_get
+  local profile_failure="VGS could not change the power profile. It could not tell why. Check the active profile and try again."
+  expect_poll "Power publishes the refused profile" "\"$profile_failure\"" power_profile_problem
+  expect_poll "the panel explains the refused profile" True power_label_has "$profile_failure"
+  power_profile_set_mock performance
+  expect_poll "the daemon now reports the requested profile" performance power_status_active
+  expect_poll "a matching reading clears the refusal" '""' power_profile_problem
+  expect_poll "the panel clears the recovered refusal" False power_label_has "$profile_failure"
   power_profile_set_mock balanced
   expect_poll "the mock profile was reset to balanced" balanced power_profile_get
+  expect_poll "the service reads balanced again" balanced power_status_active
   power_on_battery false
   expect_poll "plugging in applies the remembered charger profile" performance power_profile_get
   expect "the Power panel closes" ok ipc shell hide panel vgs.power
@@ -2065,7 +2084,7 @@ PY_REVISE
   type_keys -k Escape || fail "sending Escape to the profiles service notice failed"
   expect_poll "Escape closes the profiles service notice" null notice_shown
   expect "the unavailable profile panel opens" ok ipc shell summon panel vgs.power '{}'
-  expect_poll "the unavailable profile panel says profiles are unavailable" True power_label_has "Power profiles are not available."
+  expect_poll "the unavailable profile panel points to the missing service" True power_label_has "Power profiles are not available. Open Power in System Settings to install the power profiles service."
   power_start_profiles power-later performance
   expect_poll "a profile service that starts after the plugin is read" True power_profile_available
   expect_poll "the later service's active profile is read" performance power_status_active

@@ -427,12 +427,15 @@ if clip_window "$sandbox/clipboard-unknown.log" smoke.clipboard-unknown "Clipboa
   type_keys -k Return || fail "sending Return failed"
   expect_poll "Enter closes the history over an unknown window" 0 layer_count vgs:overlay
   expect_poll "a paste the core refuses shows a notice" 1 clip_cards
+  expect_poll "the paste notice confirms the copy and explains the missing target" 1 plugin_card_count Clipboard "Paste failed" "Copied to the clipboard. VGS could not identify the active app. Paste it in your app."
   expect "a change of an entry the history does not hold is refused" "refused: entry=unknown" clip_invoke pin "$clip_no_id"
   expect_poll "the refused change shows a notice" 2 clip_cards
+  expect_poll "the missing entry notice offers another choice" 1 plugin_card_count Clipboard "Entry not found" "Choose another entry."
   expect "an unknown window has the keyboard back and receives no key" '["enter"]' clip_keys_of "$sandbox/clipboard-unknown.log" "$clip_from"
   expect "the entry stays on the clipboard" "smoke first copy" clip_holds
   clip_press c || fail "unknown: typing SUPER+C failed"
   expect_poll "a copy shortcut the core refuses shows a notice" 3 clip_cards
+  expect_poll "the copy notice offers Copy in the app" 1 plugin_card_count Clipboard "Copy failed" "VGS could not identify the active app. Use Copy in your app."
   expect "an unknown window receives no key for the shortcut" none clip_no_key "$sandbox/clipboard-unknown.log" "$clip_from"
   close_toplevel "$clip_unknown_pid" "the unknown helper exits 0 on SIGTERM"
 fi

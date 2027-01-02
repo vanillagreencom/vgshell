@@ -72,7 +72,7 @@ while :; do
       slack_action="$(vgs_tui_choose -- 'Return to Notifications' 'Open Slack again' 'An administrator must approve the app' 'Cancel')" || slack_action=Cancel
       ;;
     open-failed)
-      vgs_tui_text 'VGS could not open Slack in your browser.'
+      vgs_tui_text 'VGS could not open Slack in your browser. Check your default browser, then choose Retry opening.'
       slack_action="$(vgs_tui_choose -- 'Retry opening' 'Continue in browser' 'Cancel')" || slack_action=Cancel
       ;;
     prepare-failed)

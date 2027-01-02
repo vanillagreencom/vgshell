@@ -142,8 +142,8 @@ function chargeServiceAbsent(stderr) {
 function chargeProblemText(failure) {
     switch (failure) {
     case "none": return "";
-    case "read": return "Could not read the limit.";
-    case "write": return "Could not change the limit.";
+    case "read": return "VGS could not read the charge limit. The switch may be out of date. VGS checks again when the battery reports a change.";
+    case "write": return "VGS could not change the charge limit. It could not tell why. Use the switch to try again.";
     default: throw new Error("power: charge-failure=" + JSON.stringify(failure));
     }
 }
@@ -293,6 +293,25 @@ function lastSleepEnd(record, now, clock, moment) {
 
 function validProfile(name) {
     return name === PROFILE.saver || name === PROFILE.balanced || name === PROFILE.performance;
+}
+
+function profileWriteProblem(failedProfile) {
+    return failedProfile ? "VGS could not change the power profile. It could not tell why. Check the active profile and try again." : "";
+}
+
+function profileProblem(reply) {
+    if (validProfile(reply)) return "";
+    if (reply === "refused: profile=unavailable") return "VGS could not read the power profiles. Open Plugins to check the power profiles service.";
+    if (/^refused: profile=\S+ reason=unavailable$/.test(reply)) return "This profile is no longer available. Choose another profile.";
+    return "VGS could not set the power profile. It could not tell why. Try again.";
+}
+
+function setupProblem(reply, feature) {
+    if (reply === "ok" || reply === "satisfied") return "";
+    if (/^refused: notices=full limit=\d+$/.test(reply)) return "Close an open setup notice and try again.";
+    if (/^refused: tui=\S+ reason=busy-other$/.test(reply)) return "Finish the open window first, then try again.";
+    if (reply === "refused: action=diskSleep reason=not-offered") return "Disk sleep setup is no longer offered. Open Plugins to check again.";
+    return "VGS could not open setup for " + feature + ". It could not tell why. Try again.";
 }
 
 function availableProfile(name, choices) {
@@ -548,6 +567,14 @@ function sleepMethod(action, allowed) {
     return entry !== undefined && allowed[action] === true ? entry.method : "";
 }
 
+function sleepProblemText(kind, choices) {
+    if (kind === "failed") return "The computer could not sleep. VGS could not tell why. Try again.";
+    if (kind === "unavailable") return choices.length > 0
+        ? "This sleep mode is unavailable. Open Sleep mode and choose another option."
+        : "No sleep mode is available. Open the power menu to check again.";
+    throw new Error("power: sleep failure kind=" + kind);
+}
+
 // The power menu's actions in menu order. Each id is a verb of
 // `vgshell power`, which the service runs as its one route.
 var POWER_ACTIONS = [
@@ -566,8 +593,8 @@ function actionFailurePayload(id, kind) {
     var action = POWER_ACTIONS.find(function (entry) { return entry.id === id; });
     var messages = {
         busy: "Another power action is still running. Wait for it to finish.",
-        unavailable: "This computer cannot do that now.",
-        failed: "VGS could not finish this action. Try again."
+        unavailable: "This action is unavailable. Open the power menu to see what is available.",
+        failed: "VGS could not finish this action. It could not tell why. Try again."
     };
     if (!hasOwn(messages, kind)) throw new Error("power: action failure kind=" + kind);
     return {
@@ -764,11 +791,11 @@ function wakeSourcesValue(step, bluetooth) {
         return { tone: "info", text: "Not allowed yet", action: true, hint: "Choose Allow first. Then VGS can use these settings." };
     if (step.state !== "ready") return { tone: "info", text: "Not available", available: false,
         hint: step.state === "denied" ? "This computer does not let VGS change what USB devices may do"
-            : "VGS could not check which USB devices can wake the computer" };
+            : "VGS could not check which USB devices can wake the computer. Open Plugins to check again." };
     if (bluetooth.state === "failed") return { tone: "info", text: "Not available", available: false,
         hint: bluetooth.reason === "permission-denied" ? "VGS is not allowed to change which Bluetooth devices can wake the computer."
-            : bluetooth.reason === "write-failed" ? "VGS could not change which Bluetooth devices can wake the computer."
-            : "VGS could not check which Bluetooth devices can wake the computer." };
+            : bluetooth.reason === "write-failed" ? "VGS could not change which Bluetooth devices can wake the computer. Check Bluetooth. VGS tries again when the paired devices change."
+            : "VGS could not check which Bluetooth devices can wake the computer. Check Bluetooth. VGS checks again when the paired devices change." };
     return bluetooth.state === "ready" ? { tone: "ok", text: "Ready" } : { tone: "info", text: "Checking", pending: true };
 }
 

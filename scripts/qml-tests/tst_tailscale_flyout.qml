@@ -785,8 +785,8 @@ Item {
             return [
                 { tag: "read", value: () => inboundRead(), secondary: "2 devices · SSH, port 8080", rows: 2, count: "2", info: false, offer: false },
                 { tag: "no one", value: () => Logic.inbound(0, "", root.snapshot.inboundIndex, Logic.inboundIdle(), sinceMs), secondary: "No one right now", rows: 0, count: "", info: false, offer: false },
-                { tag: "unread", value: () => Logic.inboundHeld("unread", inboundRead()), secondary: "Could not check connections.", rows: 0, count: "2", info: false, offer: false },
-                { tag: "unread zero", value: () => Logic.inboundHeld("unread", Logic.inboundIdle()), secondary: "Could not check connections.", rows: 0, count: "", info: false, offer: false },
+                { tag: "unread", value: () => Logic.inboundHeld("unread", inboundRead()), secondary: "Could not check connections. VGS checks again while this view is open.", rows: 0, count: "2", info: false, offer: false },
+                { tag: "unread zero", value: () => Logic.inboundHeld("unread", Logic.inboundIdle()), secondary: "Could not check connections. VGS checks again while this view is open.", rows: 0, count: "", info: false, offer: false },
                 { tag: "userspace", value: () => Logic.inboundHeld("userspace", inboundRead()), secondary: Logic.USERSPACE_TEXT, rows: 0, count: "", info: true, offer: false },
                 { tag: "no-ss", value: () => Logic.inboundHeld("no-ss", inboundRead()), secondary: "To see connections, install iproute2.", rows: 0, count: "", info: false, offer: true }
             ];

@@ -477,7 +477,7 @@ Item {
             if (status !== 0) root.publish({ tone: "danger", text: "Setup failed", hint: again });
             else if (code === 0) root.publish({ tone: "ok", text: "Ready" });
             else if (code === 76) root.publish({ tone: "info", text: "Waits until no app shares your screen" });
-            else if (code === 75) root.publish({ tone: "warning", text: "Ready after you log in again", hint: "The screen sharing service did not restart. " + again });
+            else if (code === 75) root.publish({ tone: "warning", text: "Ready after you log in again", hint: "The screen sharing service did not restart. Log out and back in to use the new setup." });
             else if (code === 73) {
                 const said = configureSaid.text.trim().split("\n");
                 root.publish({ tone: "danger", text: said[0].slice(0, 200), hint: (said[1] || again).slice(0, 200) });

@@ -27,7 +27,7 @@ vgs_tui_header "Stop the other dictation program" "VGS can then start its own."
 shown=""
 if ! shown="$(systemctl --user show "$unit" --property=LoadState,ActiveState,FragmentPath)"; then
   printf 'vgs-voice: refused: unit=unread\n' >&2
-  vgs_tui_error "VGS could not read your voxtype service."
+  vgs_tui_error "VGS could not read your voxtype service. Press Stop it again."
   exit 1
 fi
 load=""
@@ -56,7 +56,11 @@ if [[ $service_runs != true ]]; then
     exit 0
   fi
   printf 'vgs-voice: refused: unit=not-running load=%s active=%s daemon=%s\n' "${load:-none}" "${active:-none}" "$daemon" >&2
-  vgs_tui_error "The other dictation program was not started by its service, so VGS cannot stop it. Close it, then press Stop it again."
+  if [[ $daemon == unread ]]; then
+    vgs_tui_error "VGS could not tell whether the other dictation program is running. Press Stop it again."
+  else
+    vgs_tui_error "The other dictation program was not started by its service, so VGS cannot stop it. Close it, then press Stop it again."
+  fi
   exit 1
 fi
 
@@ -84,18 +88,18 @@ esac
 
 if ! systemctl --user disable --now "$unit"; then
   printf 'vgs-voice: failed: disable=%s\n' "$unit" >&2
-  vgs_tui_error "VGS could not stop the other dictation program."
+  vgs_tui_error "VGS could not stop the other dictation program. Press Stop it again."
   exit 1
 fi
 if [[ $own == true ]]; then
   if ! rm -f -- "$fragment"; then
     printf 'vgs-voice: failed: remove=%s\n' "$fragment" >&2
-    vgs_tui_error "VGS stopped the other dictation program but could not remove its service file."
+    vgs_tui_error "VGS stopped the other dictation program but could not remove its service file. Check the file permissions before removing it yourself."
     exit 1
   fi
   if ! systemctl --user daemon-reload; then
     printf 'vgs-voice: failed: reload\n' >&2
-    vgs_tui_error "VGS stopped the other dictation program but could not reload your services."
+    vgs_tui_error "VGS stopped the other dictation program but could not reload your services. Log out and back in to reload them."
     exit 1
   fi
 fi

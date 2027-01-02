@@ -438,7 +438,7 @@ const input = JSON.parse(process.argv[1]);
 const sent = [];
 const shell = { ipc: { call: (name, arg) => { sent.push([name, JSON.parse(arg)]); return "ok"; } } };
 const root = { delayChoices: [{ value: 0 }, { value: 7 }], choiceIndex: () => 0, setting: () => 0 };
-root.save = new Function("shell", "problem", input.save + "; return save;")(shell, "");
+root.save = new Function("shell", "problem", "failedSave", "Reply", input.save + "; return save;")(shell, "", null, { saveRefusal: () => null });
 new Function("root", "Qt", "currentIndex", "return " + input.handler)(root, { binding: read => read }, 0)(1);
 console.log(JSON.stringify(sent));
 """
@@ -1612,6 +1612,33 @@ def capture_sequence(root, helper=HELPER, output="NESTED"):
     return True
 
 
+def worker_failure_messages():
+    """An unexpected exception and a failed probe cannot publish private diagnostics."""
+    module = runpy.run_path(str(HELPER), run_name="capture_failure_test")
+    events = []
+    private = "fixture-private-diagnostic"
+    class Worker:
+        recorder_log = None
+        def screenshot(self, request):
+            raise RuntimeError(private)
+        def release(self):
+            pass
+        def exit_if_signalled(self):
+            pass
+        def devices(self):
+            raise ValueError(private)
+        def languages(self):
+            raise RuntimeError(private)
+    emit = lambda name, **fields: events.append({"event": name, **fields})
+    with patch.dict(module["main"].__globals__, {"Capture": Worker, "emit": emit}), \
+            patch.object(sys, "argv", [str(HELPER), '{"action":"screenshot"}']):
+        assert module["main"]() == 1
+        module["Capture"].probe(Worker(), {})
+    assert events[0]["event"] == "error" and "Try again" in events[0]["message"]
+    assert "error" in events[1]["devices"] and "error" in events[1]["languages"]
+    assert private not in json.dumps(events)
+
+
 def service_completion():
     """Native provider failures remain errors after Python hands off its PID,
     and every worker exit ends the freeze that worker held."""
@@ -1625,22 +1652,23 @@ const rows = [
 ];
 const outcomes = rows.flatMap(([terminalEvent, completion, expected]) => [false, true].map(logFailure => {
   let notices=0, destroyed=0, finished=0, thawed=[], diagnostics=[], messages=[];
-  const job = {terminalEvent, errorText:"", destroy:()=>destroyed++};
+  const job = {terminalEvent, destroy:()=>destroyed++};
   const api = new Function("restoreFocus","notice","finishAction","thaw","jobs","publish","console",input.errors+input.body+"; return {finished,workerError};")(
     ()=>{}, (title,message)=>{notices++; messages.push(message);}, ()=>finished++, held=>thawed.push(held), [job], ()=>{}, {error:line=>diagnostics.push(line)});
   const cause = "capture: recorder-log-move-failed /state/recorder.log -> /videos/a.log: Permission denied";
-  api.workerError(job,"fixture provider error");
-  if (logFailure) api.workerError(job,cause);
+  api.workerError("fixture provider error");
+  if (logFailure) api.workerError(cause);
   // The foreground clipboard provider can retain this job indefinitely.
   // Its preservation cause must already be in the shell log before exit.
   const delivered = diagnostics.length===Number(logFailure) && (!logFailure || diagnostics[0]===cause);
-  api.finished(job,completion,job.errorText);
+  api.finished(job,completion);
   const clipboardFailure = expected === 1 && terminalEvent !== "";
   return delivered && notices===expected && destroyed===1 && finished===1 && thawed.length===1 && thawed[0]===job
     && diagnostics.filter(line=>line.includes("recorder-log-move-failed")).length===Number(logFailure)
     && diagnostics.length===Number(logFailure)+Number(clipboardFailure)
-    && (terminalEvent!=="" || messages[0].trim()==="fixture provider error")
-    && messages.every(message=>!message.includes("recorder-log-move-failed"));
+    && (terminalEvent!=="" || messages[0].includes("Try again"))
+    && messages.every(message=>!message.includes("recorder-log-move-failed") && !message.includes("fixture provider error"))
+    && diagnostics.every(line=>!line.includes("fixture provider error"));
 }));
 console.log(JSON.stringify(outcomes));
 '''
@@ -1649,10 +1677,10 @@ console.log(JSON.stringify(outcomes));
                                 capture_output=True, text=True, env={"PATH": os.defpath, "LC_ALL": "C"}, timeout=10)
         assert result.returncode == 0, result.stderr
         return all(json.loads(result.stdout))
-    # The real live parser hands each stderr line to the tested owner;
-    # only other errors remain available to later clipboard completion.
-    assert "stderr: SplitParser { onRead: line => root.workerError(worker, line) }" in source
-    assert "root.finished(worker, completion, errorText)" in source
+    # Only the recorder-log diagnostic is retained from the stderr stream.
+    assert "stderr: SplitParser { onRead: line => root.workerError(line) }" in source
+    assert "root.finished(worker, completion)" in source
+    assert "errorText" not in source
     body = service_function(source, "finished")
     assert holds(body), "provider completion and live log-preservation cause reporting"
     errors = service_function(source, "workerError")
@@ -1876,7 +1904,7 @@ const commands = [
     api.noticeRequest({ actionName: "screenshot" }, { event: "copied" }),
 ];
 api.errorNotice({ reason: "language-data-unavailable", message: "no deu data" });
-api.errorNotice({ message: "Recording failed (exit 1)", log: "/state/recorder.log" });
+api.errorNotice({ message: "fixture private diagnostic", log: "/state/recorder.log" });
 console.log(JSON.stringify([commands, shown]));
 '''
     result = subprocess.run(["node", "-e", program, json.dumps({"functions": functions, "loader": str(REPO / "bin/lib/qml-library.js"), "pageReference": str(REPO / "shell/Commons/PageReference.js")})], stdin=subprocess.DEVNULL, capture_output=True, text=True,
@@ -1887,14 +1915,15 @@ console.log(JSON.stringify([commands, shown]));
     pairs = [{"id": "default", "label": "Open"}, {"id": "edit", "label": "Edit"}]
     return (notice_shape(screenshot, {**styled, "image-path": "/pictures/a.png"}, pairs, "/pictures/a.png")
             and notice_shape(failed, {**styled, "image-path": "/state/a.jpg", "x-vgs-page": "[Log of the recording](file:%2Fvideos%2Fa.log)"}, pairs, None)
-            and failed["message"] == "Recording cleanup failed.\nLog of the recording"
-            and notice_shape(no_log, styled, [], None) and no_log["message"] == "Recording cleanup failed."
+            and failed["message"] == "Recording cleanup failed. The original recording is saved. Open it to check the result.\nLog of the recording"
+            and notice_shape(no_log, styled, [], None) and no_log["message"] == "Recording cleanup failed. The original recording is saved. Open it to check the result."
             and notice_shape(done, styled, pairs[:1], "/videos/b.mp4")
             and notice_shape(text, styled, [], None, empty_body=True)
             and notice_shape(copied, styled, [], None, empty_body=True)
             and language["tone"] == crash["tone"] == "danger" and language["icon"] == crash["icon"] == "camera"
             and language["title"] != crash["title"]
-            and language["message"] == "no deu data" and crash["message"].endswith("[Log of the recording](file:%2Fstate%2Frecorder.log)"))
+            and language["message"] == "no deu data" and "fixture private diagnostic" not in crash["message"]
+            and crash["message"].endswith("[Log of the recording](file:%2Fstate%2Frecorder.log)"))
 
 
 def notice_shape(request, hints, actions, path, *, empty_body=False):
@@ -2303,7 +2332,7 @@ def recording_functions(base, source):
     for name, before, after, check in [
         ("no-recorder-options", '*options, ', '', lambda helper: options_hold(world("no-options"), helper, *options_cases()[1][1:])),
         ("fixed-pointer", '"yes" if request["recordCursor"] else "no"', '"yes"', lambda helper: options_hold(world("fixed-pointer"), helper, *options_cases()[0][1:])),
-        ("fractional-rate-accepted", 'raise CaptureFailure("invalid-frame-rate", "Invalid recording frame rate")', 'pass',
+        ("fractional-rate-accepted", 'raise CaptureFailure("invalid-frame-rate", "The recording frame rate is invalid. Set Frames per second in Capture settings and try again.")', 'pass',
          lambda helper: refused_before_recorder(base / "rec-fractional-rate-control", helper, {**payload, "recordFolder": str(world("fractional-rate-control") / "videos")}, "invalid-frame-rate")),
     ]:
         assert not check(mutated(name, before, after)), "control did not fail: " + name
@@ -2388,6 +2417,7 @@ def recording_functions(base, source):
     ]:
         assert not overlapping_processing_failure_holds(world(name, ffmpegHold=True, ffmpegFail=True), mutated(name, before, after)), "control did not fail: " + name
     assert portal_exit_holds(world("portal-exit", portalCancel=True), HELPER), "portal picker cancel"
+    worker_failure_messages()
     assert service_notices(), "service notices"
     service = (HELPER.parent.parent / "Service.qml").read_text()
     for name, before, after in [
@@ -2422,7 +2452,7 @@ def recording_functions(base, source):
     payload = {**request(root, "text"), "ocrLanguages": "eng;deu"}
     code, messages, err = worker(root, payload)
     assert code == 1 and messages[-1].get("reason") == "invalid-languages" and not calls(root), "invalid languages"
-    helper = mutated("invalid-languages-accepted", 'raise CaptureFailure("invalid-languages", "Invalid text recognition languages")', 'pass')
+    helper = mutated("invalid-languages-accepted", 'raise CaptureFailure("invalid-languages", "The text languages are invalid. Choose Text languages in Capture settings and try again.")', 'pass')
     root = world("text-invalid-control")
     code, messages, err = worker(root, {**request(root, "text"), "ocrLanguages": "eng;deu"}, helper)
     assert not (code == 1 and messages[-1].get("reason") == "invalid-languages" and not calls(root)), "control did not fail: invalid-languages-accepted"
@@ -2560,7 +2590,7 @@ def main():
             if name == "empty-text":
                 assert (root / "clipboard").read_bytes() == b"previous clipboard"
             if name == "ocr-failure":
-                assert "tesseract: fixture failure" in messages[-1]["message"]
+                assert "fixture failure" not in messages[-1]["message"] and "Try again" in messages[-1]["message"]
                 assert (root / "clipboard").read_bytes() == b"previous clipboard"
         # A cancel read as slurp answers still wins over the box it printed,
         # and the stderr of that terminated slurp is no failure.

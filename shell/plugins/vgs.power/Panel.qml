@@ -49,7 +49,7 @@ FocusScope {
         if (index < 0 || index >= profile.choices.length) return "";
         const reply = shell.ipc.call("profile", profile.choices[index]);
         profileControl.currentIndex = Qt.binding(() => root.activeIndex);
-        problem = Logic.validProfile(reply) ? "" : "VGS could not set the power profile.";
+        problem = Logic.profileProblem(reply);
         if (!Logic.validProfile(reply)) console.warn("power panel: profile " + reply);
         return reply;
     }
@@ -167,7 +167,9 @@ FocusScope {
                         Label {
                             anchors.centerIn: parent
                             role: "hint"
-                            text: root.history === null || root.charted ? "" : root.history.state === "empty" ? "No earlier readings" : "Could not read the history"
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            text: root.history === null || root.charted ? "" : root.history.state === "empty" ? "No earlier readings" : "VGS could not read battery history. Reopen the flyout to try again."
                         }
                     }
                 }
@@ -222,19 +224,23 @@ FocusScope {
                     currentIndex: root.activeIndex
                     onActivated: index => root.chooseProfile(index)
                 }
-                Label {
-                    width: parent.width
-                    visible: text !== ""
-                    role: "hint"
-                    color: Theme.color.danger
-                    text: root.problem
-                    wrapMode: Text.Wrap
-                }
+            }
+            Label {
+                width: parent.width
+                visible: text !== ""
+                role: "hint"
+                color: Theme.color.danger
+                text: root.problem || root.power?.profileProblem || ""
+                wrapMode: Text.Wrap
             }
             Label {
                 visible: !root.profile.available
                 role: "body"
-                text: "Power profiles are not available."
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: root.shell !== null && root.shell.requirements.missing.indexOf("org.freedesktop.UPower.PowerProfiles") !== -1
+                    ? "Power profiles are not available. Open Power in System Settings to install the power profiles service."
+                    : "Power profiles are not available. Check that the power profiles service is running."
             }
         }
     }

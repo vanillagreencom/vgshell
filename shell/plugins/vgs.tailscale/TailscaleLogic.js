@@ -66,12 +66,13 @@ function failureKind(stderr) {
     return "other";
 }
 
-function failureText(kind) {
+function failureText(kind, step) {
+    var next = step ? " Choose " + step + " and try again." : " Check the Tailscale service and try again.";
     switch (kind) {
-    case "access-denied": return "Tailscale refused the change for this account.";
-    case "service-off": return "The Tailscale service is off.";
-    case "timeout": return "Tailscale did not answer.";
-    case "other": return "Tailscale could not make the change.";
+    case "access-denied": return "Tailscale refused the change for this account." + next;
+    case "service-off": return "The Tailscale service is off." + next;
+    case "timeout": return "Tailscale did not answer. Try again.";
+    case "other": return "Tailscale could not make the change. VGS could not tell why. Try again.";
     }
     throw new Error("tailscale: failure kind " + JSON.stringify(kind) + " is not one of access-denied, service-off, timeout, other");
 }
@@ -404,7 +405,7 @@ var SSH_PORT = 22;
 // The addresses a listener bound to every address shows.
 var WILDCARDS = ["0.0.0.0", "::", "*"];
 var USERSPACE_TEXT = "Not available on this computer";
-var UNREAD_TEXT = "Could not check connections.";
+var UNREAD_TEXT = "Could not check connections. VGS checks again while this view is open.";
 
 function userName(user) {
     if (!isPlain(user)) return "";
@@ -736,15 +737,35 @@ function command(request, data) {
 
 // The sentence a view shows for the service's REPLY to a request, "" for
 // `ok`.
-function replyText(reply) {
+function replyText(reply, step) {
     switch (reply) {
     case "ok": return "";
     case "busy": return BUSY_TEXT;
-    case "refused: exit-node=offline": return "This exit node is offline.";
+    case "refused: account=absent": return "This account is no longer listed. Choose another account or use Add account.";
+    case "refused: exit-node=absent": return "This exit node is no longer listed. Choose another exit node.";
+    case "refused: exit-node=offline": return "This exit node is offline. Choose another exit node.";
     case "refused: admin-console=missing-tool":
     case "refused: login=missing-tool": return "To open the sign-in page, install xdg-utils.";
     }
-    return "Tailscale cannot do this now.";
+    if (/^refused: action=\S+ access=unchecked$/.test(reply)) return step
+        ? "VGS could not confirm access. Choose " + step + " and try again."
+        : "VGS could not confirm access. Reopen Tailscale to check again.";
+    if (/^refused: action=\S+ state=/.test(reply)) {
+        switch (reply.split(" state=")[1]) {
+        case "missing": return "Tailscale is not installed. Install Tailscale to use it.";
+        case "outdated": return "This action needs a newer Tailscale. Update Tailscale and try again.";
+        case "service-off": return failureText("service-off", step);
+        case "unavailable": return "Tailscale status is unavailable. Choose Try again.";
+        case "checking": return CHECKING_TEXT;
+        case "signed-out": return "You are signed out. Sign in and try again.";
+        case "needs-approval": return "An administrator must approve this device before you can connect.";
+        case "starting": return "Tailscale is starting. Wait until it connects and try again.";
+        case "running": return "Tailscale is already connected.";
+        case "stopped": return reply === "refused: action=exit-node state=stopped"
+            ? "Tailscale is off. Connect before choosing an exit node." : "Tailscale is already off.";
+        }
+    }
+    return "VGS could not complete this action. It could not tell why. Try again.";
 }
 
 function stepOffered(step) { return step === "needed" || step === "nixos"; }
@@ -773,7 +794,7 @@ function setup(context) {
         if (context.service === "") return null;
         if (stepOffered(context.service)) return setupState("warning", "Off", "Tailscale is off", "enable");
         var unoffered = has(SERVICE_UNOFFERED, context.service) ? SERVICE_UNOFFERED[context.service]
-            : { text: "Not checked", hint: "VGS could not check the Tailscale service." };
+            : { text: "Not checked", hint: "VGS could not check the Tailscale service. Reopen Tailscale to check again." };
         return setupState("info", unoffered.text, unoffered.hint, "");
     }
     if (context.operator === "") return null;
@@ -781,7 +802,7 @@ function setup(context) {
     if (context.operator === "denied") return setupState("info", "Another user controls it", "Another user of this computer controls Tailscale. Only they can change it.", "");
     // The core's probe could not read the operator, so Ready would be a guess.
     if (context.operator !== "ready")
-        return setupState("info", "Not checked", "VGS could not read who controls Tailscale.", "");
+        return setupState("info", "Not checked", "VGS could not read who controls Tailscale. Reopen Tailscale to check again.", "");
     return setupState("ok", "Ready", "", "");
 }
 
@@ -793,7 +814,7 @@ function connection(missing, snap) {
     case "missing": return { state: state, tone: "warning", text: "Tailscale is not installed." };
     case "checking": return { state: state, tone: "info", text: "Checking Tailscale" };
     case "service-off": return { state: state, tone: "warning", text: "The Tailscale service is off." };
-    case "unavailable": return { state: state, tone: "warning", text: "Tailscale did not answer." };
+    case "unavailable": return { state: state, tone: "warning", text: "Tailscale status is unavailable. Open Tailscale to check again." };
     case "signed-out": return { state: state, tone: "info", text: "Signed out" };
     case "needs-approval": return { state: state, tone: "warning", text: "Waiting for approval" };
     case "starting": return { state: state, tone: "info", text: "Starting" };
@@ -932,6 +953,12 @@ function deviceRows(value, starred) {
 // "3 of 5 online", over every device, kept or not.
 function devicesLine(value) {
     return value.online + " of " + value.count + " online";
+}
+
+function terminalProblem(rows) {
+    return rows.some(function (row) { return row.connects; })
+        ? "Could not open the terminal. Choose Connect in terminal to try again."
+        : "Could not open the terminal. Check the device list again.";
 }
 
 // Only views lease this read. The first network keeps its own schedule.

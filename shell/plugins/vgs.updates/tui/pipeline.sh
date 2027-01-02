@@ -936,7 +936,7 @@ _updates_snapshot() { # snapper|timeshift ELEVATOR
         [[ -z $config ]] || configs+=("$config")
       done <<<"$csv"
       if [[ ${#configs[@]} -eq 0 ]]; then
-        vgs_tui_warn "Snapper is installed but not set up."
+        vgs_tui_warn "Snapper is installed but not set up. Configure it before the next update."
         return 1
       fi
       vgs_tui_step "Taking a snapshot"
@@ -947,13 +947,13 @@ _updates_snapshot() { # snapper|timeshift ELEVATOR
       ;;
     timeshift)
       if [[ ! -f /etc/timeshift/timeshift.json ]]; then
-        vgs_tui_warn "Timeshift is installed but not set up."
+        vgs_tui_warn "Timeshift is installed but not set up. Configure it before the next update."
         return 1
       fi
       vgs_tui_step "Taking a snapshot"
       "$elevator" timeshift --create --comments "VGS update" --scripted || return
       ;;
-    *) _updates_diagnostic "updates: snapshot-tool=$tool"; vgs_tui_error "The snapshot tool is not supported."; return 1 ;;
+    *) _updates_diagnostic "updates: snapshot-tool=$tool"; vgs_tui_error "The snapshot tool is not supported. Set up Snapper or Timeshift."; return 1 ;;
   esac
 }
 
@@ -985,7 +985,7 @@ _updates_outdated() { # plugin|theme SOURCE
   while read -r key value; do
     case "$key" in
       update) _updates_behind+=("$value") ;;
-      error) _updates_diagnostic "$2: $value"; vgs_tui_warn "Could not check one of the $2 for updates." ;;
+      error) _updates_diagnostic "$2: $value"; vgs_tui_warn "Could not check one of the $2 for updates. Check the update log and try again later." ;;
     esac
   done <<<"$facts"
 }
@@ -1085,8 +1085,9 @@ _updates_recheck() {
 # reads runs only if the previous one succeeded.
 _updates_reboot_unread() { # DIAGNOSTIC
   _updates_diagnostic "$1"
-  vgs_tui_warn "VGS could not check whether a restart is needed."
-  _updates_results+=("VGS could not check whether a restart is needed.")
+  local message="VGS could not check whether a restart is needed. Check your system’s update history before deciding."
+  vgs_tui_warn "$message"
+  _updates_results+=("$message")
 }
 
 # Sets _updates_core to the packages of CHANGES, `upgrade <name>` and
@@ -1510,7 +1511,9 @@ _updates_main() {
     status=0
     _updates_snapshot "$snapshot_tool" "$elevator" || status=$?
     if [[ $status -ne 0 ]]; then
-      _updates_diagnostic "updates: snapshot=failed exit=$status"; vgs_tui_warn "Snapshot failed. The rest of the update goes on."
+      _updates_diagnostic "updates: snapshot=failed exit=$status"
+      vgs_tui_warn "Snapshot failed. The rest of the update goes on."
+      vgs_tui_warn "Check the update log and your snapshot settings."
     fi
   fi
   # The installed packages before the first package step, which the

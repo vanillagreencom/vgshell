@@ -466,6 +466,7 @@ Item {
             else findChild(service, "tailscale-browser-deadline").triggered();
             verify(service.problem !== "");
             verify(service.problem.indexOf("private") === -1);
+            verify(service.problem.indexOf("sign") !== -1, "a browser failure tells the person how to try again");
             compare(service.login, "idle");
             compare(service.action, "");
             compare(ProcessRegistry.runningWithVerb("up").length, 0);

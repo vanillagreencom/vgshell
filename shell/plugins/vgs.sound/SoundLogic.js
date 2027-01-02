@@ -294,6 +294,20 @@ function replyFailed(reply) {
     return /^(refused|unknown|error):/.test(String(reply));
 }
 
+function controlProblem(kind, reply) {
+    if (!replyFailed(reply)) return "";
+    if (kind === "pactl") {
+        if (/^refused: notices=full limit=\d+$/.test(reply)) return "Close an open setup notice and try again.";
+        return "VGS could not open setup for pactl. It could not tell why. Try again.";
+    }
+    if (reply === "refused: sound=unavailable") return "VGS cannot reach PipeWire. Check that PipeWire is running and try again.";
+    if (reply === "refused: input=unavailable") return "This microphone is unavailable. Choose another microphone.";
+    if (/^unknown: /.test(reply)) return kind === "input"
+        ? "VGS could not find that microphone. Choose another microphone."
+        : "VGS could not find that output device. Choose another output device.";
+    return "VGS could not change the device. It could not tell why. Try again.";
+}
+
 // What the on-screen display shows for KIND, `output` or `input`, at
 // VOLUME and MUTED: { icon, level, text }, a muted level empty.
 function osdView(kind, volume, muted) {
@@ -389,6 +403,12 @@ function currentInputRead(ending, connected, readGeneration, generation) {
 
 function showInputAvailabilityHint(availability) {
     return availability === "pending" || availability === "unreadable";
+}
+
+function inputHint(availability, pactlMissing) {
+    if (pactlMissing || !showInputAvailabilityHint(availability)) return "";
+    return availability === "pending" ? "Looking for microphones…"
+        : "VGS could not check which microphones are connected. Open the Input device list to check again.";
 }
 
 function inputRouteEvent(line) {

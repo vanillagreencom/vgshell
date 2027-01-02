@@ -87,7 +87,7 @@ case_refuses_a_relative_path() {
 }
 case_refuses_a_missing_file() {
   open_file "$1" "$opener" 0 "EDITOR=$opener/editor" -- "$TMP_ROOT/gone.log"
-  [[ $status == 1 && ! -e $diagnostic && -n $visible && $visible != *"notifications: refused:"* && -z $calls ]]
+  [[ $status == 1 && ! -e $diagnostic && $visible == "The file is missing or cannot be read. Check its location and permissions, then try again." && -z $calls ]]
 }
 case_refuses_without_an_opener() {
   open_file "$1" "$TMP_ROOT/empty" 0 -- "$file"

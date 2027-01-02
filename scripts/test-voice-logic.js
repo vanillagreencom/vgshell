@@ -23,7 +23,8 @@ const same = (got, want, message) => assert.deepEqual(JSON.parse(JSON.stringify(
 
 // Typed setup readings published by the core, after its single probe chain.
 const readsReady = { engine: "parakeet", model: "parakeet-tdt-0.6b-v3-Q8_0.gguf", version: "voxtype 2.0.0", compiled: true, installed: true };
-const readsMissing = Object.assign({}, readsReady, { compiled: false, installed: false });
+const readsMissing = Object.assign({}, readsReady, { installed: false });
+const readsUnsupported = { ...readsMissing, compiled: false };
 const readsLegacy = { ...readsReady, model: "parakeet-tdt-0.6b-v3", installed: false, migration: true };
 const readsRetired = { ...readsReady, model: "parakeet-unified-en-0.6b", installed: false, retired: true };
 const readsLoadFailed = { ...readsReady, loadFailed: true };
@@ -146,6 +147,7 @@ function verifyStartCorrection(source, manifest) {
     ["failed daemon", "failed", readsReady, "refused: dictation=daemon-failed", "Settings/Attention", "setup"],
     ["failed setup read", "failed", null, "refused: dictation=daemon-failed", "Settings/Attention", "setup"],
     ["missing model", "absent", readsMissing, "refused: dictation=daemon-absent", "Settings/Attention", "setup"],
+    ["unavailable engine", "absent", readsUnsupported, "refused: dictation=daemon-absent", "Settings/Attention", "model"],
     ["legacy model", "absent", readsLegacy, "refused: dictation=daemon-absent", "Settings/Attention", "migrate"],
     ["retired model", "absent", readsRetired, "refused: dictation=daemon-absent", "Settings/Attention", "model"],
     ["failed model load", "failed", readsLoadFailed, "refused: dictation=daemon-failed", "Settings/Attention", "model"],
@@ -293,11 +295,11 @@ function verify(logic) {
     ["old voxtype needs a package update", readsOld, "absent", "info", "update", 0, []],
     ["ready names the configured model", readsReady, "ready", "ok", "", 1, ["parakeet-tdt-0.6b-v3"]],
     ["completed setup stays pending until the child is ready", readsReady, "starting", "info", "", 0, []],
-    ["real missing prerequisites keep their warning while starting", readsMissing, "starting", "warning", "setup", 2, []],
-    ["every missing thing is a line", readsMissing, "failed", "warning", "setup", 3, []],
+    ["real missing prerequisites keep their warning while starting", readsUnsupported, "starting", "warning", "model", 2, ["Choose model"]],
+    ["every missing thing is a line", readsUnsupported, "failed", "warning", "model", 3, ["Choose model"]],
     ["no daemon is not ready", readsReady, "absent", "warning", "setup", 1, []],
     ["a daemon the shell did not start offers to stop it", readsReady, "elsewhere", "warning", "stop", 1, []],
-    ["a daemon the shell did not start offers to stop it before the setup", readsMissing, "elsewhere", "warning", "stop", 3, []],
+    ["a daemon the shell did not start offers to stop it before the setup", readsUnsupported, "elsewhere", "warning", "stop", 3, []],
     ["a daemon that failed is not ready", readsReady, "failed", "warning", "setup", 1, []],
     ["a missing model is not ready", Object.assign({}, readsReady, { installed: false }), "ready", "warning", "setup", 1, []],
     ["no version still reads ready", Object.assign({}, readsReady, { version: "" }), "ready", "ok", "", 1, ["parakeet-tdt-0.6b-v3"]],
@@ -309,10 +311,18 @@ function verify(logic) {
   }
   for (const missing of [{ compiled: false }, { installed: false }, { compiled: false, installed: false }]) {
     const state = logic.setupState(Object.assign({}, readsReady, missing), "absent");
-    same([state.tone, state.action], ["warning", "setup"], "an absent daemon keeps setup offered for each missing prerequisite");
+    same([state.tone, state.action], ["warning", missing.compiled === false ? "model" : "setup"], "each missing prerequisite offers a usable action");
+    assert.match(state.lines.join(" "), missing.compiled === false ? /Choose model/ : /Set up/);
+    if (missing.compiled === false) assert.doesNotMatch(state.lines.join(" "), /Set up/);
   }
-  // The stop path's row offers no Set up, so its engine line drops the
-  // instruction the Set up paths' line ends with.
+  for (const reads of [readsMissing, { ...readsMissing, engine: "whisper", model: "/fixture/custom.bin" }]) {
+    const state = logic.setupState(reads, "absent");
+    assert.equal(state.action, "setup");
+    assert.match(state.lines[0], /could not confirm.*installed/);
+    assert.match(state.lines[0], /Set up.*If.*Choose model/);
+    assert.doesNotMatch(state.lines[0], /not installed|download/i);
+  }
+  // The stop path's row offers no picker, so its engine line drops the instruction.
   {
     const offered = logic.setupState(Object.assign({}, readsReady, { compiled: false }), "absent").lines[0];
     const stopped = logic.setupState(Object.assign({}, readsReady, { compiled: false }), "elsewhere").lines[0];
@@ -339,7 +349,7 @@ function verify(logic) {
   // offers no action of its own and counts as no problem, and its hint
   // names the step that offers Stop it beside it, by
   // its declared label, so one cause draws one To do step.
-  const stop = logic.setupPublished(logic.setupState(readsMissing, "elsewhere"));
+  const stop = logic.setupPublished(logic.setupState(readsUnsupported, "elsewhere"));
   same([stop.available, Object.hasOwn(stop, "action")], [false, false], "setupPublished: another voxtype offers no action");
   assert.equal(pluginLogic.statusWrite(voiceJudged.manifest, {}, "setup", stop).ok, true, "setupPublished: another voxtype: the status judge admits the value");
   const stopRow = pluginLogic.statusRows(voiceJudged.manifest, { setup: stop }).find(entry => entry.key === "setup");
@@ -465,6 +475,8 @@ function verify(logic) {
   same(target("missing"), ["vgs.voice", "Settings/Attention"], "voxtype missing links to the group that installs it");
   same(target("no-config"), ["vgs.voice", "Settings/setup"], "no config links to its step");
   same(target("link"), ["vgs.voice", "Settings"], "a linked config links to the Settings tab");
+  for (const problem of ["unread", "write", "mismatch"])
+    assert.match(logic.FEEDBACK_PROBLEMS[problem], /try again/i, problem + " offers a retry");
 }
 
 verify(load(file));
@@ -480,12 +492,13 @@ const controls = [
   ["the transcription after Voice's stop reads idle", "phase: after ? \"transcribing\" : \"idle\"", "phase: \"idle\""],
   ["model presence ignored", "if (!reads.installed)", "if (false)"],
   ["engine compiled ignored", "if (!reads.compiled)", "if (false)"],
-  ["setup never offers action", "if (lines.length > 0) return { tone: \"warning\", text: \"To do\", lines: lines, action: daemon === \"elsewhere\" ? \"stop\" : \"setup\",", "if (lines.length > 0) return { tone: \"warning\", text: \"To do\", lines: lines, action: \"\","],
-  ["a daemon that is not ready reads ready", "    if (DAEMON_LINES[daemon] !== \"\" && (daemon !== \"absent\" || lines.length === 0)) lines.push(", "    if (false) lines.push("],
-  ["a daemon the shell did not start reads as one that failed", "lines.push(DAEMON_LINES[daemon]);",
-    'lines.push(DAEMON_LINES[daemon === "elsewhere" ? "failed" : daemon]);'],
-  ["a daemon the shell did not start offers Set up", "action: daemon === \"elsewhere\" ? \"stop\" : \"setup\",", "action: \"setup\","],
-  ["any line offers Stop it", "action: daemon === \"elsewhere\" ? \"stop\" : \"setup\",", "action: \"stop\","],
+  ["setup never offers action", "lines: lines, action: action,", "lines: lines, action: \"\","],
+  ["a daemon that is not ready reads ready", "    if (DAEMON_LINES[daemon] !== \"\" && (daemon !== \"absent\" || lines.length === 0))", "    if (false)"],
+  ["a daemon the shell did not start reads as one that failed", " : DAEMON_LINES[daemon]);",
+    ' : DAEMON_LINES[daemon === "elsewhere" ? "failed" : daemon]);'],
+  ["a daemon the shell did not start offers Set up", 'var action = daemon === "elsewhere" ? "stop" : !reads.compiled ? "model" : "setup";', 'var action = "setup";'],
+  ["any line offers Stop it", 'var action = daemon === "elsewhere" ? "stop" : !reads.compiled ? "model" : "setup";', 'var action = "stop";'],
+  ["an unavailable engine offers Set up", ' : !reads.compiled ? "model" : "setup";', ' : "setup";'],
   ["an unknown daemon word reads ready", "    if (DAEMON_LINES[daemon] === undefined)\n", "    if (false)\n"],
   ["voxtype absent offers Set up", "return { hidden: true, lines: [], action: \"\",", "return { hidden: true, lines: [], action: \"setup\","],
   ["voxtype absent offers no install action", ", action: \"tools\" };", ", action: false };"],
@@ -604,6 +617,9 @@ function verifyRequirements(raw) {
   };
   same(act({ present: false }, "failed"), { ok: false, answer: "refused: action=setup reason=not-offered" }, "without voxtype the setup entry offers no step");
   same(act(readsMissing, "ready"), { ok: true, kind: "core", name: "dictation-setup" }, "Set up opens the core's dictation setup");
+  same(act(readsUnsupported, "ready"), chooseModel, "an unsupported engine opens the picker");
+  same(act({ ...readsReady, compiled: false }, "absent"), chooseModel, "an unsupported engine alone opens the picker");
+  same(act(readsUnsupported, "elsewhere", "otherService"), { ok: true, kind: "tui", name: "stop-other" }, "another daemon takes precedence over an unsupported engine");
   same(act(readsLegacy, "absent"), { ok: true, kind: "core", name: "dictation-migrate" }, "the legacy model opens the fixed migration");
   same(act(readsRetired, "absent"), chooseModel, "another retired model opens the picker");
   same(act(readsLoadFailed, "failed"), chooseModel, "a failed model load opens the picker");

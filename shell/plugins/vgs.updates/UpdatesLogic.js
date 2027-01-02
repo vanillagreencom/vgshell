@@ -722,8 +722,15 @@ function autoAccess(enabled, grant, operation) {
         tone: matches ? "ok" : "info",
         text: !known ? "Not known" : grant === "active" ? "Allowed" : enabled ? "Needs your permission" : "Not allowed"
     };
-    if (failed) row.hint = "The change did not finish. Try again.";
-    else if (!known) row.hint = "VGS could not check this permission";
+    if (failed) {
+        var problem = operation.result === "stale" ? "The settings changed while VGS was changing permission."
+            : operation.result === "unconfirmed" ? "VGS could not confirm the permission change."
+            : "The permission change failed. VGS could not tell why.";
+        row.hint = problem + (matches ? " Reopen Updates settings to check again."
+            : enabled ? " If you want to grant access, choose Allow." : " Choose Take back to remove access.");
+    }
+    else if (!known) row.hint = enabled ? "VGS could not check this permission. If you want to grant access, choose Allow."
+        : "VGS could not check this permission. Reopen Updates settings to check again.";
     else if (!matches && !enabled) row.hint = "System packages do not update each day any more, but any program you run can still start a system update without your password";
     else if (!matches) row.hint = "System packages wait for your permission. Developer tools can still update.";
     // A normal account may need a password even to list its rules. Only
@@ -1131,9 +1138,13 @@ function windowNotice(values) {
     if (v.admission === "unavailable") return { tone: "warning", title: title, text: RETRY_ENDINGS.again.window };
     var check = v.checkState;
     var tone = check.tone === "danger" ? "danger" : "warning";
-    var failing = sourcesOf(values).filter(function (row) { return isPlainObject(row) && row.error !== null && row.error !== undefined && row.error !== ""; }).length;
-    if (check.tone === "warning" && failing > 0) return { tone: tone, title: countText(failing, "check") + " failed", text: "" };
-    return { tone: tone, title: title, text: check.hint === undefined ? "" : RETRY_ENDINGS[checkHintRow(check.hint)[1]].window };
+    var failing = sourcesOf(values).filter(function (row) { return isPlainObject(row) && row.error !== null && row.error !== undefined && row.error !== ""; });
+    var step = check.hint === undefined ? "" : RETRY_ENDINGS[checkHintRow(check.hint)[1]].window;
+    if (check.tone === "warning" && failing.length > 0) {
+        if (failing[0].retryBlocked !== true && packageRetryDetail(failing[0]) !== "") step = "Choose Retry beside the failed source.";
+        return { tone: tone, title: countText(failing.length, "check") + " failed", text: step };
+    }
+    return { tone: tone, title: title, text: step };
 }
 
 // The last run's outcome with the state that PREPARED, the reading of
@@ -1297,8 +1308,10 @@ function autoNotice(outcome, now, timeText, restartReading) {
     } else if (outcome.status === "incomplete") {
         notice.tone = "warning";
         notice.title = "Auto update finished only in part";
-        lines.push("Some updates could not be checked. " + (outcome.updated > 0
-            ? "Updated " + countText(outcome.updated, "package") + "." : "Refresh to see what is still available."));
+        if (outcome.updated === undefined) lines.push("VGS could not read the full result of Auto update.");
+        else lines.push("Some updates could not be checked." + (outcome.updated > 0
+            ? " Updated " + countText(outcome.updated, "package") + "." : ""));
+        lines.push("Refresh to see what is still available.");
     } else if (outcome.unchanged > 0) {
         notice.tone = "warning";
         notice.title = "Last Auto update left " + countText(outcome.unchanged, "package") + " unchanged";
@@ -1334,7 +1347,7 @@ function runNotice(outcome, restartReading) {
     var owed = reading.owed === true && reading.held !== true;
     var unread = reading.unread === true;
     var restartText = "Restart the computer to finish installing updates.";
-    var unreadText = "VGS could not check whether the computer needs a restart.";
+    var unreadText = "VGS could not check whether the computer needs a restart. Check your system’s update history before deciding.";
     if (run !== null && run.ended !== "finished") {
         if (reading.held === true && (run.remedy === "computer-restart" || run.remedy === "shell-restart")) return null;
         var text = run.text;

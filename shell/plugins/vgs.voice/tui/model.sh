@@ -9,7 +9,7 @@ vgs_tui_header "Speech model" "The model you choose is downloaded and then runs 
 source "${VGS_TUI_LIB%/*}/voxtype.sh"
 vgs_voxtype_require
 if [[ -L $config_file ]]; then
-  vgs_tui_warn "Your voxtype config is a symlink. The model screen can replace it."
+  vgs_tui_warn "Your voxtype settings file is a link. Changes can affect the file it points to."
   status=0
   vgs_tui_confirm "Continue?" || status=$?
   case "$status" in
@@ -48,11 +48,11 @@ for engine in engines:
         print(f"{display}\t{arg}")
 PY
 )"; then
-  vgs_tui_error "VGS could not read the speech models."
+  vgs_tui_error "VGS could not read the speech models. Open Choose model again to retry."
   exit 1
 fi
 if [[ -z $choices ]]; then
-  vgs_tui_error "No speech models are available for this computer."
+  vgs_tui_error "No models match the speech engines in this version of voxtype. Check for a voxtype update in Voice settings."
   exit 1
 fi
 status=0
@@ -62,7 +62,11 @@ case "$status" in 0) ;; 1|130) exit 130 ;; *) exit "$status" ;; esac
 while IFS=$'\t' read -r display arg; do
   if [[ $chosen == "$arg" ]]; then
     vgs_tui_step "Using $display"
-    voxtype setup --download --model "$arg" --no-post-install --activate
+    voxtype setup --download --model "$arg" --no-post-install --activate || {
+      status=$?
+      vgs_tui_error "voxtype could not finish setting up the speech model. Open Choose model again to retry."
+      exit "$status"
+    }
     vgs_tui_success "The speech model is ready."
     exit 0
   fi

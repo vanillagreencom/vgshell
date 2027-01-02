@@ -33,6 +33,19 @@ function device(overrides) {
 }
 
 function verify(logic) {
+    assert.match(logic.chargeProblemText("read"), /charge limit.*out of date.*battery/i);
+    assert.match(logic.chargeProblemText("write"), /charge limit.*switch.*again/i);
+    assert.match(logic.profileProblem("refused: profile=unavailable"), /profiles.*check/i);
+    assert.match(logic.profileProblem("refused: profile=performance reason=unavailable"), /another profile/i);
+    assert.equal(logic.profileProblem("balanced"), "");
+    assert.match(logic.setupProblem("refused: notices=full limit=4", "power profiles"), /close.*notice/i);
+    assert.match(logic.setupProblem("refused: tui=core\/system reason=busy-other", "disk sleep"), /finish.*window/i);
+    assert.match(logic.setupProblem("error: private", "disk sleep"), /disk sleep.*why.*try again/i);
+    assert.equal(logic.setupProblem("satisfied", "power profiles"), "");
+    assert.equal(logic.setupProblem("ok", "disk sleep"), "");
+    assert.match(logic.sleepProblemText("unavailable", ["suspend"]), /Sleep mode.*another/i);
+    assert.match(logic.sleepProblemText("unavailable", []), /power menu.*check/i);
+    assert.match(logic.sleepProblemText("failed", []), /could not sleep.*why.*try again/i);
     const batteryPath = "/org/freedesktop/UPower/devices/battery_BAT0";
     same(logic.chargeDevicePaths("([objectpath '/org/freedesktop/UPower/devices/DisplayDevice', '/org/freedesktop/UPower/devices/mouse', '" + batteryPath + "'],)"),
         ["/org/freedesktop/UPower/devices/mouse", batteryPath], "charge discovery excludes the display composite");
@@ -160,6 +173,9 @@ function verify(logic) {
     assert.equal(refusedWake.available, false, "A denied Bluetooth write is unavailable");
     assert.equal(refusedWake.action, undefined, "A denied Bluetooth write cannot offer root setup as a fix");
     assert.ok(refusedWake.hint.length > 0, "A denied Bluetooth write gives its reason");
+    assert.match(logic.wakeSourcesValue({ state: "unknown" }, { state: "ready" }).hint, /USB.*Plugins/);
+    for (const reason of ["read-failed", "read-invalid", "write-failed"])
+        assert.match(logic.wakeSourcesValue({ state: "ready" }, { state: "failed", reason }).hint, /Bluetooth.*paired/);
     assert.equal(logic.wakeSourcesValue({ state: "ready" }, { state: "ready" }).tone, "ok", "USB and Bluetooth converge to ready");
     assert.equal(logic.batteryPresent(device()), true, "a present laptop battery is present");
     assert.equal(logic.batteryPresent(device({ isPresent: false })), false, "an absent battery is not present");
@@ -581,6 +597,8 @@ function verifyMenu(logic) {
         assert.ok(typeof notice.title === "string" && notice.title.length > 0 && typeof notice.message === "string" && notice.message.length > 0, "actionFailurePayload: a notice has its text: " + id);
     }
     assert.equal(new Set(Object.values(notices)).size, 3, "actionFailurePayload: each kind has its own message");
+    assert.match(notices.unavailable, /power menu.*available/i);
+    assert.match(notices.failed, /why.*try again/i);
     assert.throws(() => logic.actionFailurePayload("reboot", "argv=[] exit=1 stderr=\"reason=busy\""), "actionFailurePayload: a log line is no kind");
 
     // Each row is [event, ...arguments]; a press carries its own time
@@ -691,6 +709,88 @@ function verifyChargeService(source) {
     }
 }
 const service = fs.readFileSync(path.join(path.dirname(file), "Service.qml"), "utf8");
+function verifyProfileService(source) {
+    const profiles = ["power-saver", "balanced", "performance"];
+    const reply = active => "({'ActiveProfile': <'" + active + "'>, 'Profiles': <[" +
+        profiles.map(name => "{'Profile': <'" + name + "'>}").join(", ") + "]>},)";
+    const scope = {
+        Logic: load(file), profileWanted: "", profileReadStale: false,
+        failedProfile: "", profileWriting: "",
+        profileReader: { running: false }, profileReaderOut: { text: "" },
+        profileWriter: { running: false }, profilesBus: [], profilesInterface: "profiles",
+        console: { warn() {} }, battery: {}, chargeLimit: {}, stayAwakeOn: false,
+        wakeStep: null, systemBattery: null
+    };
+    scope.profile = scope.Logic.profileView(reply("balanced"));
+    assert.equal(scope.Logic.profileView(reply("performance")).active, "performance");
+    scope.root = scope;
+    vm.createContext(scope);
+    for (const method of ["writeProfile", "readProfiles"]) {
+        const match = source.match(new RegExp("    function " + method + "\\([^]*?\\n    }"));
+        vm.runInContext(match[0], scope);
+    }
+    function completed(id, code) {
+        const callback = source.match(new RegExp("id: " + id + "[^]*?onExited: (code => \\{[^]*?\\n        })"));
+        scope[id].running = false;
+        vm.runInContext("(" + callback[1] + ")(" + code + ")", scope);
+    }
+    function read(active, code = 0) {
+        assert.equal(scope.profileReader.running, true, "the service requested a read");
+        scope.profileReaderOut.text = reply(active);
+        completed("profileReader", code);
+    }
+    const view = source.match(/readonly property var view: (\([^]*?\}\))/)[1];
+    const problem = () => vm.runInContext(view, scope).profileProblem;
+    const failed = "VGS could not change the power profile. It could not tell why. Check the active profile and try again.";
+    scope.writeProfile("performance");
+    completed("profileWriter", 1);
+    assert.equal(problem(), failed, "a failed write is visible before readback");
+    read("balanced");
+    assert.equal(problem(), failed, "a different active profile keeps the problem");
+    scope.readProfiles();
+    read("performance");
+    assert.equal(scope.profile.active, "performance");
+    assert.equal(scope.failedProfile, "");
+    assert.equal(problem(), "", "a matching actual reading clears the problem");
+    scope.writeProfile("balanced");
+    completed("profileWriter", 1);
+    read("balanced", 1);
+    assert.equal(problem(), failed, "the unavailable fallback is not actual Balanced");
+    scope.readProfiles();
+    read("power-saver");
+    scope.writeProfile("performance");
+    assert.equal(problem(), "", "a new choice clears the old refusal");
+    scope.writeProfile("power-saver");
+    scope.writeProfile("balanced");
+    completed("profileWriter", 1);
+    assert.equal(problem(), "", "a superseded failure stays hidden");
+    assert.equal(scope.profileWriter.command.at(-1), "<'balanced'>", "only the newest queued choice runs");
+    completed("profileWriter", 1);
+    assert.equal(problem(), failed, "the newest write failed");
+    read("balanced");
+    assert.equal(problem(), failed, "a read started before the latest failure cannot clear it");
+    read("performance");
+    assert.equal(problem(), failed, "the fresh read still differs");
+    scope.readProfiles();
+    read("balanced");
+    assert.equal(problem(), "", "a later match clears the latest failure");
+    scope.writeProfile("power-saver");
+    completed("profileWriter", 1);
+    assert.equal(problem(), failed, "the optimistic mark cannot clear the refusal");
+    scope.writeProfile("performance");
+    assert.equal(problem(), "", "a retry clears the refusal even before its read returns");
+    completed("profileWriter", 0);
+    read("power-saver");
+    assert.equal(problem(), "", "the earlier read cannot revive a cleared failure");
+    scope.writeProfile("balanced");
+    scope.writeProfile("balanced");
+    completed("profileWriter", 1);
+    assert.equal(problem(), "", "a queued repeat supersedes even the same profile's failure");
+    completed("profileWriter", 0);
+    read("balanced");
+    assert.equal(problem(), "", "the successful queued repeat has no refusal");
+}
+verifyProfileService(service);
 verifyChargeService(service);
 const chargeNeedle = "        readChargeLimits();\n    }\n\n    function applySourceProfile()";
 assert.equal(service.split(chargeNeedle).length, 2, "charge readback control replaces one completion");
@@ -869,7 +969,7 @@ const CONTROLS = [
     ["switch user needs a seat path", "if (/^(\\/[A-Za-z0-9_]+)+$/.test(String(seatPath)))", "if (true)"],
     ["switch user needs CanSwitch true", "if (judge === \"true\") return code === 0 && /^\\(<true>,\\)\\s*$/.test(String(text));", "if (judge === \"true\") return code === 0;"],
     ["a pass with no answer is failed", "if (!answered) return { state: \"failed\", offered: [] };", "if (false) return { state: \"failed\", offered: [] };"],
-    ["each failure kind has its own message", "unavailable: \"This computer cannot do that now.\",", "unavailable: \"Another power action is still running. Wait for it to finish.\","],
+    ["each failure kind has its own message", "unavailable: \"This action is unavailable. Open the power menu to see what is available.\",", "unavailable: \"Another power action is still running. Wait for it to finish.\","],
     ["an unknown failure kind is refused", "if (!hasOwn(messages, kind)) throw", "if (false) throw"],
     ["the menu offers only allowed actions", "return allowed[action.id] === true; })\n        .map(function (action) { return action.id; })", "return true; })\n        .map(function (action) { return action.id; })"],
     ["sleep capability needs yes", "return code === 0 && /^\\('yes',\\)\\s*$/.test(String(text));", "return code === 0;"],

@@ -51,7 +51,7 @@ FocusScope {
     property bool leased: false
     // The line a refused request left, "" for none.
     property string localProblem: ""
-    property string saveProblem: ""
+    property var failedSave: null
     // Whether the sign-out confirmation shows.
     property bool signingOut: false
     // The row whose address the last copy took, which reads Copied while
@@ -137,7 +137,7 @@ FocusScope {
     Component.onDestruction: close()
 
     function answered(reply) {
-        localProblem = Logic.replyText(reply);
+        localProblem = Logic.replyText(reply, setupAction?.label);
         if (reply !== "ok" && reply !== "busy") console.warn("tailscale: " + reply);
         return reply;
     }
@@ -146,7 +146,7 @@ FocusScope {
     }
     function runSetup() {
         const reply = shell.status.act("setup");
-        localProblem = reply === "ok" ? "" : "VGS could not open the setup step.";
+        localProblem = reply === "busy" ? Logic.replyText(reply) : Reply.line(reply);
         if (reply !== "ok") console.warn("tailscale: setup " + reply);
         return reply;
     }
@@ -174,8 +174,16 @@ FocusScope {
     // Stars network device KEY, or clears its star.
     function star(key) {
         const reply = shell.configure.set("starred", Logic.starToggled(starred, key));
-        localProblem = Reply.line(reply);
+        failedSave = Reply.saveRefusal("starred", reply);
+        localProblem = "";
         if (reply !== "ok") console.warn("tailscale: star " + reply);
+    }
+    function openSettingsFile() {
+        const save = failedSave;
+        if (!save?.action) return;
+        Reply.openSettingsFile(shell.surfaces, save, result => {
+            if (root.failedSave === save) root.failedSave = result;
+        });
     }
     // Opens the user's terminal on ssh to network device KEY. A refusal,
     // and a launcher that found no terminal, leave the problem line.
@@ -303,13 +311,13 @@ FocusScope {
                     case "checking": return "Checking connection"
                     case "waiting": return "Sign in through your browser to continue."
                     case "running":
-                        if (root.second.vpn === "holding") return "The VPN is down. Traffic is blocked."
+                        if (root.second.vpn === "holding") return "The VPN is down. Traffic is blocked. Reconnect the VPN to use the second network."
                         if (root.second.vpn === "unknown") return "Check the kill switch of the VPN first."
                         return root.second.network + (root.second.vpn === "passing" ? " · Kill switch on" : " · Connected");
                     case "blocked": return "Check the kill switch of the VPN first."
-                    case "browser": return "Could not open the sign-in page."
+                    case "browser": return "Could not open the sign-in page. Choose Connect second network to try again."
                     case "removed": return "Signed out."
-                    case "failed": return "Could not check the second network."
+                    case "failed": return "Could not check the second network. Choose Connect second network to try again."
                     case "unconfirmed": return ""
                     default: return "Use a terminal on another Tailscale network, while this one stays connected.";
                     }
@@ -327,7 +335,7 @@ FocusScope {
                 width: parent.width
                 visible: root.second.terminalFailed === true
                 tone: "warning"
-                text: "Could not open the terminal."
+                text: Logic.terminalProblem(root.second.rows)
             }
             RowAction {
                 visible: root.second.state !== "checking" && root.second.state !== "running"
@@ -513,6 +521,15 @@ FocusScope {
             visible: root.expanded && root.tailscale.state !== "missing" && root.tailscale.state !== "unavailable"
             text: root.tailscale.text
             wrapMode: Text.Wrap
+        }
+        Callout {
+            objectName: "tailscale-star-problem"
+            width: parent.width
+            visible: root.failedSave?.key === "starred"
+            tone: "danger"
+            text: visible ? root.failedSave.message : ""
+            linkText: visible ? root.failedSave.action : ""
+            onActivated: root.openSettingsFile()
         }
         Callout {
             objectName: "tailscale-problem"
@@ -841,7 +858,10 @@ FocusScope {
                 Field {
                     width: parent.width
                     label: "Delay"
-                    error: root.saveProblem
+                    hint: root.failedSave?.key === "pollSeconds" ? root.failedSave.message : ""
+                    hintTone: "warning"
+                    hintLink: root.failedSave?.key === "pollSeconds" ? root.failedSave.action : ""
+                    onHintLinkActivated: root.openSettingsFile()
                     info: "The icon in the bar shows a change after this time at the latest"
                     inline: true
 
@@ -851,7 +871,7 @@ FocusScope {
                         currentIndex: root.shell === null ? 1 : root.pollChoices.indexOf(root.shell.settings.pollSeconds)
                         onActivated: index => {
                             const reply = root.shell.configure.set("pollSeconds", root.pollChoices[index]);
-                            root.saveProblem = Reply.line(reply);
+                            root.failedSave = Reply.saveRefusal("pollSeconds", reply);
                         }
                     }
                 }

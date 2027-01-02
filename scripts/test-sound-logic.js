@@ -294,6 +294,21 @@ function verify(logic) {
     for (const [label, reply, want] of replies)
         assert.equal(logic.replyFailed(reply), want, "replyFailed: " + label);
 
+    assert.equal(logic.controlProblem("input", "ok"), "");
+    assert.match(logic.controlProblem("input", "refused: input=unavailable"), /microphone.*another/i);
+    assert.match(logic.controlProblem("input", "unknown: private"), /microphone.*another/i);
+    assert.match(logic.controlProblem("output", "unknown: private"), /output.*another/i);
+    assert.match(logic.controlProblem("output", "refused: sound=unavailable"), /PipeWire/);
+    assert.match(logic.controlProblem("pactl", "refused: notices=full limit=4"), /Close.*notice/);
+    assert.equal(logic.controlProblem("pactl", "satisfied"), "");
+    assert.equal(logic.controlProblem("pactl", "ok"), "");
+    assert.match(logic.controlProblem("input", "error: private"), /why.*try again/i);
+    assert.doesNotMatch(logic.controlProblem("output", "unknown: private"), /private/);
+    for (const [availability, visible] of hintStates)
+        assert.equal(Boolean(logic.inputHint(availability)), visible);
+    assert.match(logic.inputHint("unreadable"), /microphones.*Open.*Input.*again/);
+    assert.equal(logic.inputHint("unreadable", true), "", "Playing apps already offers Install pactl");
+
     same(logic.osdView("output", 0.45, false), { icon: "volume-1", level: 0.45, text: "45%" }, "osdView: output");
     same(logic.osdView("output", 0.45, true), { icon: "volume-x", level: 0, text: "Muted" }, "osdView: muted output");
     same(logic.osdView("input", 0.8, false), { icon: "mic", level: 0.8, text: "80%" }, "osdView: input");

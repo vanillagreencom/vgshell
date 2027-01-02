@@ -152,6 +152,12 @@ Item {
         return found === undefined ? "" : found.state;
     }
 
+    function failureMessage(kind) {
+        const action = kind === "access-denied" && Logic.stepOffered(stepState("tailscale-operator")) ? "allow"
+            : kind === "service-off" && Logic.stepOffered(stepState("service-tailscaled")) ? "enable" : "";
+        return Logic.failureText(kind, shell.manifest?.status.setup.actions[action]?.label);
+    }
+
     function publish() {
         if (shell === null) return;
         const writes = Logic.statusWrites(connection, setup, published, connectFilter.devices, snapshot.exitNodes, inbound)
@@ -201,7 +207,7 @@ Item {
         });
         if (reply !== "ok") {
             console.warn("tailscale: setup " + reply);
-            problem = "VGS could not check Tailscale access.";
+            problem = "VGS could not check Tailscale access. Reopen Tailscale to check again.";
         }
         if (!readable) return "ok";
         runPoll("refresh");
@@ -521,7 +527,8 @@ Item {
                 const selected = read.fault === "" && read.rows.some(row => row.id === verifying && row.current);
                 root.pendingProfile = "";
                 if (!selected) {
-                    root.problem = "Tailscale could not select this account.";
+                    root.problem = read.fault === "" ? "Tailscale could not select this account. Check the accounts and try again."
+                        : "VGS could not confirm which account is active. Reopen Tailscale to check again.";
                     root.finishAction();
                 } else if (root.action === "sign-in") {
                     // up authenticates the selected profile and refuses a
@@ -604,7 +611,7 @@ Item {
                 root.finishAction();
             });
             if (reply !== "ok") {
-                problem = reply === "busy" ? Logic.replyText(reply) : "VGS could not open the account setup window.";
+                problem = reply === "busy" ? Logic.replyText(reply) : "VGS could not open the account setup window. Choose Add account to try again.";
                 finishAction();
             }
             return reply;
@@ -649,7 +656,7 @@ Item {
             if (code !== 0) {
                 const kind = code === -1 ? "timeout" : Logic.failureKind(actionErrors.text);
                 console.warn("tailscale: " + root.action + " failed kind=" + kind + " " + actionErrors.text.trim());
-                root.problem = Logic.failureText(kind);
+                root.problem = root.failureMessage(kind);
             }
             root.finishAction();
         }
@@ -777,7 +784,8 @@ Item {
             if (!signIn.ended && root.login === "opening") {
                 if (root.codeOf(completion) === 0) root.login = "opened";
                 else {
-                    root.problem = completion === null ? "VGS could not start the browser tool." : "The browser tool could not open the sign-in page.";
+                    root.problem = completion === null ? "VGS could not start the browser tool. Check your default browser and sign in again."
+                        : "The browser tool could not open the sign-in page. Check your default browser and sign in again.";
                     root.endLogin();
                 }
             }
@@ -810,7 +818,7 @@ Item {
             if (!ended && code !== 0) {
                 const kind = code === -1 ? "timeout" : Logic.failureKind(root.loginSaid);
                 console.warn("tailscale: login failed kind=" + kind + " " + root.loginSaid.trim());
-                root.problem = Logic.failureText(kind);
+                root.problem = root.failureMessage(kind);
                 root.endLogin();
             }
             root.finishLogin();

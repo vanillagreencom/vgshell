@@ -9,7 +9,7 @@ vgs_tui_header "Dictation settings" "These are the settings of voxtype, the dict
 source "${VGS_TUI_LIB%/*}/voxtype.sh"
 vgs_voxtype_require
 if [[ -L $config_file ]]; then
-  vgs_tui_warn "Your voxtype config is a symlink. The configure screen can replace it."
+  vgs_tui_warn "Your voxtype settings file is a link. Changes can affect the file it points to."
   status=0
   vgs_tui_confirm "Continue?" || status=$?
   case "$status" in

@@ -583,17 +583,41 @@ function verify(logic) {
   assert.throws(() => logic.accessKey(noAccess("usb")), /backend "usb"/);
   const listTexts = [
     ["pending", 0, "Checking your displays…"], ["ready", 0, "No display with brightness control"], ["ready", 2, ""],
-    ["failed", 0, "Displays could not be read."], ["failed", 2, "Displays could not be read again, so these may be out of date."]
+    ["failed", 0, "VGS could not check display brightness. Open Plugins to check again."],
+    ["failed", 2, "VGS could not check display brightness again. These levels may be out of date. Open Plugins to check again."]
   ];
   for (const [state, count, want] of listTexts) assert.equal(logic.listText(state, count), want, `listText(${state}, ${count})`);
   assert.throws(() => logic.listText("gone", 0), /list state "gone"/);
   const savedTexts = [
     [null, "You matched these displays to their connections yourself. Not all of them have to be connected now."],
-    ["refused: assignments=unwritten error=3", "Your choice could not be saved and will be lost when VGS restarts."],
-    ["refused: assignments=unparsed", "The saved choices could not be read. Your next choice replaces them."]
+    ["refused: assignments=unwritten error=3", "VGS could not save your choice in assignments.json. It will be lost when VGS restarts. Check that VGS can write to the file, then choose again."],
+    ["refused: assignments=unparsed", "VGS could not read the saved choices in assignments.json. Check the file before choosing again. Your next choice replaces them."]
   ];
   for (const [error, want] of savedTexts) assert.equal(logic.savedChoicesText(error), want, "savedChoicesText: " + error);
   assert.equal(logic.stateText("no-access"), "Needs your permission");
+  assert.match(logic.stateText("no-answer"), /respond.*connection/);
+  assert.match(logic.stateText("error"), /read.*check again/);
+  assert.match(logic.stepState({ state: "unknown" }, texts).hint, /open Settings/);
+  assert.match(logic.outputReadProblem(true), /again automatically/);
+  assert.match(logic.outputReadProblem(false), /support.*reopen/i);
+  assert.match(logic.greeterLayoutState(true, false, false).text, /login screen layout.*Plugins/);
+  assert.equal(logic.replyText("ok"), "");
+  assert.equal(logic.replyText("refused: assign=device reason=no-choice"), "This choice has already been removed.");
+  assert.match(logic.replyText("refused: assign=device output=DP-1 reason=taken"), /already.*another/);
+  assert.match(logic.replyText("refused: assign=device output=DP-1 reason=absent"), /connection.*another/);
+  assert.match(logic.replyText("refused: assign=device reason=absent"), /display.*connection/);
+  assert.match(logic.replyText("refused: assign=device reason=unlisted"), /list.*check again/);
+  assert.match(logic.replyText("refused: set=device reason=not-ready"), /brightness.*check again/i);
+  assert.match(logic.replyText("refused: monitors.layout=gap"), /gap.*move/i);
+  assert.match(logic.replyText("refused: monitors.layout=overlap a=X b=Y"), /overlap.*move/i);
+  assert.match(logic.replyText("refused: monitors=unread"), /again automatically/);
+  assert.match(logic.replyText("refused: monitors-trial=active"), /Keep.*Revert/);
+  assert.match(logic.replyText("refused: monitors-token=claimed"), /could not keep.*check/i);
+  assert.match(logic.replyText("refused: monitors.HDMI-A-1.mirror=target-off target=DP-1"), /off.*another/);
+  assert.match(logic.replyText("refused: dispatch-queue=full limit=4 request=monitor"), /busy.*try again/i);
+  assert.match(logic.replyText("refused: monitors.DP-1 support=unread"), /checking.*try again/);
+  assert.match(logic.replyText("error: private"), /why.*try again/i);
+  assert.doesNotMatch(logic.replyText("error: private"), /private/);
   assert.equal(logic.clampPercent(0), 1);
   assert.equal(logic.clampPercent(NaN), null);
 }
@@ -629,7 +653,7 @@ const CONTROLS = [
   ["a screen a user's choice lit is no choice", "if (!d.assigned) d.outputs.forEach(", "if (true) d.outputs.forEach("],
   ["a user-placed display takes no Screen choice", "return display.outputs.length === 0 || display.assigned;", "return display.outputs.length === 0;"],
   ["keysTarget all ignores the focused output's order", "return panelOrder(displays, focused).filter(", "return displays.filter("],
-  ["a failed list with items says nothing", "\"Displays could not be read again, so these may be out of date.\"", "\"\""],
+  ["a failed list with items says nothing", "\"VGS could not check display brightness again. These levels may be out of date. Open Plugins to check again.\"", "\"\""],
   ["a failed write reads as an unread file", "if (error.indexOf(\"refused: assignments=unwritten \") === 0)", "if (false)"],
   ["the list judge takes an unknown backend", "if (BACKENDS.indexOf(d.backend) === -1) return bad(\"backend\");", "if (false) return bad(\"backend\");"],
   ["the list judge takes an empty label", "if (typeof d.label !== \"string\" || d.label === \"\") return", "if (typeof d.label !== \"string\") return"],

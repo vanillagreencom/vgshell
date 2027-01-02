@@ -170,7 +170,7 @@ Item {
         const choices = [{ value: zone, label: zone }, { value: "automatic", label: "Automatic" }];
         for (const name of zones)
             if (name !== zone) choices.push({ value: name, label: name });
-        if (!report("timeZones", choices)) reportProblem("Clock could not show the time zones.");
+        if (!report("timeZones", choices)) reportProblem("Clock could not show the time zones. Restart VGS to try again.");
     }
 
     // All commands share one child. A newer selection or link change can
@@ -208,7 +208,7 @@ Item {
         if (!authoritative) {
             finishReadFailure();
         } else if (zones.indexOf(zone) === -1) {
-            finish("That time zone is unavailable.");
+            finish("That time zone is unavailable." + zoneChoiceHint());
         } else if (zone === confirmed) {
             finish("");
         } else {
@@ -235,6 +235,10 @@ Item {
         reportProblem(message);
     }
 
+    function zoneChoiceHint() {
+        return zones.length > 0 && confirmed !== "" ? " Choose a city in Time zone." : " Reopen Clock settings to try again.";
+    }
+
     function locateResult(code, text) {
         if (activeGeneration !== generation || !automatic) {
             targetZone = "";
@@ -245,14 +249,19 @@ Item {
             return;
         }
         const reasons = {
-            map: "[Install the time zone map](page:vgs.clock/Settings/tool:libKF6I18nLocaleData.so.6) to use Automatic.",
             scan: "Clock could not read nearby Wi-Fi access points from NetworkManager.",
             wifi: "Clock needs nearby Wi-Fi access points.",
             offline: "Clock could not reach BeaconDB.",
             unknown: "BeaconDB could not locate nearby Wi-Fi access points.",
             ambiguous: "Clock could not determine the time zone precisely."
         };
-        finish(code === 1 && Object.prototype.hasOwnProperty.call(reasons, text) ? reasons[text] : "Clock could not find your location.");
+        if (code === 1 && text === "map") {
+            finish("[Install the time zone map](page:vgs.clock/Settings/tool:libKF6I18nLocaleData.so.6) to use Automatic.");
+            return;
+        }
+        const message = code === 1 && Object.prototype.hasOwnProperty.call(reasons, text)
+            ? reasons[text] : "Clock could not find your location. It could not tell why.";
+        finish(message + zoneChoiceHint());
     }
 
     function result(step, code, text, errors) {
@@ -261,16 +270,18 @@ Item {
             if (code === 0 && names.every(name => /^[A-Za-z0-9_+.-]+(\/[A-Za-z0-9_+.-]+)*$/.test(name) && !name.startsWith("-") && name !== "automatic")) {
                 zones = names;
                 readPending = true;
-            } else failedRead("Clock could not list the system time zones.");
+            } else failedRead("Clock could not list the system time zones. Reopen Clock settings to try again.");
         } else if (step === "locate") {
             locateResult(code, text);
         } else if (step === "set") {
             writeFailure = code === 0 ? "" : /permission denied|access denied|authentication|not authorized|operation not permitted/i.test(errors)
-                ? "Permission denied." : "Clock could not change the time zone.";
+                ? "The system denied permission to change the time zone. Ask an administrator to change it."
+                : "Clock could not change the time zone. It could not tell why. Try again.";
             readSystemZone("verify");
         } else if (step === "read" || step === "verify") {
             if (code !== 0 || zones.indexOf(text) === -1) {
-                failedRead("Clock could not confirm the system time zone.");
+                failedRead(step === "verify" ? "Clock could not confirm the change. Reopen Clock settings to check the current time zone."
+                    : "Clock could not read the system time zone. Reopen Clock settings to try again.");
                 if (step === "verify") finishReadFailure();
                 return;
             }
@@ -278,7 +289,7 @@ Item {
             authoritative = true;
             publishZone(text);
             if (step === "verify") {
-                finish(writeFailure !== "" ? writeFailure : text === targetZone ? "" : "The system kept a different time zone.");
+                finish(writeFailure !== "" ? writeFailure : text === targetZone ? "" : "The system kept a different time zone. Try again.");
             }
         }
     }

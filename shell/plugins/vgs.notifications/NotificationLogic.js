@@ -1370,17 +1370,19 @@ function openNotice(reason) {
     case "undeclared":
         return { title: "The file did not open", message: "VGS cannot open notification files. Reinstall VGS to restore this feature.", tone: "danger", icon: "file-x" };
     case "args":
-        return { title: "The file did not open", message: "VGS could not use the file path in this notification.", tone: "danger", icon: "file-x" };
+        return { title: "The file did not open", message: "VGS could not use the file path in this notification. Look for the file in the app that sent it.", tone: "danger", icon: "file-x" };
     case "missing":
-        return { title: "The file did not open", message: "This file is no longer on this computer.", tone: "danger", icon: "file-x" };
+        return { title: "The file did not open", message: "This file is no longer on this computer. Check its folder for a new name.", tone: "danger", icon: "file-x" };
     case "not-a-folder":
-        return { title: "The folder did not open", message: "This folder is no longer on this computer.", tone: "danger", icon: "file-x" };
+        return { title: "The folder did not open", message: "VGS could not find a folder at this location. Check the path in your file manager.", tone: "danger", icon: "file-x" };
+    case "not-a-file":
+        return { title: "The file did not open", message: "This path does not name a file or folder. Look for the file in the app that sent the notification.", tone: "danger", icon: "file-x" };
     case "unreadable":
-        return { title: "The file did not open", message: "VGS could not read this file.", tone: "danger", icon: "file-x" };
+        return { title: "The file did not open", message: "VGS could not read this file. Check its permissions and try again.", tone: "danger", icon: "file-x" };
     case "program":
         return { title: "The file did not open", message: "VGS does not run programs from a notification.", tone: "danger", icon: "file-x" };
     default:
-        return { title: "The file did not open", message: "Try this notification again.", tone: "danger", icon: "file-x" };
+        return { title: "The file did not open", message: "VGS could not tell why. Try this notification again.", tone: "danger", icon: "file-x" };
     }
 }
 

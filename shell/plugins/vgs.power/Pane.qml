@@ -3,6 +3,7 @@ import QtQuick.Templates as T
 import Quickshell
 import qs.Commons
 import qs.Ui
+import "PowerLogic.js" as Logic
 
 // Power draws each idle stage in the core's order. The borrowed editors
 // keep their owners' identity and seconds, including the lock snapshot.
@@ -128,13 +129,13 @@ FocusScope {
 
     function installProfiles() {
         const reply = shell.requirements.offer([profilesService]);
-        problem = reply === "ok" || reply === "satisfied" ? "" : "VGS could not open the setup for power profiles.";
+        problem = Logic.setupProblem(reply, "power profiles");
         if (problem !== "") console.warn("power pane: requirements " + reply);
     }
 
     function allowDiskSleep() {
         const reply = shell.ipc.call("disk-sleep", "");
-        problem = reply === "ok" || reply === "satisfied" ? "" : "VGS could not open the setup for disk sleep.";
+        problem = Logic.setupProblem(reply, "disk sleep");
         if (problem !== "") console.warn("power pane: disk sleep " + reply);
     }
 
@@ -280,7 +281,7 @@ FocusScope {
                         label: modelData.label
                         path: modelData.path
                         hyprland: ({ values: {}, userValues: [], overridden: modelData.state === "disabled" ? [modelData.path] : [] })
-                        warning: modelData.state === "unreadable" ? "Could not check" : wakeInput.messageText(wakeInput.messageKind)
+                        warning: modelData.state === "unreadable" ? "VGS could not check this setting. Reload Hyprland to check again." : wakeInput.messageText(wakeInput.messageKind)
                         onOpenHyprlandConfig: root.openHyprlandConfig()
                         tag: modelData.state === "disabled" ? "Disabled" : ""
                         tagTone: "warning"

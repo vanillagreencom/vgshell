@@ -789,6 +789,7 @@ voice_config_written "the row's rewritten config"
 touch -- "$voice_feedback_refused"
 expect "a choice voxtype refuses to write is taken" ok voice_feedback_choose own
 expect_poll "a refused write keeps voxtype's value and names the write" '["","write"]' voice_feedback_state
+expect_poll "the refused write offers another try in Sounds" '"VGS could not change the voxtype settings. Try again in Sounds."' voice_sound_row warning
 expect "a refused write was asked once and restarts nothing" "2 true 0" voice_feedback_calls
 rm -f -- "${voice_feedback_refused:?}"
 # A restart the core refuses, as during a recording: the value is written,
@@ -1387,6 +1388,14 @@ settings_page_close vgs.voice
 settings_page_open vgs.voice
 expect_poll "an installed tool leaves Needs attention" '[]' voice_tools_rows
 expect_poll "dictation offers Set up alone" "$voice_setup_needed" voice_setup_section
+touch -- "$sandbox/voxtype-engine-missing"
+expect "Voice rereads the unavailable engine" ok ipc smoke invokeInstance service vgs.voice restartDaemon ""
+expect_poll "the unavailable engine offers the picker" model voice_setup_offered
+expect_poll "Choose model is the only correction for the unavailable engine" '{"kind": "todo", "chips": [], "buttons": [["Choose model", true]]}' voice_setup_section
+rm -f -- "$sandbox/voxtype-engine-missing"
+expect "Voice rereads the available engine" ok ipc smoke invokeInstance service vgs.voice restartDaemon ""
+expect_poll "the missing model alone offers Set up" setup voice_setup_offered
+expect_poll "Set up returns after the engine is available" "$voice_setup_needed" voice_setup_section
 expect "its row draws the service's one setup line for the missing model" '{"action": "setup", "lines": 1, "drawn": true}' voice_setup_lines
 voice_setup_changed="$(voice_setup_value_changed)" || fail "control: the service's Setup value is unreadable"
 expect "control: a drawn line that differs from the service value reads undrawn" '{"action": "setup", "lines": 1, "drawn": false}' voice_setup_lines "$voice_setup_changed"

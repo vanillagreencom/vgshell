@@ -105,7 +105,7 @@ NOTICE_GLIB_LIBRARY = "libglib-2.0.so.0"
 # init_tesseract diagnostic; the stand-in pins that upstream example.
 OCR_FAILURES = (
     (re.compile(r"Failed loading language '([^']*)'"), "language-data-unavailable",
-     "Text recognition data for {0} is missing or cannot be read. Text capture is unavailable."),
+     "Text recognition data for {0} is missing or cannot be read. Check Text languages in Capture settings and install the missing data."),
 )
 # Tesseract's -l: language codes joined by +, such as eng+deu or chi_sim.
 LANGUAGES = re.compile(r"[A-Za-z_]+(\+[A-Za-z_]+)*")
@@ -188,10 +188,9 @@ class Capture:
         except subprocess.TimeoutExpired:
             child.kill()
             child.communicate()
-            raise CaptureFailure("timeout", f"{argv[0]} exceeded its time limit") from None
+            raise CaptureFailure("timeout", f"{argv[0]} did not finish in time. Try again.") from None
         if child.returncode:
-            detail = (stderr or b"").decode(errors="replace").strip()
-            raise RuntimeError(f"{argv[0]} exited {child.returncode}: {detail}")
+            raise CaptureFailure("tool", f"{argv[0]} failed. VGS could not tell why. Try again.")
         return stdout
 
     def release(self):
@@ -289,7 +288,7 @@ class Capture:
             picked = None
             if snapshot is not None:
                 if not snapshot["outputs"]:
-                    raise CaptureFailure("no-targets", "No enabled displays are available")
+                    raise CaptureFailure("no-targets", "No displays are on. Turn on a display and try again.")
                 if request is not None:
                     request["windows"] = snapshot["windows"]
                     request["outputs"] = output_rectangles(snapshot["outputs"])
@@ -327,7 +326,7 @@ class Capture:
                 # slurp offers each output itself.
                 args += ["-o"]
             if mode in ("window", "display") and not boxes:
-                raise CaptureFailure("no-targets", "No capture targets are available")
+                raise CaptureFailure("no-targets", "There is nothing to select. Choose Area or open a window and try again.")
         return args, boxes, mode
 
     def choose(self, request, args, boxes, mode):
@@ -339,7 +338,7 @@ class Capture:
                 choices = boxes
                 target = next((r for r in choices if r["x"] <= x < r["x"] + r["width"] and r["y"] <= y < r["y"] + r["height"]), None)
                 if target is None:
-                    raise RuntimeError("There is no window or display at that point")
+                    raise CaptureFailure("selection", "There is no window or display at that point. Choose another area.")
                 picked = rectangle_geometry(target), tuple(str(target[k]) for k in ("x", "y", "width", "height"))
         return picked
 
@@ -363,14 +362,18 @@ class Capture:
         while True:
             line = self.read_control(max(0, deadline - time.monotonic()))
             if line is None:
-                raise CaptureFailure("timeout", "The screen freeze did not show")
+                raise CaptureFailure("timeout", "The frozen screen did not appear in time. Try again.")
             if line in ("", "cancel"):
                 return None
             if line.startswith("frozen "):
                 return json.loads(line.removeprefix("frozen "))
             if line.startswith("freeze-refused "):
-                raise RuntimeError("The screen freeze was refused: " + line.removeprefix("freeze-refused "))
-            raise RuntimeError(f"Unexpected freeze answer: {line}")
+                if line == "freeze-refused Window information could not be read":
+                    raise CaptureFailure("freeze", "VGS could not read the window list. Try again.")
+                if line.startswith("freeze-refused refused: freeze=busy holder="):
+                    raise CaptureFailure("freeze", "The screen is already frozen. Wait for the other operation to finish and try again.")
+                raise CaptureFailure("freeze", "VGS could not freeze the screen. Try again.")
+            raise CaptureFailure("freeze", "The screen freeze returned an unexpected answer. Try again.")
 
     def pick(self, argv, boxes=None):
         if boxes is None:
@@ -393,11 +396,11 @@ class Capture:
         # A cancel read as slurp answers wins over the geometry it printed.
         if cancelled or child.returncode or not geometry:
             if not cancelled and err and err != SELECTION_CANCELLED:
-                raise RuntimeError("slurp: " + err.decode(errors="replace"))
+                raise CaptureFailure("selection", "The area selector failed. VGS could not tell why. Try again.")
             return None
         match = re.fullmatch(r"(-?\d+),(-?\d+) ([1-9]\d*)x([1-9]\d*)", geometry)
         if match is None:
-            raise RuntimeError("slurp returned invalid geometry")
+            raise CaptureFailure("selection", "The area selector returned an invalid size. Select the area again.")
         return geometry, match.groups()
 
     def crop(self, picked, path):
@@ -408,22 +411,28 @@ class Capture:
         while True:
             line = self.read_control(max(0, deadline - time.monotonic()))
             if line is None:
-                raise CaptureFailure("timeout", "The frozen screen was not written")
+                raise CaptureFailure("timeout", "The selected area was not saved in time. Try again.")
             if line in ("", "cancel"):
                 raise CaptureCancelled()
             if line == "cropped":
                 return
             if line.startswith("crop-failed "):
-                raise RuntimeError("The frozen selection could not be written: " + line.removeprefix("crop-failed "))
-            raise RuntimeError(f"Unexpected crop answer: {line}")
+                if line in ("crop-failed unheld", "crop-failed not-ready"):
+                    raise CaptureFailure("crop", "The frozen screen is no longer available. Select the area again.")
+                if line == "crop-failed busy":
+                    raise CaptureFailure("crop", "Another capture is still running. Wait for it to finish and try again.")
+                if line == "crop-failed geometry":
+                    raise CaptureFailure("crop", "The selection has an invalid size. Select the area again.")
+                raise CaptureFailure("crop", "VGS could not save the selected area. Try again.")
+            raise CaptureFailure("crop", "The screen capture returned an unexpected answer. Try again.")
 
     def screenshot(self, request):
         delay = request.get("delay", 0)
         if type(delay) is not int or not 0 <= delay <= 60:
-            raise CaptureFailure("invalid-delay", "Invalid screenshot delay")
+            raise CaptureFailure("invalid-delay", "The screenshot delay is invalid. Choose a delay in Capture and try again.")
         processing = request.get("processing", "save-copy")
         if processing not in ("save-copy", "copy", "save"):
-            raise CaptureFailure("invalid-processing", "Invalid screenshot processing choice")
+            raise CaptureFailure("invalid-processing", "The screenshot option is invalid. Choose how to save or copy the screenshot and try again.")
         if delay:
             if not self.countdown(delay):
                 emit("cancelled")
@@ -440,7 +449,7 @@ class Capture:
             if request["action"] == "screenshot-all":
                 outputs = request.get("outputs", [])
                 if not outputs:
-                    raise CaptureFailure("no-targets", "No enabled displays are available")
+                    raise CaptureFailure("no-targets", "No displays are on. Turn on a display and try again.")
                 left = min(r["x"] for r in outputs)
                 top = min(r["y"] for r in outputs)
                 right = max(r["x"] + r["width"] for r in outputs)
@@ -473,7 +482,7 @@ class Capture:
                     return False
                 if line == "countdown-hidden":
                     return True
-        raise CaptureFailure("timeout", "The screenshot countdown did not close")
+        raise CaptureFailure("timeout", "The screenshot countdown did not close. Try again.")
 
     def deliver(self, request, args=None, picked=None):
         """Save, copy or both one PNG: grim's run of ARGS, or the held box."""
@@ -493,7 +502,7 @@ class Capture:
                 with path.open("rb") as image:
                     child = self.copy(image, "image/png")
             except (OSError, RuntimeError) as error:
-                raise RuntimeError(f"Screenshot saved to {path}; clipboard failed: {error}") from error
+                raise CaptureFailure("clipboard", f"Screenshot saved. VGS could not copy it. Open the saved file at {path}.") from error
         return path, child
 
     def grab(self, request, args, picked, folder=None):
@@ -506,7 +515,7 @@ class Capture:
             else:
                 self.crop(picked, path)
             if path.stat().st_size == 0:
-                raise RuntimeError("The screenshot wrote no image")
+                raise CaptureFailure("screenshot", "The screenshot produced no image. Try again.")
             if self.cancelled():
                 raise CaptureCancelled()
         except BaseException:
@@ -517,7 +526,7 @@ class Capture:
     def text(self, request):
         languages = request.get("ocrLanguages", "eng")
         if not isinstance(languages, str) or not LANGUAGES.fullmatch(languages):
-            raise CaptureFailure("invalid-languages", "Invalid text recognition languages")
+            raise CaptureFailure("invalid-languages", "The text languages are invalid. Choose Text languages in Capture settings and try again.")
         with tempfile.TemporaryDirectory(prefix="vgs-text-") as scratch:
             with self.selection() as picked:
                 if picked is None:
@@ -533,18 +542,18 @@ class Capture:
             detail = err.decode(errors="replace").strip()
             for pattern, reason, message in OCR_FAILURES:
                 found = pattern.search(detail)
-                if found is not None:
+                if found is not None and found.group(1) in languages.split("+"):
                     raise CaptureFailure(reason, message.format(*found.groups()))
-            raise RuntimeError("tesseract: " + detail)
+            raise CaptureFailure("text", "Tesseract could not read the text. VGS could not tell why. Try again.")
         if not text.strip():
-            raise RuntimeError("No text found in this area")
+            raise CaptureFailure("text", "No text was found in this area. Select an area with text.")
         child = self.copy(io.BytesIO(text.rstrip(b"\r\n")), "text/plain;charset=utf-8")
         emit("copied")
         self.clipboard_exit(child)
 
     def copy(self, source, mime):
         if shutil.which("wl-copy") is None:
-            raise RuntimeError("wl-copy is unavailable")
+            raise CaptureFailure("clipboard", "VGS could not find wl-copy. Install wl-clipboard and try again.")
         clipboard = tempfile.TemporaryFile()
         try:
             shutil.copyfileobj(source, clipboard)
@@ -578,10 +587,10 @@ class Capture:
         if request["webcam"]:
             cameras = [choice["value"] for choice in devices["cameras"]]
             if not cameras:
-                raise CaptureFailure("camera-unavailable", "No camera is connected")
+                raise CaptureFailure("camera-unavailable", "No camera is available. Connect one or turn off Show the camera before recording.")
             camera = request["webcamDevice"] or cameras[0]
             if camera not in cameras:
-                raise CaptureFailure("camera-unavailable", "The camera is not connected")
+                raise CaptureFailure("camera-unavailable", "The selected camera is unavailable. Choose another camera or turn off Show the camera.")
         audio = recorder_audio(request, devices)
         region = None
         if request["action"] == "record-portal":
@@ -645,7 +654,7 @@ class Capture:
                     if target.startswith("portal") and self.recorder.returncode == PORTAL_CANCELLED:
                         emit("cancelled")
                         return
-                    raise RuntimeError(f"Recording failed to start (exit {self.recorder.returncode})")
+                    raise CaptureFailure("recording", "The recording did not start. Try again.")
                 emit("recording", path=str(path))
                 stopping = False
                 while self.recorder.poll() is None:
@@ -660,12 +669,12 @@ class Capture:
                         try:
                             self.wait(self.recorder, timeout=5)
                         except subprocess.TimeoutExpired:
-                            raise RuntimeError("The recorder did not stop; the video may be incomplete")
+                            raise CaptureFailure("recording", "The recorder did not stop in time. The video may be incomplete. Open it to check the end.")
                         break
                 if not stopping or self.recorder.returncode not in (0, -signal.SIGINT) or path.stat().st_size == 0:
                     if path.stat().st_size == 0:
                         path.unlink()
-                    raise RuntimeError(f"Recording failed (exit {self.recorder.returncode})")
+                    raise CaptureFailure("recording", "The recording failed. Try again.")
                 emit("stopped", path=str(path))
                 processing = "off"
                 if request["postProcess"] or audio:
@@ -674,7 +683,7 @@ class Capture:
                 try:
                     child = self.copy(io.BytesIO((path.as_uri() + "\r\n").encode()), "text/uri-list")
                 except (OSError, RuntimeError) as error:
-                    raise RuntimeError(f"Recording saved to {path}; clipboard failed: {error}") from error
+                    raise CaptureFailure("clipboard", f"Recording saved. VGS could not copy it. Open the saved file at {path}.") from error
                 offered = actions(request, path, (("default", "Open", "player"),))
             except (OSError, ValueError, RuntimeError):
                 # End every writer before the failure artifact becomes immutable.
@@ -704,10 +713,10 @@ class Capture:
         self.recorder.kill()
         self.wait(self.recorder)
         if path.stat().st_size:
-            raise RuntimeError(f"The selected screen was not recorded. The Picker recording started first and was stopped, so {path} may be incomplete.")
+            raise CaptureFailure("recording", f"The selected screen was not recorded. The picker started another recording first. VGS stopped it. Check {path} for an incomplete video.")
         if name not in [output["name"] for output in outputs]:
             path.unlink()
-            raise RuntimeError(f"Display {name} is unavailable. Nothing was recorded.")
+            raise CaptureFailure("display", f"Display {name} is unavailable. Nothing was recorded. Choose another display and try again.")
         emit("portal-released")
         return name
 
@@ -866,16 +875,16 @@ class Capture:
     def probe(self, request):
         try:
             devices = self.devices()
-        except (OSError, ValueError, RuntimeError) as error:
-            devices = {"error": str(error)}
+        except (OSError, ValueError, RuntimeError):
+            devices = {"error": "VGS could not check audio sources and cameras. Reopen Capture to check again."}
         languages = request.get("ocrLanguages", "eng")
         if not isinstance(languages, str) or not LANGUAGES.fullmatch(languages):
             report = {"invalid": True}
         else:
             try:
                 installed = self.languages()
-            except (OSError, RuntimeError) as error:
-                report = {"error": str(error)}
+            except (OSError, RuntimeError):
+                report = {"error": "VGS could not check the installed languages. Reopen Capture to check again."}
             else:
                 report = {"missing": [code for code in dict.fromkeys(languages.split("+")) if code not in installed]}
         emit("probe", devices=devices, languages=report)
@@ -918,7 +927,7 @@ def choices(pairs):
 def recorder_options(request):
     rate = request["frameRate"]
     if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate != int(rate) or not 1 <= rate <= 240:
-        raise CaptureFailure("invalid-frame-rate", "Invalid recording frame rate")
+        raise CaptureFailure("invalid-frame-rate", "The recording frame rate is invalid. Set Frames per second in Capture settings and try again.")
     return ["-f", str(int(rate)), "-k", request["codec"], "-q", request["quality"],
             "-fm", "cfr" if request["constantFrameRate"] else "vfr",
             "-cursor", "yes" if request["recordCursor"] else "no"]
@@ -932,7 +941,7 @@ def recorder_audio(request, devices):
         if not source:
             # Empty is the first offered source.
             if not devices["audioSources"]:
-                raise CaptureFailure("audio-unavailable", "No audio source is available to record")
+                raise CaptureFailure("audio-unavailable", "No audio source is available. Check More sound sources in Capture settings and try again.")
             source = devices["audioSources"][0]["value"]
         sources.append(source)
     args = [arg for source in sources for arg in ("-a", source)]
@@ -970,7 +979,7 @@ def plugin_state(state_dir):
     """The plugin's private state folder: the recorder log and thumbnails."""
     folder = Path(state_dir) / "plugins/vgs.capture"
     if not folder.is_absolute():
-        raise RuntimeError("Invalid capture state folder")
+        raise CaptureFailure("folder", "The capture state folder is invalid. Check the VGS state folder and try again.")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(folder, 0o700)
     return folder
@@ -1083,7 +1092,7 @@ def capture_folder(setting, kind, leaf):
     if setting:
         folder = Path(os.path.expanduser(setting))
         if not folder.is_absolute():
-            raise RuntimeError("The capture folder needs its full path")
+            raise CaptureFailure("folder", "The capture folder needs its full path. Check the folder in Capture settings.")
     else:
         folder = home / ("Pictures" if kind == "PICTURES" else "Videos")
         config = Path(os.environ.get("XDG_CONFIG_HOME", str(home / ".config"))) / "user-dirs.dirs"
@@ -1093,10 +1102,10 @@ def capture_folder(setting, kind, leaf):
                     continue
                 values = shlex.split(line.split("=", 1)[1], comments=True)
                 if len(values) != 1:
-                    raise RuntimeError(f"Invalid XDG {kind.lower()} directory")
+                    raise CaptureFailure("folder", f"The {kind.lower()} folder is invalid. Choose a folder in Capture settings.")
                 folder = Path(values[0].replace("${HOME}", str(home)).replace("$HOME", str(home)))
                 if not folder.is_absolute():
-                    raise RuntimeError(f"Invalid XDG {kind.lower()} directory")
+                    raise CaptureFailure("folder", f"The {kind.lower()} folder is invalid. Choose a folder in Capture settings.")
                 break
         folder /= leaf
     folder.mkdir(parents=True, exist_ok=True)
@@ -1512,8 +1521,9 @@ def main():
         emit("cancelled")
         return 0
     except (OSError, ValueError, RuntimeError) as error:
-        fields = {"message": str(error)}
+        fields = {"message": "VGS could not finish the capture. It could not tell why. Try again."}
         if isinstance(error, CaptureFailure):
+            fields["message"] = str(error)
             fields["reason"] = error.reason
         if capture.recorder_log is not None:
             fields["log"] = capture.recorder_log
