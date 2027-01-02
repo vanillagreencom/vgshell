@@ -569,7 +569,7 @@ function state(service, backend, managed, access, connected, connectivity, check
 
 function stateText(value) {
     const words = {
-        absent: "NetworkManager is not installed on this computer.",
+        absent: "Install NetworkManager to manage connections in VGS.",
         stopped: "NetworkManager is not running on this computer. Start it and reopen Network.",
         unmanaged: "NetworkManager does not manage this device. Check the device settings in NetworkManager.",
         denied: "NetworkManager denied access to network changes. Check your account’s access to NetworkManager.",

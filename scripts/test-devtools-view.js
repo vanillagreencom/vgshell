@@ -406,7 +406,7 @@ function verify(logic) {
         ["gum", "VGS · Draws", [{ text: "Not installed", tone: "neutral" }, { text: "Optional", tone: "neutral" }], [{ kind: "doctor", verb: "", label: "Install", tone: "accent" }], [],
             ["vgs/requirement/0/core/gum", "gum", "core", "gum"]]);
     same(req({ owner: "acme.y", ownerName: "Acme Y", name: "org.acme.A", title: "A service", purpose: "Draws", optional: false, package: null }),
-        ["A service", "Acme Y · Draws", [{ text: "Not installed", tone: "warning" }], [], ["VGS cannot install this tool on this system."],
+        ["A service", "Acme Y · Draws", [{ text: "Not installed", tone: "warning" }], [], ["VGS has no package for this program on your system."],
             ["vgs/requirement/0/acme.y/org.acme.A", "org.acme.A", "acme.y", "org.acme.A"]]);
 
     // Sections.
@@ -433,7 +433,7 @@ function verify(logic) {
         ["An install is running. The list updates when it ends.", "A removal is running. The list updates when it ends."]);
     assert.equal(logic.replyLine("ok"), "");
     assert.equal(logic.replyLine("refused: tui=install reason=busy"), "", "a busy answer raised the live window");
-    assert.equal(logic.replyLine("refused: tui=install reason=launcher-missing"), "The setup window could not open. VGS is missing its terminal launcher, xdg-terminal-exec. Reinstall VGS to restore it.");
+    assert.equal(logic.replyLine("refused: tui=install reason=launcher-missing"), "VGS needs xdg-terminal-exec to open the setup window. Reinstall VGS to restore it.");
     assert.equal(logic.replyLine("refused: tui=install reason=launcher-failed"), "VGS could not open this action. Try again.");
     assert.equal(logic.replyLine("refused: owner=acme.x reason=disabled"), "VGS could not open this action. Try again.");
     for (const [reply, message] of SETTING_REPLIES)
@@ -538,7 +538,7 @@ const CONTROLS = [
     ["foreign launcher only while writing", 'if (write && row.launcher === "foreign")', 'if (row.launcher === "foreign")'],
     ["channels only for an install", '&& row.actions.indexOf("install") !== -1) out.channels', ") out.channels"],
     ["update only with an entry", 'if (entry !== "") out.actions.push', "out.actions.push"],
-    ["install only with a package", 'if (requirement.package === null) out.lines.push("VGS cannot install this tool on this system.");\n    else out.actions', "out.actions"],
+    ["install only with a package", 'if (requirement.package === null) out.lines.push("VGS has no package for this program on your system.");\n    else out.actions', "out.actions"],
     ["empty sections are left out", "if (drawn.rows.length > 0 || drawn.lines.length > 0) out.push(drawn);", "out.push(drawn);"],
     ["checks name a failure", "if (failed.length === 0) return", "if (true) return"],
     ["a self status's own error fails its check", '    if (name === "vgs" && answer.value.error !== null) return answer.value.error;\n', ""],

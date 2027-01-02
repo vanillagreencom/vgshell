@@ -553,7 +553,7 @@ function requirementRow(requirement, index) {
         requirement: requirement
     };
     if (requirement.optional) out.chips.push({ text: "Optional", tone: "neutral" });
-    if (requirement.package === null) out.lines.push("VGS cannot install this tool on this system.");
+    if (requirement.package === null) out.lines.push("VGS has no package for this program on your system.");
     else out.actions.push({ kind: "doctor", verb: "", label: "Install", tone: "accent" });
     return out;
 }
@@ -589,7 +589,7 @@ function summary(catalog) {
     var parts = [];
     var tools = catalog.tools.value;
     if (tools === null) return "The tool list failed";
-    parts.push(tools.mise.present ? "mise " + tools.mise.version : "mise is not installed");
+    parts.push(tools.mise.present ? "mise " + tools.mise.version : "mise is missing");
     parts.push(listedRows(tools).filter(function (row) { return row.installed === true; }).length + " installed");
     if (catalog.latest === null || catalog.latest === undefined) return parts.join(" · ");
     if (catalog.latest.value === null) parts.push("Update check failed");
@@ -744,7 +744,7 @@ function replyLine(reply, context) {
         return "VGS could not save this change. Try again.";
     }
     if (/^refused: tui=\S+ reason=busy$/.test(reply)) return "";
-    if (/reason=launcher-missing/.test(reply)) return "The setup window could not open. VGS is missing its terminal launcher, xdg-terminal-exec. Reinstall VGS to restore it.";
+    if (/reason=launcher-missing/.test(reply)) return "VGS needs xdg-terminal-exec to open the setup window. Reinstall VGS to restore it.";
     if (/reason=resting/.test(reply)) return "The install request is paused. Try again later.";
     if (/notices=full/.test(reply)) return "Too many install requests are waiting. Try again later.";
     return "VGS could not open this action. Try again.";

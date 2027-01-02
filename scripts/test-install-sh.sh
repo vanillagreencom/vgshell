@@ -606,7 +606,7 @@ nix_missing_row() { # BIN: only the absent available package blocks publication
   RUN_PATH="$nix_missing:$nix_manager:$tools" run "$1" --version 0.1.0
   RUN_WRAP=()
   refused 78 "install.sh: refused: requirements=configuration manager=nix" &&
-    err_has "Add these required packages to the Nix configuration: qrencode" &&
+    err_has "VGS needs these packages. Add them to your Nix configuration: qrencode" &&
     [[ ! -e $d/current && ! -e $d/0.1.0 && ! $(grep -x pkg "$install_log") ]] && no_stage && scratch_empty
 }
 

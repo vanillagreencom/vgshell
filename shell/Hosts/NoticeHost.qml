@@ -128,9 +128,9 @@ Scope {
     function leftLine(shown, entry) {
         switch (entry.kind) {
         case "missing":
-            return entry.optional ? entry.name + " is optional. " + step(shown) + " left it out, and " + shown.name + " works without it." : entry.name + " is still missing after the install.";
+            return entry.optional ? entry.name + " is optional. " + step(shown) + " left it out. " + shown.name + " works without it." : entry.name + " is still missing. Choose " + actionLabel(shown) + " to try again.";
         case "outdated":
-            return entry.name + " is still version " + entry.version + " after the update. " + shown.name + " needs version " + entry.floor + " or later.";
+            return entry.name + " is still at version " + entry.version + ". " + shown.name + " needs version " + entry.floor + " or later.";
         }
         throw new Error("notices: unchanged kind " + JSON.stringify(entry.kind) + " has no line");
     }
@@ -149,9 +149,9 @@ Scope {
         if (step(shown) !== "") return actionLabel(shown) + " opens a terminal and asks for your password.";
         if (shown.byHand.length > 0) return "Add these packages to your system configuration: " + shown.byHand.map(g => g.manager + " " + g.names.join(" ")).join(", ") + ".";
         if (shown.rows.some(row => row.state === "unavailable-architecture"))
-            return "One of these packages does not support the processor of this computer. VGS can install it only when its makers add support.";
-        if (Notices.detection === "failed") return "VGS could not detect this system's package manager. Install these requirements by hand.";
-        return "No package manager here provides these requirements. Install them by hand.";
+            return "VGS cannot install the packages marked Not available. They do not support this computer.";
+        if (Notices.detection === "failed") return "VGS could not find a package manager. Install the programs listed above with your system’s package manager.";
+        return "VGS could not find packages for these programs. Check whether your system offers them.";
     }
 
     function consent() {

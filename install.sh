@@ -384,7 +384,7 @@ const rows = reports[0].core.concat(...reports.slice(1));
 const missing = new Set(rows.filter(row => !row.optional && !row.onRequest && row.state === "missing" && row.packages.nix !== undefined).map(row => row.packages.nix));
 process.stdout.write([...missing].sort().join(" "));
 ' "$tmp/requirements.jsonl")" || refuse 1 "requirements=report-unreadable manager=nix"
-        [[ -z $names ]] || refuse 78 "requirements=configuration manager=nix" "Add these required packages to the Nix configuration: $names"
+        [[ -z $names ]] || refuse 78 "requirements=configuration manager=nix" "VGS needs these packages. Add them to your Nix configuration: $names"
         continue
       fi
       read -ra packages <<<"$names"

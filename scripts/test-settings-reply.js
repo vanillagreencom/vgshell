@@ -110,9 +110,9 @@ const CASES = [
     ["refused: action=example reason=not-offered", /setup step is not needed/],
     ["refused: action=example reason=row-changed", /row has changed/],
     ["refused: tui=remove reason=busy-other", /Finish the open window first/],
-    ["refused: requirements=acme.example reason=satisfied", /All tools are installed/],
+    ["refused: requirements=acme.example reason=satisfied", /All the requested programs are up to date/],
     ["refused: notices=full limit=8", /Close an open setup notice/],
-    ["refused: tui=core/plugin-add reason=launcher-missing", /missing its terminal launcher, xdg-terminal-exec/],
+    ["refused: tui=core/plugin-add reason=launcher-missing", /needs xdg-terminal-exec to open the setup window/],
     ...["unread", "none", "ambiguous", "failed", "unconfirmed"].map(reason =>
         [`refused: tui=core/ssh reason=focus-${reason}`, /Select your terminal before you type.*session opened there.*could not focus it/]),
     ["refused: tui=core/ssh reason=launcher-failed", /could not open your terminal.*try again/i],

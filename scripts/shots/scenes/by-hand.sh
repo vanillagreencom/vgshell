@@ -22,7 +22,7 @@ scene_by-hand() { # MODE
   expect_poll "the by-hand notice shows for acme.needs" '"acme.needs"' notice_plugin
   expect_poll "the by-hand notice maps its surface" 1 layer_count vgs:notice
   expect "the by-hand notice offers Close alone" '["Close"]' notice_drawn_key actions
-  expect "the by-hand notice says to install by hand" true notice_message_hold "by hand"
+  expect "the notice says to check for packages" true notice_message_hold "VGS could not find packages for these programs. Check whether your system offers them."
   park_pointer
   take "by-hand-$1"
   type_keys -k Escape || fail "sending Escape to the by-hand notice failed"

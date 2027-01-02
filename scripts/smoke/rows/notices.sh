@@ -759,7 +759,7 @@ expect_run_end "the mixed run ends" core/requirements-update
 expect_poll "the read after the mixed run settles the notice" settled install_settled
 expect "a mixed run that changed nothing names both packages" '{"kind": "unchanged", "left": [{"kind": "outdated", "name": "vgs-smoke-old-aur", "version": "1.9.0", "floor": "2.0.0"}, {"kind": "missing", "name": "vgs-smoke-extra-git", "optional": true}]}' notice_failure
 expect "one line of the kept mixed notice names the missing package beside the outdated one" true line_holds vgs-smoke-old-aur 1.9.0 vgs-smoke-extra-git
-expect "the kept mixed notice says the optional package is optional and the step it ran left it out" true line_holds "vgs-smoke-extra-git is optional. Install and update left it out, and Acme Sync works without it."
+expect "the kept mixed notice says the optional package is optional and the step it ran left it out" true line_holds "vgs-smoke-extra-git is optional. Install and update left it out. Acme Sync works without it."
 expect "control: the kept mixed notice does not call the optional package still missing" false line_holds "vgs-smoke-extra-git is still missing"
 expect_poll "the kept mixed notice maps its surface again" 1 layer_count vgs:notice
 expect_poll "the kept mixed notice holds the keyboard" true ipc smoke noticeFocused
@@ -894,7 +894,7 @@ expect "an offer of the optional commands merges into the notice without manager
 expect_poll "a notice without managers draws each requirement's command as its chip" '[["vgs-smoke-needs", 1], ["vgs-smoke-extra", 1], ["vgs-smoke-unmapped", 1]]' group_shape
 expect "a notice without an install draws no Show command control" false rows_hold "Show command"
 expect "a notice without an install offers Close alone" '["Close"]' drawn actions
-expect "the message says detection failed" '"VGS could not detect this system'"'"'s package manager. Install these requirements by hand."' drawn message
+expect "the message says detection failed" '"VGS could not find a package manager. Install the programs listed above with your system\u2019s package manager."' drawn message
 expect_poll "the notice without an install holds the keyboard" true ipc smoke noticeFocused
 type_keys -k Escape || fail "sending Escape failed"
 expect_poll "Escape closes the notice without an install" 0 layer_count vgs:notice

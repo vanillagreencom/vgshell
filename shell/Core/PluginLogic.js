@@ -3117,7 +3117,7 @@ function requirementRows(manifest, missing, versions, found) {
             if (architecture !== null) {
                 row.state = "unavailable-architecture";
                 row.architecture = architecture;
-                row.reason = "Not available for " + architecture + ". " + row.purpose;
+                row.reason = "This package is not available for " + architecture + ". " + row.purpose;
             }
         }
         row.badge = requirementBadge(row.state, row.optional);

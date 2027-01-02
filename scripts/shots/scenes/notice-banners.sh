@@ -92,7 +92,7 @@ notice_banner_settings_shots() {
       ipc smoke invokeInstance window vgs.settings installRequirements vgs.launcher
   fi
   expect "Launcher refuses to retry a setup that never failed" 'refused: install=vgs.launcher reason=no-failure' ipc smoke invokeInstance window vgs.settings retryInstall vgs.launcher
-  expect_poll "the tool-install refusal is visible" true notice_banner_text window vgs.settings text 'All tools are installed.'
+  expect_poll "the tool-install refusal is visible" true notice_banner_text window vgs.settings text 'All the requested programs are up to date.'
   expect_poll "the retry refusal is visible" true notice_banner_text window vgs.settings text 'VGS could not complete this action. Close Plugins and open it again to retry.'
   [[ $failures == "$before" ]] || return 1
   notice_banner_show plugin-refusals window vgs.settings 'This setting is no longer available. Close Plugins and open it again.' "$settings_surface"

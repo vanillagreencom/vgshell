@@ -902,7 +902,7 @@ FocusScope {
                 Button {
                     visible: root.hotspotNeedsTools
                     variant: "secondary"
-                    text: "Install Wi-Fi tools"
+                    text: "Install " + root.hotspot.tools.join(" and ")
                     enabled: root.hotspotIdle
                     onClicked: root.answered(root.shell.requirements.offer(root.hotspot.tools))
                 }

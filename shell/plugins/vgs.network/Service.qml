@@ -154,7 +154,7 @@ Item {
                 "stopped-bypass": "This computer does not use systemd-resolved for DNS. Set the provider where you manage DNS for /etc/resolv.conf.",
                 "resolv-conf-not-stub": "systemd-resolved is running, but this computer does not use it for DNS. To set the provider here, point /etc/resolv.conf to /run/systemd/resolve/stub-resolv.conf.",
                 "foreign-dropin": "The file /etc/systemd/resolved.conf.d/60-vgs-dns.conf is not from VGS. Remove it first.",
-                "networkmanager-missing": "Install NetworkManager before changing DNS providers.",
+                "networkmanager-missing": "Install NetworkManager to get nmcli and change the DNS provider.",
                 "networkmanager-inactive": "Start NetworkManager first.",
                 "no-profile": "Connect to a Wi-Fi or wired network first."
             };
