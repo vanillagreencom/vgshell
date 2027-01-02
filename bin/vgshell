@@ -1463,7 +1463,7 @@ prepare_plugin_update() { # DIR ID
   case "$widget" in
     no) return 0 ;;
     yes) ;;
-    *) refuse 1 "manifest=$id" "VGS cannot read this plugin's current kind." ;;
+    *) refuse 1 "manifest=$id" "VGS cannot read this plugin's current kind. Check the installed plugin's manifest.json and try again." ;;
   esac
   stage="$(mktemp -d "$config_home/vgshell/.vgshell-update.XXXXXX")" || refuse 1 "staging=$id"
   if ! git_plain -C "$dir" archive "$ff_new" | tar -x -C "$stage" ||
@@ -2033,7 +2033,7 @@ describe_of() { # VERSION_TEXT REV [REPO]
     if [[ -z $version ]]; then
       unattended_git "remote=build-version commit=$2" -C "$repo" show "$2:VERSION"
       version="$git_out"
-      [[ $version =~ $version_re ]] || refuse 1 "version=malformed commit=$2" "VGS cannot read the build's version file."
+      [[ $version =~ $version_re ]] || refuse 1 "version=malformed commit=$2" "The build's VERSION file has an invalid version. Check that it contains three numbers separated by dots."
     fi
     count="$(git_or_refuse "git=rev-list path=$repo" -C "$repo" rev-list --count "$2")" || exit 1
     [[ $count =~ ^[0-9]+$ ]] || refuse 1 "git=rev-list path=$repo" "count=$count" "VGS cannot read this checkout's version history. Check the Git checkout before trying again."

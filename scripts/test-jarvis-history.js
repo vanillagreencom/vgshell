@@ -133,6 +133,7 @@ const recorded = change => {
 };
 for (const cause of ["gate", "close", "protected-path"]) assert.ok(refusals.includes(cause), "the audit records " + cause);
 const unnamed = recorded({ refusal: "planted: detail" });
+assert.match(recorded({ refusal: "input-daemon-unavailable", tool: "input.click" }).body, /ydotoold.*ydotool/);
 const helps = { "": 0, "Ask Jarvis again": 0, "Jarvis settings": 0 };
 for (const refusal of refusals) {
     const shown = recorded({ refusal });

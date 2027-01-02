@@ -165,7 +165,7 @@ const HAND = [
     // The warden's status cannot be read: the crossed shield and the
     // heading agree it is not checking, and the summary's row still draws.
     ["unreadable", hand({ state: "not-checking", reason: "unreadable", checkedAt: null, agents: null, causes: MEMORY }),
-        { icon: "shield-off", tone: "neutral", count: "", countLevel: "neutral", tooltip: "Agent Warden's status can't be read" }, "Agent Warden's status can't be read.", "Agent Warden's status can't be read."],
+        { icon: "shield-off", tone: "neutral", count: "", countLevel: "neutral", tooltip: "Agent Warden could not read its status. Check agent-warden/status.json and try again." }, "Agent Warden could not read its status. Check agent-warden/status.json and try again.", "Agent Warden could not read its status. Check agent-warden/status.json and try again."],
     ["schema", hand({ state: "not-checking", reason: "schema", checkedAt: null, agents: null }),
         { icon: "shield-off", tone: "neutral", count: "", countLevel: "neutral", tooltip: "Your VGS is too old for this Agent Warden" },
         "Your VGS is too old for this Agent Warden. Update VGS.", "Your VGS is too old for this Agent Warden. Update VGS."],

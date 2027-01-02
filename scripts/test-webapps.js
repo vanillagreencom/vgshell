@@ -39,11 +39,12 @@ const closed = { address: "0xdead", lastIpcObject: { address: "0xdead", class: a
 
 // What one `open` of the app does, given Hyprland's reply STATE.
 function opened(source, state) {
-    const calls = { reveal: [], looks: 0, errors: [] };
+    const calls = { reveal: [], looks: 0, errors: [], notices: [] };
     const context = {
         WebApps,
         Hyprland: { toplevels: { values: [closed] } },
-        shell: { compositor: { reveal: (addresses, awaitSender) => { calls.reveal.push(addresses); return "ok"; } } },
+        shell: { compositor: { reveal: (addresses, awaitSender) => { calls.reveal.push(addresses); return "ok"; } },
+            notify: { send: notice => { calls.notices.push(notice); return "ok"; } } },
         current: () => ({ good: apps }),
         lookForBrowser: () => { calls.looks += 1; },
         launching: {},
@@ -52,6 +53,12 @@ function opened(source, state) {
     };
     vm.runInNewContext(functionText(source, "windowOf(clients, app)") + functionText(source, "windowsRead(name, state)")
         + "windowsRead(\"smoke-mail\", state);", Object.assign(context, { state }));
+    if (state.ok) report("a successful read sends no notice", calls.notices, []);
+    else report("a failed read gives a retry without the raw reply", calls.notices, [{
+        title: "Web app did not open",
+        message: "VGS could not read the open windows. Choose the web app again in the launcher.",
+        tone: "warning"
+    }]);
     return { reveal: calls.reveal, looks: calls.looks, opening: context.opening, errors: calls.errors.length };
 }
 
@@ -68,6 +75,12 @@ function suite(source, check) {
     for (const [name, state, want] of rows) check(name, opened(source, state), want);
 }
 suite(service, report);
+const notes = vm.runInNewContext(service.match(/readonly property var iconNotes: (\(\{[^]*?\}\))/)[1]);
+report("the default icon has a retry", /default icon.*choose.*Icon/i.test(notes.unsaved), true);
+let status;
+const publishing = { shell: { status: { set: (key, value) => { status = value; return "ok"; }, isOk: () => true } } };
+vm.runInNewContext(functionText(service, "publishApps(applied, code)") + "publishApps({}, 1);", publishing);
+report("the failed launcher write has a retry", /launcher.*Web apps.*try again/i.test(status.text), true);
 
 // The control: windowOf reads Quickshell's model, as before.
 const reader = functionText(service, "windowOf(clients, app)");

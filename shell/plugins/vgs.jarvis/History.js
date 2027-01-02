@@ -136,7 +136,7 @@ function explain(row) {
         "input-keymap-unavailable": "Jarvis could not read the keyboard layout.",
         "input-keymap-changed": "The keyboard layout changed while Jarvis checked the input.",
         "input-size": "The text was too long to type in one action.",
-        "input-daemon-unavailable": "The service that sends pointer input was unavailable.",
+        "input-daemon-unavailable": "The service that sends pointer input was unavailable. Check that ydotoold is running for ydotool, then ask Jarvis again.",
         "jarvis-chord": "This key combination could trigger one of Jarvis’s shortcuts.",
         "key-context": "Jarvis could not verify the key combination against the desktop shortcuts.",
         "text-context": "Jarvis could not verify that typing bypasses shortcuts. Check the VGS layer in Hyprland.",

@@ -903,7 +903,7 @@ probe_sshd() {
   case "$probe_state" in
     absent) probe_hint=("The SSH server is not installed on this computer.") ;;
     denied) probe_hint=("The SSH server is masked, which keeps it from starting, and VGS never unmasks it.") ;;
-    unknown) probe_hint=("VGS could not read whether the SSH server runs, so it changed nothing.") ;;
+    unknown) probe_hint=("VGS could not read whether the SSH server runs, so it changed nothing. Open Remote desktop settings to check again.") ;;
   esac
 }
 
@@ -3472,9 +3472,9 @@ verb_apply_value() { # STEP VALUE
   probe "$step"
   [[ $probe_state == ready ]] || refuse 1 "state=$probe_state reason=$probe_reason step=$step"
   [[ $probe_value == "$action_value" ]] ||
-    refuse 1 "state=$probe_state reason=value-mismatch step=$step" "the live login service did not report the saved choice"
+    refuse 1 "state=$probe_state reason=value-mismatch step=$step" "The login service did not report the saved choice. Check the login service and try again."
   [[ $probe_reason == live ]] ||
-    refuse 1 "state=$probe_state reason=$probe_reason step=$step" "the recorded login policy still needs to be applied"
+    refuse 1 "state=$probe_state reason=$probe_reason step=$step" "The saved login policy still needs to be applied. Check the login service and try again."
   printf 'ok system=%s state=ready\n' "$step"
 }
 

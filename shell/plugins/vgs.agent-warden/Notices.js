@@ -143,7 +143,7 @@ function stopped(e, now) {
     return {
         keys: [e.key],
         title: "Agent Warden has stopped checking",
-        body: "The last check was " + ViewLogic.ago(e.checkedAt, now) + ", so agent limits are not applied.",
+        body: "The last check was " + ViewLogic.ago(e.checkedAt, now) + ", so agent limits are not applied. Open Agent Warden and choose Start checks.",
         tone: "",
         icon: "shield-off",
         urgency: "normal",

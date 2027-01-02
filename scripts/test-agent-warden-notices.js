@@ -112,7 +112,7 @@ const NOTICES = [
     // A calm notice, and the stop the bar draws in grey, name no tone, so
     // the card draws the shield in its own ink.
     ["information", ITEMS.info, { keys: ["reaped"], title: "The warden stopped leftover work from 1 finished agent.", body: "42 processes had become busy.", tone: "", icon: "shield", urgency: "low", transient: true, actions: [] }],
-    ["the warden stopped", null, { keys: [STOPPED], title: "Agent Warden has stopped checking", body: "The last check was 3m ago, so agent limits are not applied.",
+    ["the warden stopped", null, { keys: [STOPPED], title: "Agent Warden has stopped checking", body: "The last check was 3m ago, so agent limits are not applied. Open Agent Warden and choose Start checks.",
         tone: "", icon: "shield-off", urgency: "normal", transient: false, actions: [] }]
 ];
 const episodeOf = item => item === null ? { key: STOPPED, checkedAt: NOW - 180000 } : { key: item.key, item: item };

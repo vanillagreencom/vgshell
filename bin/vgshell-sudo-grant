@@ -1009,7 +1009,7 @@ user_grant() { # [DURATION]
   sudo -k || refuse 1 "sudo=reset-failed before=check"
   if ! sudo -n -N -- /usr/bin/true </dev/null >/dev/null 2>&1; then
     root_half __disable "$uid"
-    refuse 1 "grant=not-effective revoke-exit=$reply_status" "sudo did not honour the rule; its configuration may not read /etc/sudoers.d"
+    refuse 1 "grant=not-effective revoke-exit=$reply_status" "sudo did not honour the rule. Ask your administrator to check whether sudo reads /etc/sudoers.d."
   fi
   if [[ $duration == indefinite ]]; then
     printf 'ok sudo-grant=enabled until=indefinite\n'

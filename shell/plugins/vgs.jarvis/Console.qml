@@ -447,7 +447,7 @@ FocusScope {
         if (reach.cause === "package-old")
             return blocked + "the Jarvis package in your home folder is older than the version that forwards requests. A newer Jarvis package is necessary.";
         if (reach.cause === "package-unread")
-            return blocked + "the Jarvis package in your home folder did not answer as expected.";
+            return blocked + "the Jarvis package in your home folder did not answer as expected. Check the package in your Home folder and try again.";
         if (reach.cause === "package")
             return blocked + "the Jarvis package in your home folder has no session program.\n[Repair session](page:vgs.jarvis/Settings/sessionStart)";
         if (reach.cause === "not-set-up")
@@ -457,7 +457,7 @@ FocusScope {
         if (reach.cause === "setting-invalid")
             return "Jarvis could not read the main computer's name. Check [Main computer](page:vgs.jarvis/Settings/jarvisMain).";
         if (reach.cause === "forward-confirm-invalid")
-            return blocked + "the Jarvis package in your home folder has a forward confirmation setting that is not on or off.";
+            return blocked + "JARVIS_FORWARD_CONFIRM is invalid. Check that it is on or off in kendex.settings.toml in your Home folder.";
         const destination = "Some requests go to " + reach.host + ". ";
         const checked = reach.checkedAt === null ? "" : " Checked at " + Gate.sessionClock(reach.checkedAt) + ".";
         if (reach.reachable === true) return destination + "It answers." + checked;
@@ -469,7 +469,7 @@ FocusScope {
         if (reach.cause === "main-unreachable")
             return WidgetView.FORWARD_WAIT_TEXT + " · " + reach.host + " is unreachable.";
         if (reach.cause === "package-unread")
-            return WidgetView.FORWARD_WAIT_TEXT + " · The local Jarvis package did not return its status.";
+            return WidgetView.FORWARD_WAIT_TEXT + " · The local Jarvis package did not return its status. Check the package in your Home folder.";
         return WidgetView.FORWARD_WAIT_TEXT + ". " + reachText(reach);
     }
 

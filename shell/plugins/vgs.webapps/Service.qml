@@ -218,14 +218,14 @@ Item {
         chosen: "",
         default: " {name} has no icon of its own, so it uses the default one.",
         refused: " The icon you chose is not an image, so it uses the default icon. Give the full path or the web address of an image.",
-        unsaved: " Its icon could not be saved, so it uses the default icon."
+        unsaved: " Its icon could not be saved, so it uses the default icon. Choose another image under Icon in Web apps to try again."
     })
 
     // The apps state of APPLIED, the list the last write held, which
     // CODE, the write's exit, says reached the launcher or not.
     function publishApps(applied, code) {
         if (code !== 0) {
-            const failed = shell.status.set("apps", { tone: "warning", text: "Web apps could not be added to the launcher." });
+            const failed = shell.status.set("apps", { tone: "warning", text: "VGS could not add web apps to the launcher. Change an app name in Web apps to try again." });
             if (!shell.status.isOk(failed)) console.warn("webapps: status=apps " + failed);
             return;
         }
@@ -297,7 +297,13 @@ Item {
         const app = current().good.find(app => app.name === name);
         if (app === undefined) return;
         if (!state.ok) {
-            console.error("webapps: open=" + name + " " + state.error);
+            console.error("webapps: open=" + name + " windows=unreadable");
+            const sent = shell.notify.send({
+                title: "Web app did not open",
+                message: "VGS could not read the open windows. Choose the web app again in the launcher.",
+                tone: "warning"
+            });
+            if (sent !== "ok") console.error("webapps: notice " + sent);
             return;
         }
         const address = windowOf(state.clients, app);

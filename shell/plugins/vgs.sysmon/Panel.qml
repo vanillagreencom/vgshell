@@ -40,7 +40,11 @@ FocusScope {
     function seeAll() {
         const reply = shell.tui.run("btop", []);
         if (reply === "ok" || reply === "busy") shell.surfaces.hide("panel");
-        else { problem = "The process list could not open."; console.warn("sysmon panel: btop " + reply); }
+        else {
+            problem = /^refused: tui=\S+ reason=(?:busy-other|launcher-missing|disabled|undeclared|args)$/.test(reply)
+                ? Reply.line(reply) : "VGS could not open the process list. It could not tell why. Choose See all processes to try again.";
+            console.warn("sysmon panel: btop " + reply);
+        }
         return reply;
     }
 

@@ -1665,6 +1665,8 @@ function verifySession(gate) {
                         label + ": the boot setting changes no row of a session that is not stopped");
                 if (["failed"].includes(state) || reason === "sign-in-required" || reason === "trust-required")
                     assert.equal(value.hint, "The package's line.", label + ": the package's own line is shown");
+                if (reason === "record-unreadable") assert.match(value.hint, /kendex\/jarvis\/.*jarvis-session\.json/);
+                if (reason === "selection-conflict") assert.match(value.hint, /account.*Start Jarvis/i);
                 if (["resumed", "existing", "new-requested"].includes(reason))
                     assert.equal(value.hint.includes(names.home) && value.hint.includes(names.account), true, label + ": the recorded home and account are named");
             }
