@@ -74,7 +74,7 @@ jobs:
             git base-devel rust nodejs python python-dbus python-gobject python-numpy jq rclone bind \
             qt6-declarative quickshell util-linux bubblewrap strace lua gnupg sequoia-sqv \
             libsecret xdg-dbus-proxy sudo tmux ghostty neovim fd fzf gum file glib2 xdg-utils imagemagick ffmpeg \
-            qt6-shadertools pipewire pipewire-audio ttf-dejavu ttf-liberation wayland-protocols \
+            qt6-shadertools pipewire pipewire-audio wireplumber ttf-dejavu ttf-liberation wayland-protocols \
             xorg-server-xvfb xorg-xauth grim
           useradd --create-home ci
           # The runtime build writes under ci's cache folder. The catalog
