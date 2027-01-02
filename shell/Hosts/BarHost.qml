@@ -322,14 +322,15 @@ Item {
                 sampleBarPress(null);
                 barPressRecord = null;
                 const down = Math.max(0, Date.now() - press.started);
-                const measures = " downMs=" + down + " dx=" + Math.round(press.dx) + " dy=" + Math.round(press.dy)
+                const motion = " downMs=" + down + " dx=" + Math.round(press.dx) + " dy=" + Math.round(press.dy);
+                const measures = motion
                     + " bx=" + Math.round(press.bx) + " by=" + Math.round(press.by) + " dw=" + Math.round(press.dw);
                 const plugin = " plugin=" + press.plugin;
                 if (press.reason === "drag") {
                     const changed = JSON.stringify(press.layout) !== JSON.stringify(Config.effective.bar?.layout);
                     console.info("bar: drag" + plugin + " changed=" + changed + measures);
                 } else if (press.reason === "empty" || press.reason === "unowned" || press.reason === "disabled") {
-                    console.info("bar: " + (press.reason === "empty" ? "empty" : "unowned") + plugin + " reason=" + press.reason);
+                    console.info("bar: " + (press.reason === "empty" ? "empty" : "unowned") + plugin + " reason=" + press.reason + motion);
                 } else {
                     // Qt delivers the exclusive release before this passive
                     // one. PointerCursor has already queued recovery for a
@@ -337,7 +338,7 @@ Item {
                     const report = () => {
                         if (press.button !== null && press.button.releasedBarPress === press)
                             press.button.releasedBarPress = null;
-                        if (press.reason === "clicked") console.info("bar: clicked" + plugin);
+                        if (press.reason === "clicked") console.info("bar: clicked" + plugin + motion);
                         else console.info("bar: missed" + plugin + " reason=" + press.reason + measures);
                     };
                     if (press.reason === "released") Qt.callLater(report);
