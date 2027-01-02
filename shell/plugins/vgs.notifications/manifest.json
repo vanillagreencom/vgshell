@@ -63,7 +63,7 @@
   },
   "secrets": {
     "service": "vgs-notifications",
-    "label": "VGS notifications Slack token"
+    "label": "Slack key for VGS notifications"
   },
   "tui": {
     "setup-slack": {"script": "tui/setup-slack.sh", "title": "Create Slack app", "requires": ["xdg-open", "node", "gum", "secret-tool"]},
