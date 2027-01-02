@@ -16,7 +16,7 @@ Singleton {
     id: root
 
     // The runner owns this shell (shell.qml); recover even with no services enabled.
-    Component.onCompleted: if (Quickshell.env("VGSHELL_RUNNER_PID") === String(Quickshell.processId)) Compositor.captureRules([], null)
+    Component.onCompleted: if (Quickshell.env("VGSHELL_RUNNER_PID") === String(Quickshell.processId)) Compositor.captureRules([], null, null)
 
     // Capability name -> { plugin id -> number of live instances holding
     // it }, replaced whole on every change so bindings re-evaluate once.
@@ -229,11 +229,11 @@ Singleton {
                     if (release !== null) ctx.onDispose(release);
                 };
                 let release = null;
-                out.captureRules = (patterns, done) => {
+                out.captureRules = (patterns, identity, done) => {
                     if (!ctx.active || typeof done !== "function") return "refused: capture-rules=caller";
-                    const answer = Compositor.captureRules(patterns, value => { if (ctx.active) done(value); });
-                    if (answer === "ok" && patterns.length !== 0 && release === null)
-                        release = ctx.onDispose(() => Compositor.captureRules([], null));
+                    const answer = Compositor.captureRules(patterns, identity, value => { if (ctx.active) done(value); });
+                    if (answer === "ok" && identity !== null && release === null)
+                        release = ctx.onDispose(() => Compositor.captureRules([], null, null));
                     return answer;
                 };
                 out.releaseCaptureRules = () => { if (ctx.active && release !== null) { release(); release = null; } };

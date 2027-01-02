@@ -11,6 +11,7 @@
 "use strict";
 const crypto = require("node:crypto");
 const fs = require("node:fs");
+const net = require("node:net");
 const path = require("node:path");
 const { StringDecoder } = require("node:string_decoder");
 const Child = require("./Child.js");
@@ -110,51 +111,69 @@ const HYPRCTL = "#!/bin/sh\ncase \"$*\" in\n"
 // XWayland identity could select Freefall's in-process text path (linux.rs).
 const SHOW_HYPRCTL = "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1\" = monitors ] && [ \"$2\" = -j ] || exit 1\n"
     + "exec cat " + CONTROL + "/" + MONITORS + "\n";
-// The client captures a Hyprland display through grim alone
-// (src/backend/capture.rs capture_grim). A shutdown and reopening during
-// grim invalidate the frame even if the marker is absent at both ends.
-const CAPTURE = "#!/bin/sh\nstop=" + CONTROL + "/" + MARKER + "\nframe=/tmp/frame.$$\n"
-    + "generation=" + CONTROL + "/generation\n"
-    + "read -r before <\"$generation\" || exit 1\n"
-    + "[ -e \"$stop\" ] && exit 1\n"
-    + GRIM + " \"$@\" >\"$frame\" || { rm -f \"$frame\"; exit 1; }\n"
-    + "read -r after <\"$generation\" && [ \"$before\" = \"$after\" ] || { rm -f \"$frame\"; exit 1; }\n"
-    + "[ -e \"$stop\" ] && { rm -f \"$frame\"; exit 1; }\n"
-    + "cat \"$frame\"; rm -f \"$frame\"\n";
-
-// Freefall disconnects on repeated capture failures (session.rs
-// frames). The wrapper gets one grant, after the blank frame is presented,
-// then waits for a fresh window check and restoration before handing it on.
-// Only the fixed event names leave through the pipe. The picture stays in
-// tmpfs. The lock serializes the first handoff and every repeat.
-const SHOW_CAPTURE = `#!/bin/sh
+// The only messages out of the wrapper are fixed FIFO events. Hold one
+// request at a time so its grant and commit cannot reply to another frame.
+const CAPTURE_HANDOFF = `#!/bin/sh
 stop=${CONTROL}/${MARKER}
 hold=${CONTROL}/hold
-last=/tmp/last
 frame=/tmp/frame.$$
 trap 'rm -f "$frame"' EXIT
-notify() { printf '%s\\n' "$1" >${CONTROL}/events || exit 1; }
+# Linux opens a FIFO read/write without another reader. A dead daemon must
+# not leave the wrapper blocked in open before it can see the stop marker.
+notify() { printf '%s\\n' "$1" 1<>${CONTROL}/events || exit 1; }
+read_reply() { reply=; read -r reply 2>/dev/null <"${CONTROL}/$1" || :; }
 wait_for() {
-    while [ ! -e "${CONTROL}/$1" ]; do
-        [ ! -e "$hold" ] || exit 1
+    while :; do
+        [ ! -e "$stop" ] && [ ! -e "$hold" ] || exit 1
+        read_reply "$1"
+        [ -n "$reply" ] && [ "$reply" != "$2" ] && break
         sleep 0.005
     done
     [ ! -e "$stop" ] && [ ! -e "$hold" ] || exit 1
 }
 exec 8<${CONTROL}
 flock -x 8 || exit 1
+`;
+
+// Keep using the client's existing failed-grim result when a frame is
+// rejected. A closed and reopened gate also invalidates the buffered frame.
+const CAPTURE = CAPTURE_HANDOFF + `
+generation=${CONTROL}/generation
+[ ! -e "$stop" ] || exit 1
+read -r before <"$generation" || exit 1
+read_reply grant
+previous=$reply
+notify capture
+wait_for grant "$previous"
+case "$reply" in -*) exit 1 ;; esac
+grant=$reply
+${GRIM} "$@" >"$frame" || exit 1
+read_reply commit
+previous=$reply
+notify captured
+wait_for commit "$previous"
+[ "$reply" = "$grant" ] || exit 1
+read -r after <"$generation" && [ "$before" = "$after" ] && [ ! -e "$stop" ] || exit 1
+cat "$frame"
+`;
+
+// Freefall disconnects on repeated capture failures (session.rs frames).
+// For a show, grant follows the blank frame, and commit follows restoration
+// and a fresh window check. Every later request reads the same bytes.
+const SHOW_CAPTURE = CAPTURE_HANDOFF + `
+last=/tmp/last
 if [ -s "$last" ]; then
     [ ! -e "$stop" ] || exit 1
     cat "$last" && [ ! -e "$stop" ] || exit 1
     exit 0
 fi
-[ ! -e "$hold" ] && [ ! -e /tmp/taken ] || exit 1
+[ ! -e "$stop" ] && [ ! -e "$hold" ] && [ ! -e /tmp/taken ] || exit 1
 : > /tmp/taken
 notify capture
-wait_for grant
+wait_for grant ""
 ${GRIM} "$@" >"$frame" || { notify failed; exit 1; }
 notify captured
-wait_for commit
+wait_for commit ""
 [ -s "$frame" ] && cat "$frame" && [ ! -e "$stop" ] || exit 1
 mv "$frame" "$last" || exit 1
 notify handoff
@@ -170,6 +189,8 @@ notify handoff
 // 0.57.2, VGS-2948), so it gets its time whichever way the client ended, and
 // for one that hangs a fresh helper sets the modifiers to none. This shell is
 // the first process of its process space, so its exit ends every other one.
+// A wrapper waiting for grant or commit ends with that namespace: on life
+// EOF the show has stop ms; a task can also spend helper + clear ms.
 const STARTED = "[SCREEN TASK] Client started";
 const CLIENT = "exec 3<&0 0</dev/null\n"
     + "\"$@\" <&3 3<&- 4<&- &\n"
@@ -188,7 +209,7 @@ const SUPERVISOR = CLIENT
     + "if held; then\n"
     + "  pid=${file#/proc/}\n"
     + "  kill -KILL \"${pid%/comm}\"\n"
-    + "  echo '{\"op\":\"modifiers\",\"mods\":0}' | timeout " + BOUNDS.clear / 1000 + " " + INNER + "/programs/freefall-wayland >/dev/null 2>&1\n"
+    + "  echo '{\"op\":\"modifiers\",\"mods\":0}' | timeout -s KILL " + BOUNDS.clear / 1000 + " " + INNER + "/programs/freefall-wayland >/dev/null 2>&1\n"
     + "fi\n"
     + "exit \"$status\"\n";
 
@@ -492,7 +513,7 @@ function createVeil({ request, captureHidden, file, gone, clock }) {
 /**
  * create(options) builds the router's executor record and its lifetime.
  *   environment       the daemon's: the Wayland socket and the Codex home
- *   read, captureHidden  DesktopSession's reader and property read
+ *   read, captureHidden, captureRulesMatch  DesktopSession's state and capture checks
  *   directory         the private control folders' absolute parent
  *   client()          {programs, pins}: the folder of the pinned version's
  *                     programs, and each one's SHA-256 by name
@@ -511,7 +532,7 @@ function createVeil({ request, captureHidden, file, gone, clock }) {
  * A daemon that ended during a task leaves its client the supervisor's own
  * bound to leave. Its frames are shut here, and recover cleans up after it.
  */
-function create({ environment, read, captureHidden, directory, client, state, settings, locked, request, onScreen, workspaceKey,
+function create({ environment, read, captureHidden, captureRulesMatch, directory, client, state, settings, locked, request, onScreen, workspaceKey,
     released, observe, publish, clock, bindSession, bindReload }) {
     let release;
     const gone = new Promise(resolve => { release = resolve; });
@@ -531,10 +552,13 @@ function create({ environment, read, captureHidden, directory, client, state, se
     });
 
     async function rules(task) {
-        const args = task ? ["set", ...Screen.patterns(task.privateWindows)] : ["unset"];
-        if (task) task.reload = false;
+        const identity = task ? crypto.randomBytes(16).toString("hex") : null;
+        const args = task ? ["set", identity, ...Screen.patterns(task.privateWindows)] : ["unset"];
+        if (task) { task.reload = false; task.rulesIdentity = null; }
         const reply = await Promise.race([gone, new Promise(resolve => request("screen.rules", args, BOUNDS.request, resolve))]);
-        return reply?.kind === "answer" && reply.answer === "ok";
+        const ok = reply?.kind === "answer" && reply.answer === "ok";
+        if (ok && task) task.rulesIdentity = identity;
+        return ok;
     }
     const verified = new Map();
     // Only the Skydive self-test consumes this companion to the brain trace.
@@ -628,7 +652,8 @@ function create({ environment, read, captureHidden, directory, client, state, se
             ? JSON.stringify([window, target.at, target.size, workspaceKey(target.workspace), monitor.id, monitor.name,
                 monitor.transform, monitor.reserved, plan.key])
             : null;
-        return { kind: "shared", monitor, outputs, window, bare: (active.address ?? "") === "", anchor, box: plan.box, target };
+        const frameKey = options ? JSON.stringify([active.address ?? "", window, target?.at, target?.size, plan.key]) : null;
+        return { kind: "shared", monitor, outputs, window, bare: (active.address ?? "") === "", anchor, frameKey, box: plan.box, target };
     }
 
     // Why the keyboard focus ends the task, or null. bare says that the same
@@ -669,7 +694,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
     // The only return path from the wrapper is a FIFO in the read-only
     // control mount. No writable file, provider text or picture crosses it.
     // Short reads are bounded even if the client writes an unexpected line.
-    async function handoffs(control, task, receive) {
+    async function handoffs(control, task, receive, broken) {
         const pipe = path.join(control, "events");
         const made = await Child.run("/usr/bin/mkfifo", [pipe], {
             cwd: "/", env: { PATH: "/usr/bin", LANG: "C.UTF-8" }, limit: 1024, deadline: BOUNDS.request,
@@ -678,31 +703,39 @@ function create({ environment, read, captureHidden, directory, client, state, se
         if (made.kind !== "exited" || made.code !== 0) throw new Error("jarvis: show=pipe");
         const fd = fs.openSync(pipe, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
         const bytes = Buffer.alloc(64);
-        let tail = "", timer;
-        function drain() {
-            let count;
-            try { count = fs.readSync(fd, bytes, 0, bytes.length, null); }
-            catch (error) { if (error.code === "EAGAIN") return false; throw error; }
-            if (count === 0) return false;
-            const lines = (tail + bytes.toString("ascii", 0, count)).split("\n");
+        let tail = "", failed = false;
+        function refuse() {
+            if (!failed) { failed = true; broken(); }
+            return false;
+        }
+        function parse(count) {
+            if (failed) return false;
+            const lines = (tail + bytes.toString("latin1", 0, count)).split("\n");
             tail = lines.pop();
-            if (tail.length > 16) throw new Error("jarvis: show=pipe-line");
-            for (const kind of lines) {
-                if (!["capture", "captured", "failed", "handoff"].includes(kind))
-                    throw new Error("jarvis: show=pipe-event");
-                receive(kind);
-            }
+            if (tail.length > 16 || lines.some(kind => !["capture", "captured", "failed", "handoff"].includes(kind))) return refuse();
+            for (const kind of lines) receive(kind);
             return true;
         }
-        function poll() {
-            drain();
-            if (!task.shared) timer = clock.set(poll, 5);
+        // Node's fd-backed Socket uses a libuv pipe handle for a Linux FIFO.
+        // The daemon's write end keeps gaps between wrapper opens from reading as EOF.
+        let reader;
+        try {
+            reader = new net.Socket({ fd, readable: true, writable: false,
+                onread: { buffer: bytes, callback: parse } });
+        } catch (error) { fs.closeSync(fd); throw error; }
+        reader.on("error", refuse);
+        function drain() {
+            // At the report's flock barrier, the handoff may be in the
+            // kernel even though libuv has not delivered its read callback.
+            if (failed) return false;
+            let count;
+            try { count = fs.readSync(fd, bytes, 0, bytes.length, null); }
+            catch (error) { return error.code === "EAGAIN" ? false : refuse(); }
+            return count !== 0 && parse(count);
         }
-        poll();
         return { drain, close() {
-            clock.clear(timer);
             try { while (drain()) {} }
-            finally { fs.closeSync(fd); }
+            finally { reader.destroy(); }
         } };
     }
 
@@ -748,7 +781,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
     // ended(end) for a private window that cannot be hidden, a focus Jarvis
     // may not type into or a router or a switch that no longer allows the task. No frame
     // leaves before the first good reading, nor while one fails or is late.
-    async function watch(task, control, name, signal, acting, ended) {
+    async function watch(task, control, name, signal, acting, ended, opened) {
         const marker = path.join(control, MARKER);
         const shut = () => fs.writeFileSync(marker, "");
         task.shut = () => { if (!signal.aborted) shut(); };
@@ -790,6 +823,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
                     put(control, MONITORS, view.outputs);
                     put(control, WINDOW, view.window);
                     if (fs.existsSync(marker)) fs.writeFileSync(path.join(control, "generation"), crypto.randomUUID() + "\n");
+                    opened(view.frameKey);
                 }
                 fs.rmSync(marker, { force: true });
             }
@@ -814,10 +848,12 @@ function create({ environment, read, captureHidden, directory, client, state, se
         let input = null, end = null, watcher = null, first = null, delivery = null;
         let blank = false, requested = false, handoff = false;
         let restored = null;
+        let frameKey = null, serial = 0, granted = null, checking = false;
         const marker = path.join(control, MARKER);
         function closeFrames() {
             watching.abort();
             fs.writeFileSync(marker, "");
+            if (!task.show) fs.writeFileSync(path.join(control, "hold"), "");
         }
         const same = view => !watching.signal.aborted && holds(task) && view.kind === "shared" && view.anchor === task.view.anchor;
         const ask = (kind, ms) => new Promise(resolve => request("screen." + kind, [monitor], ms,
@@ -836,22 +872,60 @@ function create({ environment, read, captureHidden, directory, client, state, se
             blank = true;
             if (!await ask("blank", 150)) { end("guard"); return; }
             if (!blank || !same(await look(monitor)) || fs.existsSync(marker)) { end("guard"); return; }
-            fs.writeFileSync(path.join(control, "grant"), "");
+            put(control, "grant", 1);
         }
+        const commit = serial => put(control, "commit", serial);
         async function captured() {
             if (!await restore() || !same(await look(monitor)) || fs.existsSync(marker)) { end("guard"); return; }
-            fs.writeFileSync(path.join(control, "commit"), "");
+            commit(1);
         }
-        const pipe = task.show ? await handoffs(control, task, kind => {
+        const open = identity => !watching.signal.aborted && !task.reload && identity === task.rulesIdentity
+            && holds(task) && !fs.existsSync(marker);
+        async function checkFrame(kind) {
+            const deadline = clock.now() + BOUNDS.late;
+            const matches = identity => captureRulesMatch(identity, Math.floor(deadline - clock.now()));
+            if (kind === "capture") {
+                const frame = { serial: ++serial, identity: task.rulesIdentity, key: frameKey };
+                granted = null;
+                const valid = frame.key !== null && open(frame.identity) && await matches(frame.identity)
+                    && clock.now() < deadline && open(frame.identity);
+                if (!watching.signal.aborted && serial === frame.serial) {
+                    if (valid) granted = frame;
+                    put(control, "grant", valid ? frame.serial : -frame.serial);
+                }
+            } else if (kind === "captured" && granted !== null) {
+                const frame = granted;
+                granted = null;
+                const view = await look(monitor, task.options);
+                // Read the Lua identity last, so a reload during the window or
+                // hidden-property read cannot vouch for the buffered frame.
+                const valid = view.kind === "shared" && view.frameKey === frame.key && await matches(frame.identity)
+                    && clock.now() < deadline && open(frame.identity);
+                if (!watching.signal.aborted && serial === frame.serial) commit(valid ? frame.serial : -frame.serial);
+            }
+        }
+        const pipe = await handoffs(control, task, kind => {
+            if (watching.signal.aborted) return;
+            if (!task.show) {
+                if (checking) {
+                    // A stopped wrapper can release flock before its check
+                    // replies. Answer its successor rather than leaving it
+                    // waiting on a check for the abandoned frame.
+                    if (kind === "capture") put(control, "grant", -(++serial));
+                    return;
+                }
+                checking = true;
+                checkFrame(kind).catch(() => end("guard")).finally(() => { checking = false; });
+                return;
+            }
             if (kind === "handoff") {
                 handoff = true;
                 task.shared = true;
                 return;
             }
-            if (watching.signal.aborted) return;
             if (kind === "failed") { end("guard"); return; }
             (kind === "capture" ? capture() : captured()).catch(() => end("guard"));
-        }) : null;
+        }, () => end("guard"));
         // One change of the task as a line. The client confirms each line it
         // was given in order, the request first.
         function write(entry) {
@@ -1010,15 +1084,16 @@ function create({ environment, read, captureHidden, directory, client, state, se
                     child[name].on("end", () => { if (tail !== "") take(tail); });
                 }
                 watcher = watch(task, control, monitor, watching.signal, () => !task.show && seen.commands,
-                    why => { seen.guard = why; task.clear(); watching.abort(); stop("guard"); })
+                    why => { seen.guard = why; task.clear(); watching.abort(); stop("guard"); }, key => { frameKey = key; })
                     .catch(error => { stop("watch"); throw error; });
                 // The awaited copy below reports it.
                 watcher.catch(() => {});
             }
-        });
-        await restore();
-        await delivery;
-        pipe?.close();
+        }).then(async result => {
+            await restore();
+            await delivery;
+            return result;
+        }).finally(() => pipe.close());
         // A remote hangup can precede playback. Jarvis owns the marks, so
         // the same turn, window and report timer still govern their lifetime.
         if (task.delivered && task.marked && !watching.signal.aborted) {
@@ -1314,7 +1389,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
  */
 function install({ router, session, data, ...options }) {
     if (process.arch !== "x64" || !fs.existsSync(BWRAP) || !fs.existsSync(GRIM)) return { close: () => Promise.resolve() };
-    const screen = create({ read: session.read, captureHidden: session.captureHidden, client() {
+    const screen = create({ read: session.read, captureHidden: session.captureHidden, captureRulesMatch: session.captureRulesMatch, client() {
         const pin = JSON.parse(fs.readFileSync(ARTIFACTS, "utf8")).screenTask;
         return { programs: path.join(data, "screen", pin.version), pins: pin.programs };
     },

@@ -405,7 +405,8 @@ function argv(value) {
 function requestArgs(kind, args) {
     var rule = REQUESTS[kind].args;
     if (rule === "capture-rules") return Array.isArray(args) && (args[0] === "unset" && args.length === 1
-        || args[0] === "set" && args.slice(1).every(p => printable(p, 1, 1024) && !p.includes(",")) && args.slice(1).join(",").length <= 1024);
+        || args[0] === "set" && typeof args[1] === "string" && /^[0-9a-f]{32}$/.test(args[1])
+            && args.slice(2).every(p => printable(p, 1, 1024) && !p.includes(",")) && args.slice(2).join(",").length <= 1024);
     if (rule === "input-point") return Array.isArray(args) && (args.length === 0
         || args.length === 1 && args[0] === "cursor"
         || args.length === 2 && (args.every(Number.isSafeInteger) || args[0] === "text" && text(args[1])));

@@ -57,7 +57,7 @@ function verifyProvider(library, pluginsSource, capabilitiesSource, hyprlandSour
     const twoArgs = method => (provider, done) => provider[method](null, done);
     for (const [method, body, call, kind] of [["observeInput", factoryMatches[0][1], twoArgs("observeInput"), "bar"],
         ["readWindows", factoryMatches[0][1], (provider, done) => provider.readWindows(done), "bar"],
-        ["captureRules", factoryMatches[0][1], (provider, done) => provider.captureRules([], done), "service"],
+        ["captureRules", factoryMatches[0][1], (provider, done) => provider.captureRules([], null, done), "service"],
         ["resolveKeys", keyFactoryMatches[0][1], twoArgs("resolveKeys"), "bar"]]) {
         const lifetime = library.create(error => { throw error; });
         const ctx = vm.runInNewContext("(" + contextMatches[0][1] + ")", {
@@ -68,7 +68,8 @@ function verifyProvider(library, pluginsSource, capabilitiesSource, hyprlandSour
         let observations = 0;
         const read = (input, done) => { observations++; pending = done; };
         const factory = vm.runInNewContext("ctx => {" + body + "\n}", {
-            Dispatch: { PLUGIN_DISPATCHERS: [] }, Compositor: { observeInput: read, readWindows: done => read(null, done), captureRules: read }, root: { resolveKeys: read },
+            Dispatch: { PLUGIN_DISPATCHERS: [] }, Compositor: { observeInput: read, readWindows: done => read(null, done),
+                captureRules: (patterns, identity, done) => read(patterns, done) }, root: { resolveKeys: read },
             // The answer's shape is scripts/test-input-facts.js's; this row holds only its delivery.
             State: { pluginKeys: value => value }
         });
@@ -111,8 +112,8 @@ try {
         [file, "closed = true;", "closed = false;", "lifetime closes before release"],
         [pluginsFile, "return row.lifetime.active;", "return true;", "context reads the live lifetime"],
         [capabilitiesFile, "if (!ctx.active) return;", "if (false) return;", "disposed requests are dropped"],
-        [capabilitiesFile, "Compositor.captureRules(patterns, value => { if (ctx.active) done(value); });",
-            "Compositor.captureRules(patterns, value => { if (true) done(value); });", "disposed capture rule replies are dropped"],
+        [capabilitiesFile, "Compositor.captureRules(patterns, identity, value => { if (ctx.active) done(value); });",
+            "Compositor.captureRules(patterns, identity, value => { if (true) done(value); });", "disposed capture rule replies are dropped"],
         [capabilitiesFile, "Compositor.observeInput(point, value => { if (ctx.active) done(value); });",
             "Compositor.observeInput(point, value => { if (true) done(value); });", "disposed input replies are dropped"],
         [capabilitiesFile, "if (ctx.active) Compositor.readWindows(", "if (true) Compositor.readWindows(", "disposed window requests are dropped"],

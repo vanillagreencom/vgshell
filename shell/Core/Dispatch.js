@@ -965,19 +965,26 @@ function switchLayoutRequest(target) {
 
 // Hyprland 0.57.2 hlWindowRule reuses a named rule, and its RE2 matcher
 // takes the whole field. Escape each literal before quoting the Lua string.
-function captureRulesRequest(patterns, usingLua) {
+function captureRulesRequest(patterns, identity, usingLua) {
     if (usingLua !== true) return { ok: false, error: "refused: capture-rules=session=classic" };
     if (!Array.isArray(patterns) || patterns.some(p => typeof p !== "string" || !p || /[\x00-\x1f\x7f,]/.test(p))
             || patterns.join(",").length > 1024)
         return { ok: false, error: "refused: capture-rules=patterns" };
+    if (identity === null ? patterns.length !== 0 : typeof identity !== "string" || !/^[0-9a-f]{32}$/.test(identity))
+        return { ok: false, error: "refused: capture-rules=identity" };
     var regex = JSON.stringify("(?is).*(" + patterns.map(HyprlandLayer.windowTitlePattern).join("|") + ").*");
     var rules = ["class", "initial_class", "title", "initial_title"].map(function (field) {
         var name = 'hl.window_rule({ name = "vgs-capture-' + field + '", ';
         return name + (patterns.length ? "enabled = true, match = { " + field + " = " + regex + " }, no_screen_share = true" : "enabled = false") + " })";
     });
     rules.push("hl.exec_scheduled_prop_refresh_immediately()");
+    // Hyprland 0.57.2's Lua reload rebuilds the state that owns the rules and this global.
+    rules.push("vgs_capture_rules = " + (identity === null ? "nil" : JSON.stringify(identity)));
     return { ok: true, argv: ["hyprctl", "eval", rules.join("\n")] };
 }
+
+// Hyprland 0.57.2 prints Lua return values only for repl, not eval.
+var CAPTURE_RULES_READ = ["repl", "return vgs_capture_rules"];
 
 function monitorEvalRequest(lua, usingLua) {
     if (usingLua !== true)

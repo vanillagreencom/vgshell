@@ -377,7 +377,7 @@ Item {
         if (message.kind === "screen.rules") {
             const refusal = Protocol.lockedRefusal(message.kind, lockObservation(), message.args);
             if (refusal !== "") return done(refusal);
-            const answer = shell.compositor.captureRules(message.args.slice(1), done);
+            const answer = shell.compositor.captureRules(message.args.slice(2), message.args[0] === "set" ? message.args[1] : null, done);
             if (answer !== "ok") done(answer);
             return;
         }

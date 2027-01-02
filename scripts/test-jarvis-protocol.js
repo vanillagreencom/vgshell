@@ -827,7 +827,7 @@ for (const message of [request, { ...request, kind: "run.detached", args: ["gio"
 for (const kind of Object.keys(Protocol.REQUESTS)) {
     const rule = Protocol.REQUESTS[kind].args;
     const args = kind === "dictation.state" ? ["idle"] : rule === "argv" ? ["program"] : rule === "task-spec" ? ["/private/task.json"] : rule === "input-point" ? [1, 2]
-        : rule === "capture-rules" ? ["set", "vault"] : rule.map(type => type === "text" ? "value" : 1);
+        : rule === "capture-rules" ? ["set", "a".repeat(32), "vault"] : rule.map(type => type === "text" ? "value" : 1);
     assert.equal(Protocol.accept(changed(request, { kind, args }), "daemon").kind, kind);
 }
 assert.equal(Protocol.accept(changed(request, { kind: "dictation.state", args: ["recording"] }), "daemon").kind, "dictation.state");
@@ -878,9 +878,11 @@ const box = { x: 80, y: 30, w: 20, h: 10 };
 const report = { ...show, phase: "ending", size: [100, 40], inset: [0, 10], marks: [box] };
 function screenRows(logic) {
     const kind = "screen.rules";
-    for (const args of [["set"], ["set", "one", "two"], ["unset"]])
+    const identity = "a".repeat(32);
+    for (const args of [["set", identity], ["set", identity, "one", "two"], ["unset"]])
         assert.equal(logic.accept(changed(request, { kind, args }), "daemon").kind, kind);
-    for (const args of [[], ["unset", "one"], ["set", ""], ["set", "a,b"], ["set", "a\n"], ["set", "a".repeat(1025)]])
+    for (const args of [[], ["unset", identity], ["set"], ["set", "vault"], ["set", 1], ["set", identity.toUpperCase()],
+        ["set", identity + "\n"], ["set", identity, ""], ["set", identity, "a,b"], ["set", identity, "a\n"], ["set", identity, "a".repeat(1025)]])
         assert.throws(() => logic.accept(changed(request, { kind, args }), "daemon"), /protocol=request-args/);
     assert.equal(logic.lockedRefusal(kind, true, ["unset"]), "");
     const reload = { v: 1, type: "screen-reloaded", gen: 3, revision: hello.revision };

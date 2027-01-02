@@ -187,7 +187,7 @@ Singleton {
     Timer {
         id: captureReset
         interval: 2500
-        onTriggered: if (Hyprland.usingLua) root.captureRules([], () => {})
+        onTriggered: if (Hyprland.usingLua) root.captureRules([], null, () => {})
     }
 
     function cancelCaptureSets() {
@@ -209,14 +209,14 @@ Singleton {
     }
 
     // Only the core passes null to defer cleanup. A later explicit unset supersedes it.
-    function captureRules(patterns, done) {
+    function captureRules(patterns, identity, done) {
         if (done === null) { cancelCaptureSets(); captureReset.restart(); return; }
-        const r = Dispatch.captureRulesRequest(patterns, Hyprland.usingLua);
+        const r = Dispatch.captureRulesRequest(patterns, identity, Hyprland.usingLua);
         if (!r.ok) return r.error;
-        if (patterns.length === 0) { captureReset.stop(); cancelCaptureSets(); }
+        if (identity === null) { captureReset.stop(); cancelCaptureSets(); }
         else if (captureReset.running) return "refused: capture-rules=resetting";
         const previous = captureState;
-        const request = { kind: patterns.length === 0 ? "unset" : "set", warned: previous?.warned === true };
+        const request = { kind: identity === null ? "unset" : "set", warned: previous?.warned === true };
         captureState = request;
         const queued = enqueue(r.argv, answer => {
             captureAnswer(request, answer);
@@ -443,7 +443,7 @@ Singleton {
 
     function readWindows(done) {
         if (typeof done !== "function") throw new Error("refused: windows=callback");
-        if (captureState?.kind === "retry" && !captureReset.running) captureRules([], () => {});
+        if (captureState?.kind === "retry" && !captureReset.running) captureRules([], null, () => {});
         windowsWaiting = windowsWaiting.concat([done]);
         windowsReader.read(["hyprctl", "--batch", Dispatch.WINDOW_STATE_REQUEST], null);
     }

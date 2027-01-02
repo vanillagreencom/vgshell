@@ -187,11 +187,11 @@ function create({ Dispatch, Launch, request, environment, clock, bounds = BOUNDS
         return new Promise(resolve => clock.set(resolve, ms));
     }
 
-    function hyprctl(args) {
+    function hyprctl(args, timeout = bounds.hyprctlMs) {
         return new Promise((resolve, reject) => {
             if (closed) { reject(new Error("closed")); return; }
             const child = cp.execFile("hyprctl", args, { env: environment, encoding: "utf8",
-                timeout: bounds.hyprctlMs, maxBuffer: bounds.hyprctlBytes, killSignal: "SIGKILL" }, (error, stdout) => {
+                timeout, maxBuffer: bounds.hyprctlBytes, killSignal: "SIGKILL" }, (error, stdout) => {
                 children.delete(child);
                 if (error === null) resolve(stdout);
                 else reject(new Error(error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "output-limit"
@@ -376,7 +376,14 @@ function create({ Dispatch, Launch, request, environment, clock, bounds = BOUNDS
         return parts.map(part => part === "true" ? true : part === "false" ? false : null);
     }
 
-    return Object.freeze({ records, probe: state, reading, captureHidden, close });
+    async function captureRulesMatch(identity, ms) {
+        if (typeof identity !== "string" || ms < 1) return false;
+        // The daemon and shell use the same Hyprland instance socket.
+        try { return (await hyprctl(Dispatch.CAPTURE_RULES_READ, Math.min(ms, bounds.hyprctlMs))).trim() === identity; }
+        catch { return false; }
+    }
+
+    return Object.freeze({ records, probe: state, reading, captureHidden, captureRulesMatch, close });
 }
 
 /**
@@ -399,7 +406,8 @@ function install({ router, ...options }) {
         // command's do. The router refuses a call for them as unavailable.
         return false;
     });
-    return { ready, read: desktop.reading, captureHidden: desktop.captureHidden, readMs: (options.bounds || BOUNDS).hyprctlMs,
+    return { ready, read: desktop.reading, captureHidden: desktop.captureHidden, captureRulesMatch: desktop.captureRulesMatch,
+        readMs: (options.bounds || BOUNDS).hyprctlMs,
         close() { lifetime = "closed"; desktop.close(); } };
 }
 

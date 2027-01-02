@@ -93,7 +93,7 @@ def capture():
     outputs = ["FIX-1", "FIX-2"] if "--monitors=all" in sys.argv else ["FIX-1"]
     for output in outputs:
         ran = standin("grim", "-c", "-t", "jpeg", "-q", "75", "-o", output, "-s", "1", "-")
-        tell(kind="frame", output=output, captured=ran[2] != "")
+        tell(kind="frame", output=output, captured=ran[2] != "", delivered=bool(ran[1]))
 if mode == "captures-paced":
     tell(kind="waiting")
     if suite.recv(1) == b"1":
@@ -102,6 +102,10 @@ if mode == "captures-paced":
         if suite.recv(1) == b"1":
             capture()
             capture()
+if mode == "captures-guard":
+    tell(kind="waiting")
+    while suite.recv(1) == b"1": capture()
+    report("DONE: Selected the first Monday."); hangup()
 while mode == "captures": capture(); time.sleep(0.05)
 def accepted(): say('[ 2.10s] [SKYDIVE -> CLIENT] input.accepted: {"type":"input.accepted"}')
 if mode.startswith("takes"): accepted()
@@ -264,6 +268,8 @@ async function main() {
     // The windows whose no_screen_share is on, which hyprctl's getprop reads.
     const PROPS = path.join(runtime, "hidden.json");
     const RULES = path.join(runtime, "rules.json");
+    const IDENTITY = path.join(runtime, "rules.identity");
+    const REPL_FAULT = path.join(runtime, "repl.fault");
     const properties = () => JSON.parse(fs.readFileSync(PROPS, "utf8"));
     const hidden = () => [...new Set(properties().concat(JSON.parse(fs.readFileSync(RULES, "utf8"))))];
     let active = false, windows = [];
@@ -284,7 +290,11 @@ async function main() {
             const refused = Protocol.lockedRefusal(kind, locked, args);
             if (refused !== "") { setImmediate(() => done({ kind: "answer", answer: refused, data: null })); return; }
             if (kind === "screen.rules") {
-                assert.deepEqual(args, args[0] === "set" ? ["set", "bitwarden"] : ["unset"]);
+                if (args[0] === "set") {
+                    assert.match(args[1], /^[0-9a-f]{32}$/);
+                    assert.deepEqual(args.slice(2), ["bitwarden"]);
+                } else assert.deepEqual(args, ["unset"]);
+                fs.writeFileSync(IDENTITY, args[0] === "set" ? args[1] : "nil");
                 active = hides && args[0] === "set";
                 refresh();
             } else if (hides) fs.writeFileSync(PROPS, JSON.stringify(properties().filter(address => address !== args[0]).concat(args[1] === "set" ? [args[0]] : [])));
@@ -1313,14 +1323,18 @@ printf 'frame %s\n' "$$"
                     const { onScreen, workspaceKey } = load(${JSON.stringify(path.join(tree, "shell/Core/Dispatch.js"))});
                     const state = ${JSON.stringify({ monitors: MONITORS, clients: [plain(), secret()], active: plain() })};
                     const on = () => JSON.parse(fs.readFileSync(${JSON.stringify(PROPS)}, "utf8"));
+                    let identity = null;
                     const answer = (kind, args) => {
                         if (kind === "input.observe") return "refused: input=target";
                         if (kind !== "screen.rules") throw new Error("unexpected request");
+                        identity = args[0] === "set" ? args[1] : null;
                         fs.writeFileSync(${JSON.stringify(PROPS)}, JSON.stringify(args[0] === "set" ? ["0xa1"] : []));
                         return "ok";
                     };
                     require(${JSON.stringify(path.join(folder, "ScreenTask.js"))}).install({ data: "/unused", client: () => (${JSON.stringify({ programs: installed, pins })}),
-                        session: { ready: Promise.resolve(true), read: async () => ({ kind: "state", state }), captureHidden: async addresses => addresses.map(address => on().includes(address)) },
+                        session: { ready: Promise.resolve(true), read: async () => ({ kind: "state", state }),
+                            captureHidden: async addresses => addresses.map(address => on().includes(address)),
+                            captureRulesMatch: async expected => expected === identity },
                         router: { observe() {}, register(id, record) {
                             if (process.argv[2] === "next") fs.writeFileSync(${JSON.stringify(registered)}, "");
                             else {
@@ -1521,6 +1535,133 @@ printf 'frame %s\n' "$$"
                 });
             }
         }],
+        ["task-late-reload", async folder => {
+            show([plain(), secret()]);
+            const grim = path.join(root, "task-grim-fixture");
+            fs.writeFileSync(grim, `#!/bin/sh
+[ "$*" = "-c -t jpeg -q 75 -o FIX-1 -s 1 -" ] || exit 1
+printf '%s\\n' captured >&2
+printf '%s\\n' frame
+`, { mode: 0o700 });
+            const { BOUNDS } = require(path.join(folder, "ScreenTask.js"));
+            // The stalled focus reply must not close frames via the late-read timer.
+            const clock = { ...CLOCK, set: (fn, ms) => ms === BOUNDS.late ? null : CLOCK.set(fn, ms) };
+            const child = require(path.join(folder, "Child.js"));
+            const run = child.run;
+            child.run = (file, args, ports) => {
+                if (args.includes("/usr/bin/bwrap")) {
+                    // The task binds /usr as a whole; overlay just the grim binary.
+                    const mount = args.indexOf("/usr") - 1;
+                    assert.deepEqual(args.slice(mount, mount + 3), ["--ro-bind", "/usr", "/usr"]);
+                    args = [...args];
+                    args.splice(mount + 3, 0, "--ro-bind", grim, "/usr/bin/grim");
+                }
+                return run(file, args, ports);
+            };
+            try {
+                await within(folder, "captures-paced", { clock }, async w => {
+                    await w.propose();
+                    w.yes();
+                    await until(() => told("waiting").length === 1, "client ready");
+                    const marker = path.join(directory, fs.readdirSync(directory)[0], "private");
+                    await until(() => !fs.existsSync(marker), "initial reading opens frames");
+                    suite.client.write("1");
+                    await until(() => told("waiting").length === 2, "first capture finished");
+                    assert.equal(told("frame")[0].delivered, true, "first frame was delivered with the rules in place");
+                    assert.deepEqual(hidden(), ["0xa1"]);
+                    let reply;
+                    w.facts.onFocus = done => { reply = done; };
+                    await until(() => reply, "reading in progress");
+                    active = false;
+                    fs.writeFileSync(IDENTITY, "nil");
+                    refresh();
+                    assert.deepEqual(hidden(), []);
+                    suite.client.write("1");
+                    await until(() => told("frame").length === 3, "client received both results");
+                    w.facts.reload();
+                    w.facts.onFocus = null;
+                    reply({ kind: "answer", answer: "ok", data: MAIL });
+                    const frames = told("frame").slice(1);
+                    assert.deepEqual(frames.map(frame => frame.captured), [false, false], "no grant after the rules fell");
+                    assert.deepEqual(frames.map(frame => frame.delivered), [false, false], "no frame was delivered after the rules fell");
+                });
+            } finally { child.run = run; }
+        }],
+        ...["late", "missing", "unreadable", "private", "window", "display", "reinstalled"].map(fault => ["task-commit-" + fault, async folder => {
+            const windows = [plain(), secret()];
+            show(windows);
+            const sync = fs.mkdtempSync(path.join(root, "frame-barrier-"));
+            const grim = path.join(sync, "grim");
+            const entered = path.join(sync, "entered"), proceed = path.join(sync, "proceed");
+            fs.writeFileSync(grim, `#!/bin/sh
+[ "$*" = "-c -t jpeg -q 75 -o FIX-1 -s 1 -" ] || exit 1
+: > /frame-barrier/entered
+while [ ! -e /frame-barrier/proceed ]; do sleep 0.005; done
+printf '%s\\n' captured >&2
+printf '%s\\n' frame
+`, { mode: 0o700 });
+            const child = require(path.join(folder, "Child.js"));
+            const run = child.run;
+            child.run = (file, args, ports) => {
+                if (args.includes("/usr/bin/bwrap")) {
+                    const mount = args.indexOf("/usr") - 1;
+                    assert.deepEqual(args.slice(mount, mount + 3), ["--ro-bind", "/usr", "/usr"]);
+                    args = [...args];
+                    args.splice(mount + 3, 0, "--bind", sync, "/frame-barrier", "--ro-bind", grim, "/usr/bin/grim");
+                }
+                return run(file, args, ports);
+            };
+            const { BOUNDS } = require(path.join(folder, "ScreenTask.js"));
+            const clock = { ...CLOCK, set: (fn, ms) => ms === BOUNDS.late ? null : CLOCK.set(fn, ms) };
+            try {
+                await within(folder, "captures-guard", { clock }, async w => {
+                    const { answered } = await w.propose(); w.yes();
+                    await until(() => told("waiting").length === 1, "client ready");
+                    const marker = path.join(directory, fs.readdirSync(directory)[0], "private");
+                    await until(() => !fs.existsSync(marker), "initial reading opens frames");
+                    let reply;
+                    w.facts.onFocus = done => { reply = done; };
+                    await until(() => reply, "watcher reading is in progress");
+                    suite.client.write("1");
+                    await until(() => fs.existsSync(entered), "grim has the grant");
+                    const initial = fs.readFileSync(IDENTITY, "utf8");
+                    if (fault === "late" || fault === "missing" || fault === "unreadable") fs.writeFileSync(REPL_FAULT, fault);
+                    if (fault === "private") {
+                        show([...windows, secret({ address: "0xa2" })]);
+                        fs.writeFileSync(RULES, '["0xa1"]');
+                    }
+                    if (fault === "window") show([plain({ title: "Changed" }), secret()]);
+                    if (fault === "display") show(windows, [{ ...MONITORS[0], width: 300 }, MONITORS[1]]);
+                    if (fault === "reinstalled") {
+                        fs.writeFileSync(IDENTITY, "nil");
+                        active = false; refresh();
+                        assert.deepEqual(hidden(), []);
+                        active = true; refresh();
+                        fs.writeFileSync(IDENTITY, crypto.randomBytes(16).toString("hex"));
+                        assert.deepEqual(hidden(), ["0xa1"]);
+                    }
+                    fs.writeFileSync(proceed, "");
+                    await until(() => told("frame").length === 1, "client receives the first result");
+                    assert.deepEqual(told("frame").map(({ captured, delivered }) => [captured, delivered]), [[true, false]]);
+                    fs.rmSync(REPL_FAULT, { force: true });
+                    show(windows);
+                    if (fault === "reinstalled") w.facts.reload();
+                    w.facts.onFocus = null;
+                    reply({ kind: "answer", answer: "ok", data: MAIL });
+                    await until(() => !fs.existsSync(marker) && (fault !== "reinstalled" || fs.readFileSync(IDENTITY, "utf8") !== initial),
+                        "the task is open for another frame");
+                    suite.client.write("1");
+                    await until(() => told("frame").length === 2, "client receives the second result");
+                    assert.equal(told("frame")[1].delivered, true);
+                    suite.client.write("d");
+                    assert.equal((await answered).outcome, "completed");
+                    await clean(w, fault);
+                });
+            } finally {
+                fs.rmSync(REPL_FAULT, { force: true });
+                child.run = run;
+            }
+        }]),
         ["task-outputs", async folder => {
             const windows = [plain(), secret({ monitor: 1, workspace: { id: 2, name: "2" }, at: [340, 30] })];
             show(windows);
@@ -1848,8 +1989,15 @@ printf 'frame %s\n' "$$"
                 fs.writeFileSync(path.join(box, "generation"), "first\n");
                 const run = body => {
                     fs.rmSync(path.join(box, "private"), { force: true });
+                    for (const file of ["events", "grant", "commit"]) fs.rmSync(path.join(box, file), { force: true });
+                    fs.writeFileSync(path.join(box, "generation"), "first\n");
                     fs.writeFileSync(path.join(box, "capture"), "#!/bin/sh\n" + body + "echo \"frame $*\"\n", { mode: 0o755 });
-                    const ran = cp.spawnSync("/bin/sh", ["-c", text.replaceAll("/run/jarvis/control", box).replaceAll("/usr/bin/grim", box + "/capture"), "grim", "-o", "FIX-1", "-"], { encoding: "utf8" });
+                    // This direct wrapper check supplies replies, not the rule
+                    // judge exercised by the task-commit cases.
+                    const wrapper = text.replace("sleep 0.005", `read -r event <"${box}/events"
+        case "$event" in capture) echo 1 >"${box}/grant";; captured) echo 1 >"${box}/commit";; esac`)
+                        .replaceAll("/run/jarvis/control", box).replaceAll("/usr/bin/grim", box + "/capture");
+                    const ran = cp.spawnSync("/bin/sh", ["-c", wrapper, "grim", "-o", "FIX-1", "-"], { encoding: "utf8", timeout: 2000 });
                     return [ran.status, ran.stdout];
                 };
                 assert.deepEqual(run(""), [0, "frame -o FIX-1 -\n"]);
@@ -1986,7 +2134,14 @@ printf 'frame %s\n' "$$"
         ["kills-the-helper", 'kill -KILL \\"$client\\"; }', "kill -KILL -1; }", "ignores-stop"],
         ["gate-left-open", 'for (const folder of left) fs.writeFileSync(path.join(directory, folder, MARKER), "");', "", "daemon-killed"],
         ["reload-open", "        running.shut?.();", "", "task-outputs"],
-        ["gate-open", 'if (view.kind !== "shared") shut();', "", "frames"]
+        ["gate-open", 'if (view.kind !== "shared") shut();', "", "frames"],
+        ["no-frame-grant-read", "open(frame.identity) && await matches(frame.identity)",
+            "open(frame.identity)", "task-late-reload"],
+        ...["late", "missing", "unreadable", "reinstalled"].map(fault => ["no-frame-commit-read-" + fault,
+            "view.frameKey === frame.key && await matches(frame.identity)", "view.frameKey === frame.key", "task-commit-" + fault]),
+        ...["private", "window", "display"].map(fault => ["no-frame-commit-view-" + fault,
+            'view.kind === "shared" && view.frameKey === frame.key && await matches(frame.identity)',
+            "await matches(frame.identity)", "task-commit-" + fault])
     ];
     const only = process.argv.slice(3);
     try {
@@ -2015,8 +2170,21 @@ world(main, folder => {
     const file = path.join(folder, "hyprctl");
     const text = fs.readFileSync(file, "utf8");
     const at = 'if sys.argv[1:] == ["--batch", "j/clients';
+    const beforeState = 'if os.path.exists(os.path.join(run, "hyprctl.delay")):';
     assert.equal(text.split(at).length, 2, "the shared stand-in's first read");
-    fs.writeFileSync(file, text.replace(at, () => `reads = sys.argv[2].split(";") if sys.argv[1] == "--batch" else [" ".join(sys.argv[1:])]
+    assert.equal(text.split(beforeState).length, 2, "the shared stand-in's state fault");
+    const repl = `if sys.argv[1:] == ["repl", "return vgs_capture_rules"]:
+    fault = os.path.join(run, "repl.fault")
+    if os.path.exists(fault):
+        with open(fault) as f:
+            mode = f.read()
+        if mode == "late": time.sleep(0.65)
+        if mode == "missing": end(0)
+        if mode == "unreadable": end(0, "error: no Lua value")
+    with open(os.path.join(run, "rules.identity")) as f:
+        end(0, f.read())
+`;
+    fs.writeFileSync(file, text.replace(beforeState, () => repl + beforeState).replace(at, () => `reads = sys.argv[2].split(";") if sys.argv[1] == "--batch" else [" ".join(sys.argv[1:])]
 if all(read.startswith("getprop address:") and read.endswith(" no_screen_share") for read in reads):
     with open(os.path.join(run, "hidden.json")) as f:
         on = json.load(f)

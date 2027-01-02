@@ -13,6 +13,10 @@
 # request before it, and the harness's own Lua read agrees with it once.
 # A shim that holds each dispatch for a second shows that a read asked in
 # the lock's own turn waits for it.
+# The rule identity and its window property must both disappear on a reload,
+# including the reload caused by a theme's change to the wired VGS layer.
+# loads: scripts/smoke/rows/hyprland-consent.sh -- the row wires the layer this theme change reloads
+# loads: shell/Core/Dispatch.js bin/lib/qml-library.js -- the rule producer and reader loaded by Node
 set -euo pipefail
 leak_plugin_setup acme.probe true || { fail "compositor-dispatchers: fixture precondition failed"; return 1; }
 expect_poll "the shared fixture is built before its dependent reads" True record_exists acme.probe
@@ -23,6 +27,28 @@ c = next((c for c in json.load(sys.stdin) if c["address"] == sys.argv[1]), None)
 print("absent" if c is None else json.dumps(c[sys.argv[2]]))' "$1" "$2"
 }
 dispatch_capture_hidden() { hypr getprop "address:$1" no_screen_share; }
+dispatch_rule_program() {
+  node -e '
+const root = process.argv[1];
+const dispatch = require(root + "/bin/lib/qml-library.js").load(root + "/shell/Core/Dispatch.js");
+if (process.argv[2] === "read") console.log(dispatch.CAPTURE_RULES_READ.join("\n"));
+else {
+    const r = dispatch.captureRulesRequest(["other"], process.argv[2], true);
+    if (!r.ok) throw new Error(r.error);
+    console.log(r.argv[2]);
+}' "$source_repo" "$1"
+}
+dispatch_rule_set() {
+  local lua
+  lua="$(dispatch_rule_program "$1")" || return
+  hypr eval "$lua"
+}
+dispatch_rule_identity() { hypr "${dispatch_rule_read[@]}"; }
+dispatch_theme_reset_read() {
+  [[ -s $hypr_layer ]] && ! cmp -s -- "$hypr_layer" "$dispatch_keep/layer" || return 1
+  dispatch_rule_identity
+}
+dispatch_theme_restored() { cmp -s -- "$hypr_layer" "$dispatch_keep/layer" && printf 'yes\n'; }
 dispatch_monitor() {
   hypr -j monitors | py_reply 'import json,sys
 print(next((m["name"] for m in json.load(sys.stdin) if m["focused"]), "absent"))'
@@ -105,6 +131,14 @@ for dispatch_shim in hyprctl.dispatch-noop hyprctl.dispatch-slow hyprctl.power-t
 done
 dispatch_config_saved=false
 dispatch_output_owned=false
+dispatch_theme_changed=false
+dispatch_restore_theme() {
+  if [[ -f $dispatch_keep/theme.json ]]; then
+    cp -- "$dispatch_keep/theme.json" "$theme.tmp" && mv -T -- "$theme.tmp" "$theme"
+  else
+    rm -f -- "$theme"
+  fi
+}
 dispatch_restore_config() {
   local reply
   cp -- "$sandbox/hyprland-before-dispatch.lua" "$dispatch_config.next" || return
@@ -123,6 +157,7 @@ dispatch_abandon() {
   dispatch_restore_shim || status=1
   if [[ $dispatch_output_owned == true ]]; then create_output_remove "$dispatch_output" || status=1; fi
   if [[ $dispatch_config_saved == true ]]; then dispatch_restore_config || status=1; fi
+  if [[ $dispatch_theme_changed == true ]]; then dispatch_restore_theme || status=1; fi
   return "$status"
 }
 smoke_row_abandon=(dispatch_abandon)
@@ -306,6 +341,30 @@ if open_toplevel "$sandbox/dispatch-target.log" smoke.dispatch target; then
     expect "the other window stays visible to captures" false dispatch_capture_hidden "$dispatch_other"
     expect "showing to captures again is accepted" ok probe dispatch "hideFromCapture $dispatch_target unset"
     expect_poll "the addressed window is visible to captures again" false dispatch_capture_hidden "$dispatch_target"
+
+    dispatch_read_program="$(dispatch_rule_program read)"
+    mapfile -t dispatch_rule_read <<<"$dispatch_read_program"
+    dispatch_first_identity=00112233445566778899aabbccddeeff
+    dispatch_second_identity=ffeeddccbbaa99887766554433221100
+    expect "the capture rules set is accepted" ok dispatch_rule_set "$dispatch_first_identity"
+    expect "the rule set identity is readable" "$dispatch_first_identity" dispatch_rule_identity
+    expect_poll "the same set hides the matched window" true dispatch_capture_hidden "$dispatch_other"
+    expect "the nested compositor accepts a full reload" ok hypr reload
+    expect_poll "a full reload forgets the capture rules identity" nil dispatch_rule_identity
+    expect_poll "the matched window is visible after a full reload" false dispatch_capture_hidden "$dispatch_other"
+
+    expect "a new capture rules set is accepted" ok dispatch_rule_set "$dispatch_second_identity"
+    expect "the new identity is readable before the theme change" "$dispatch_second_identity" dispatch_rule_identity
+    expect_poll "the new rules hide the matched window" true dispatch_capture_hidden "$dispatch_other"
+    cp -- "$hypr_layer" "$dispatch_keep/layer"
+    if [[ -f $theme ]]; then cp -- "$theme" "$dispatch_keep/theme.json"; fi
+    dispatch_theme_changed=true
+    write_theme '{ "schemaVersion": 1, "name": "capture-rule-test", "tokens": { "palette": { "accent": "#a8330a" } } }'
+    expect_poll "the changed theme layer reload forgets the capture rules identity" nil dispatch_theme_reset_read
+    expect_poll "the matched window is visible after the theme reload" false dispatch_capture_hidden "$dispatch_other"
+    dispatch_restore_theme
+    expect_poll "the theme layer is restored" yes dispatch_theme_restored
+    dispatch_theme_changed=false
 
     expect "the target gets a known starting position" ok probe dispatch "moveWindow $dispatch_target $dispatch_move_start_x $dispatch_move_start_y"
     geometry expect_poll "the starting position is read back" "[$dispatch_move_start_x, $dispatch_move_start_y]" dispatch_client "$dispatch_target" at
