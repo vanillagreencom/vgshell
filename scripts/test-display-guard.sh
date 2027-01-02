@@ -495,6 +495,10 @@ REFUSED = {
 }
 UNNAMED = {"unnamed-mirror": {"mirrorOf": "0"}, "unnamed-disabled": {"disabled": True}}
 PRECREATE_REFUSED = ("missing-rule", "rule-refused", "rule-unread")
+# The reason a refused Extend reports is its first failure, never the
+# cleanup that followed it.
+REFUSAL = {"overlap": "extend-readback", "sideways": "extend-readback", "original-moved": "layout-changed",
+           "missing-rule": "plan-lua", "rule-refused": "eval-refused", "rule-unread": "compositor-unread"}
 # How the user's own displays can change while Extend runs, and how the
 # lease then ends.
 CHANGED = {
@@ -568,7 +572,7 @@ console.log(JSON.stringify(logic.extendPlan(outputs, process.argv[2])));
         try:
             if scenario in REFUSED or scenario in PRECREATE_REFUSED:
                 assert worker.wait(timeout=6) == 1
-                assert json.loads(status.read_text())["state"] == "refused"
+                assert json.loads(status.read_text()) == {"id": lease, "state": "refused", "reason": REFUSAL[scenario]}
                 assert listed() == [dict(base, **moved)] and not journal.exists()
                 assert (root / "created").exists() == (scenario in REFUSED)
                 assert run("--lease-recover") == {"state": "idle"}

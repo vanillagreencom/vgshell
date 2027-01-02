@@ -174,13 +174,15 @@ function suite(lib, check) {
     const extended = lib.parseOutputs(reply([JSON.parse(NESTED_REPLY)[0], bare])).outputs;
     check("Extend names only its own independent output", lib.extendPlan(nested.outputs, name),
         { kind: "extend", before: nested.outputs, output: name,
-            apply: 'hl.monitor({ output = "VGS-EXTEND-1-2-3", mode = "1920x1080@60", position = "1756x0", scale = 1, transform = 0, disabled = false, mirror = "" })' });
+            apply: 'hl.monitor({ output = "VGS-EXTEND-1-2-3", mode = "1920x1080@60", position = "auto", scale = 1, transform = 0, disabled = false, mirror = "" })' });
+    // Hyprland places a fixed place before every automatic one, so the
+    // rule never names a place, whatever the lit screens' own places.
     const right = { ...nested.outputs[0], name: "DP-2", x: 1756, y: -30,
         width: 2560, height: 1600, scale: 1.6666666, transform: 1 };
     const off = { ...right, name: "DP-3", x: 5000, disabled: true };
-    check("Extend uses the last lit screen's rounded, rotated right edge",
+    check("Extend leaves its place to the compositor beside any layout",
         lib.extendPlan([right, off, ...nested.outputs], name).apply,
-        'hl.monitor({ output = "VGS-EXTEND-1-2-3", mode = "1920x1080@60", position = "2716x-30", scale = 1, transform = 0, disabled = false, mirror = "" })');
+        lib.extendPlan(nested.outputs, name).apply);
     check("Extend refuses an existing connector", lib.extendPlan(extended, name), null);
     check("Extend refuses a fallback-only layout", lib.extendPlan([{ ...nested.outputs[0], name: "FALLBACK" }], name), null);
     check("Extend needs a live screen", lib.extendPlan([{ ...nested.outputs[0], disabled: true }], name), null);
@@ -748,7 +750,7 @@ const CONTROLS = [
     ["Lua text injection through a field", "if (!OUTPUT_NAME.test(id)) return \"refused: \" + at + \" identifier refused\";", "if (false) return \"refused: \" + at + \" identifier refused\";"],
     ["restore missing a field", "scale: output.scale,", ""],
     ["a negative position refused", 'if (!Number.isInteger(rule.position.x)) return at + ".position.x must be an integer";', 'if (!Number.isInteger(rule.position.x) || rule.position.x < 0) return at + ".position.x must be an integer";', "layoutError accepts a display left of and above the origin"],
-    ["a negative position rendered without its sign", 'return position.x + "x" + position.y;', 'return Math.abs(position.x) + "x" + Math.abs(position.y);', "rulesLines renders a negative position"],
+    ["a negative position rendered without its sign", 'position : position.x + "x" + position.y;', 'position : Math.abs(position.x) + "x" + Math.abs(position.y);', "rulesLines renders a negative position"],
     ["unsized restore keeps an invalid mode", "if (output.width <= 0 || output.height <= 0) delete rule.mode;", ""],
     ["overlap accepted", "if (overlap(rects[i].rect, rects[j].rect)) return \"refused: monitors.layout=overlap a=\" + rects[i].id + \" b=\" + rects[j].id;", ""],
     ["gap accepted", "if (seen.length !== rects.length) return \"refused: monitors.layout=gap\";", ""],

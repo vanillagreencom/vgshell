@@ -515,7 +515,7 @@ function modeText(mode) {
 }
 
 function positionText(position) {
-    return position.x + "x" + position.y;
+    return position === "auto" ? position : position.x + "x" + position.y;
 }
 
 function ruleFields(id, rule) {
@@ -590,22 +590,17 @@ function usable(output) {
 }
 
 // An unnamed rule can mirror or disable the new output, making removal
-// impossible. Name only this connector and place it at the last lit
-// screen's right edge. Hyprland v0.57.2 chose scale 2 for a bare named
-// headless output in the nested desktop, so specify scale 1 as well.
+// impossible. Name only this connector. Hyprland v0.57.2 places outputs
+// with a fixed place first and automatic ones after them, so a fixed
+// place for this output moves every screen on automatic placement; an
+// automatic one, last in that order, moves none (proof run
+// VGS-2812-shots-1798890633-20194). Hyprland v0.57.2 chose scale 2 for a
+// bare named headless output in the nested desktop, so specify scale 1.
 function extendPlan(outputs, name) {
     if (!Array.isArray(outputs) || fallbackLit(outputs).lit || !/^VGS-EXTEND-\d+-\d+-\d+$/.test(name)) return null;
     if (outputs.some(function (row) { return row.name === name; })) return null;
-    var lit = outputs.filter(usable).map(placedRect);
-    if (lit.length === 0) return null;
-    var right = lit.reduce(function (last, next) {
-        return next.x + next.width > last.x + last.width ? next : last;
-    });
-    var rule = {
-        mode: { width: 1920, height: 1080, refresh: 60 },
-        position: { x: right.x + right.width, y: right.y },
-        scale: 1, transform: 0
-    };
+    if (!outputs.some(usable)) return null;
+    var rule = { mode: { width: 1920, height: 1080, refresh: 60 }, position: "auto", scale: 1, transform: 0 };
     return { kind: "extend", before: outputs, output: name, apply: evalLine(name, rule) };
 }
 

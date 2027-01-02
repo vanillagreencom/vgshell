@@ -390,7 +390,8 @@ def restore_lease(files, lock, record):
     return reason
 
 
-def finish(files, lock, record, state):
+def finish(files, lock, record, state, cause=None):
+    # CAUSE, the reason a lease failed, outlives a cleanup that succeeds.
     try:
         if record["plan"].get("kind") == "extend":
             reason = remove_extend(files, lock, record)
@@ -407,7 +408,7 @@ def finish(files, lock, record, state):
         files.write(files.status, {"id": record["id"], "state": "absent", "output": record["plan"]["output"]})
         files.remove(files.release_name(record["id"]))
         return "absent"
-    files.settled(record["id"], state, reason)
+    files.settled(record["id"], state, cause or reason)
     return "idle"
 
 
@@ -455,8 +456,8 @@ def run_lease(files, lock, pid, lease, plan):
                 create_extend(files, lock, record, before, output, apply)
             else:
                 apply_fill(files, lock, plan["apply"], after)
-        except (OSError, ValueError, KeyError, TypeError):
-            finish(files, lock, record, "refused")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            finish(files, lock, record, "refused", reason_for(error))
             return 1
         record["phase"] = "active"
         files.write(files.journal, record)

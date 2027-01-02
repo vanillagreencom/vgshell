@@ -63,6 +63,7 @@ else:
     print("output=" + json.dumps(out))' "$extend_before" "$extend_name"
 }
 extend_before="$(extend_layout)"
+local extend_original="$extend_before"
 printf 'extend: original=%s\n' "$extend_before"
 python3 - "$extend_before" "$extend_name" <<'PY'
 import json, sys
@@ -72,6 +73,7 @@ assert not rows[0]["disabled"] and rows[0]["width"] > 0 and rows[0]["height"] > 
 assert rows[0]["transform"] == 0 and rows[0]["scale"] > 0 and rows[0]["y"] == 0
 PY
 extend_cleanup() {
+  extend_before="$extend_original"
   if [[ -n $extend_pid ]]; then close_toplevel "$extend_pid" "The test window closes" cleanup || return; fi
   if [[ -n $extend_hotplug ]]; then create_output_remove "$extend_hotplug" || return; fi
   if [[ $extend_control == true ]]; then create_output_remove "$extend_name" || return; fi
@@ -375,6 +377,50 @@ create_output_remove "$extend_hotplug" || return 1
 extend_hotplug=""
 extend_returned || return 1
 sl_drop_streams
+
+# Hyprland v0.57.2 places a screen with a fixed place before every screen
+# on automatic placement, whatever their order. Extend must move no screen
+# of either kind: the laptop alone on automatic placement, then beside a
+# second screen, one automatic and the other fixed, in both orders.
+extend_state() { extend_lease | cut -d' ' -f1; }
+extend_peer_lit() {
+  extend_layout | py_reply 'import json,sys
+peer=[row for row in json.load(sys.stdin) if row["name"]==sys.argv[1]]
+print(len(peer)==1 and not peer[0]["disabled"] and peer[0]["width"]>0 and peer[0]["height"]>0)' "$extend_peer"
+}
+extend_placement() {
+  local laptop="$1" peer="$2" mode
+  extend_check expect_poll "A clean layout and idle sender precede the laptop $laptop" clean extend_clean
+  extend_check expect_poll "The picker is ready" ok sl_picker_ready
+  mode="$(mode_scale_of "$screen_name")" || return
+  extend_unnamed=true
+  extend_check expect "Place the laptop $laptop" ok output_mode "$screen_name" "${mode% scale=*}" "${mode##*scale=}" "" "$laptop"
+  if [[ -n $peer ]]; then
+    extend_check expect "Place the second screen $peer" ok hypr eval "$(monitor_rule "$extend_peer" 1920x1080@60 1 "" "$peer")"
+    [[ $(hypr output create headless "$extend_peer") == ok ]] || { fail "The second screen was refused"; return 1; }
+    extend_hotplug="$extend_peer"
+    extend_check expect_poll "The second screen is lit" True extend_peer_lit
+  fi
+  extend_before="$(extend_layout)"
+  printf 'extend: placement laptop=%s peer=%s before=%s\n' "$laptop" "${peer:-none}" "$extend_before"
+  extend_start || return
+  extend_check expect "The guard holds Extend with the laptop $laptop" active extend_state
+  extend_check expect "Stop ends Extend" ok ipc "$sm_id" invoke stop ''
+  extend_check expect_poll "The sender ends after stop" idle sl_phase
+  extend_returned || return
+  sl_drop_streams
+  if [[ -n $extend_hotplug ]]; then
+    create_output_remove "$extend_hotplug" || return
+    extend_hotplug=""
+  fi
+  extend_check expect "Restore the nested display rules" ok hypr reload config-only
+  extend_unnamed=false
+  extend_before="$extend_original"
+  extend_check expect_poll "The original layout returns after the placement case" "$extend_before" extend_layout
+}
+extend_placement auto "" || return 1
+extend_placement 0x0 auto || return 1
+extend_placement auto 1920x0 || return 1
 
 # The planted copy claims removal while keeping its owned connector.
 # The compositor layout assertion must detect the leak before cleanup.
