@@ -466,7 +466,7 @@ var NOT_AVAILABLE = {
     "install-untrusted": ["VGS is installed only for you", "The login screen sees every password, so it works only with a VGS that is installed for all users. Install VGS for all users to set it up."],
     "install-path-unsupported": ["VGS cannot run from this folder", "The name of the VGS folder has a space or a sign that the login screen cannot use. Install VGS for all users to set it up."],
     "other-account": ["Set up by another user", "Another user set up the login screen. Only they can change it."],
-    "unit-masked": ["Turned off by an administrator", "An administrator turned the login screen off. Only they can turn it on again."]
+    "unit-masked": ["Blocked", "The computer blocks the login service (greetd). VGS cannot start it while it is blocked."]
 };
 var NOT_CHECKED = ["Not checked", "VGS could not check the login screen. [Turn Login screen off and on](page:vgs.greeter/Settings) to check again."];
 function notAvailable(pair) { return { tone: "info", text: pair[0], action: false, available: false, hint: pair[1] }; }
@@ -526,13 +526,13 @@ function unattendedRestartState(step) {
         unavailable = ["Not possible on this computer", "Needs an encrypted disk, a security chip (TPM) and the VGS login screen"];
         break;
     case "unknown:journal-unreadable":
-        unavailable = ["VGS could not read the disk key record", "Ask your administrator to check the record against the disk keys before restarting"];
+        unavailable = ["VGS could not read the disk key record", "Check the disk keys. Do not restart until you have verified your disk password."];
         break;
     case "unknown:root-unreadable":
-        unavailable = ["VGS could not check the system disk", "Ask your administrator to check which disk the computer starts from"];
+        unavailable = ["VGS could not check the system disk", "Check which disk the computer starts from"];
         break;
     case "unknown:boot-setup-unverified":
-        unavailable = ["VGS could not verify the startup setup", "Ask your administrator to check the encrypted disk and the security chip"];
+        unavailable = ["VGS could not verify the startup setup", "Check the encrypted disk and the security chip"];
         break;
     default:
         unavailable = ["VGS could not check this", "Open Settings again to retry the check"];

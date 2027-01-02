@@ -146,7 +146,7 @@ device_reply --stderr "Permission denied" timedatectl 1 "" --no-ask-password set
 expect "a second manual choice reaches the service" chosen clock_zone_pick Europe/Paris
 expect_poll "refusal leaves the confirmed zone selected" '["", "Asia/Tokyo", 410]' clock_zone_state
 expect_poll "the refusal reaches the time zone field" True clock_zone_problem
-expect_poll "the permission refusal names who can help" True clock_zone_step "Ask an administrator to change it."
+expect_poll "the refusal names the permission to check" True clock_zone_step "Check your account’s permission to change the system time zone."
 expect "the refusal caused just one attempted write" '[["--no-ask-password", "set-timezone", "Asia/Tokyo"], ["--no-ask-password", "set-timezone", "Europe/Paris"]]' clock_zone_writes
 expect "manual attempts make no location request" '[]' device_calls locate
 device_reply timedatectl 0 "" --no-ask-password set-timezone Europe/London

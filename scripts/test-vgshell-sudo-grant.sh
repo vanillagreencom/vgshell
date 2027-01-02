@@ -1234,7 +1234,7 @@ check "the inline-install-blind mutant keeps the stale root half" test "$(cmp -s
 control no-update-blind "grep -Eq '^usage: sudo .*\[[^]]*N[^]]*\]' <<<\"\$help\" ||" 'true ||'
 touch "$tmp/sudo-old"
 run "the no-update-blind mutant reaches the root half" 0 "" revoke
-control warm-sudo '  sudo -k || refuse 1 "sudo=reset-failed" "VGS could not clear the saved sudo password. Ask your administrator to check sudo."
+control warm-sudo '  sudo -k || refuse 1 "sudo=reset-failed" "VGS could not clear the saved sudo password. End your session before leaving this computer."
   trap' '  true
   trap'
 run "the warm-sudo mutant's revoke" 0 "" revoke

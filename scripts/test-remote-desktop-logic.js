@@ -26,7 +26,7 @@ for (const state of ["ready", "needed", "nixos", "denied", "absent", "unknown"])
     assert.ok(plugin.statusWrite(manifest, {}, "hostingProblem", text || null).ok, state + " hosting");
 }
 for (const [state, recovery] of [
-    ["denied", /masked.*administrator/i],
+    ["denied", /blocks.*SSH server.*Check the SSH service/i],
     ["unknown", /could not read.*Settings/i]
 ]) {
     const step = remote.sshStep(true, state);

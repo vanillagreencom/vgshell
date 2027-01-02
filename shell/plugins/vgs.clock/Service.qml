@@ -275,7 +275,7 @@ Item {
             locateResult(code, text);
         } else if (step === "set") {
             writeFailure = code === 0 ? "" : /permission denied|access denied|authentication|not authorized|operation not permitted/i.test(errors)
-                ? "The system denied permission to change the time zone. Ask an administrator to change it."
+                ? "The system denied permission to change the time zone. Check your account’s permission to change the system time zone."
                 : "Clock could not change the time zone. It could not tell why. Try again.";
             readSystemZone("verify");
         } else if (step === "read" || step === "verify") {

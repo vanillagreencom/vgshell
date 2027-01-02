@@ -184,9 +184,9 @@ var RECHECK_HINT = "Close and open Settings to check again.";
 // (probe_service), a unit systemd cannot load (probe_service's other
 // LoadState) and a package manager detector that failed (probe_all).
 var LASTING_HINTS = {
-    "systemctl-missing": "The tool that starts the Bluetooth service is missing. Ask an administrator to start it.",
-    "load-state": "The computer could not load the Bluetooth service. Ask an administrator to repair it.",
-    "system-undetected": "VGS cannot tell how programs are installed on this computer. Ask an administrator to start Bluetooth."
+    "systemctl-missing": "VGS needs systemctl to start Bluetooth. Check that systemd is installed.",
+    "load-state": "The computer could not load the Bluetooth service. Check the BlueZ installation.",
+    "system-undetected": "VGS cannot tell how programs are installed on this computer. Check the package manager and reopen Settings."
 };
 
 // The Settings setup step for the Bluetooth service from STEP, the
@@ -209,7 +209,7 @@ function serviceRow(step, adapters) {
         return { tone: "warning", text: "Not installed", action: "tools", hint: "To pair with Bluetooth devices, VGS needs BlueZ." };
     case "denied":
         return { tone: "info", text: "Turned off", available: false,
-            hint: "An administrator turned Bluetooth off. Only they can turn it on again." };
+            hint: "The computer blocks the Bluetooth service. Check the Bluetooth service settings." };
     case "unknown":
         if (Object.prototype.hasOwnProperty.call(RECHECK_REASONS, step.reason))
             return { tone: "info", text: "VGS could not check Bluetooth", available: false, hint: RECHECK_REASONS[step.reason] + " " + RECHECK_HINT };

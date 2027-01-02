@@ -119,10 +119,10 @@ const bodySource = fs.readFileSync(path.join(mirrorRoot, "MirrorBody.qml"), "utf
 const serviceView = { Logic: logic };
 vm.runInNewContext(serviceSource.match(/    function setup\([^]*?\n    \}/)[0], serviceView);
 const discoveryRows = [
-    ["denied", "unit-masked", /Avahi.*blocked.*administrator/i],
+    ["denied", "unit-masked", /finds TVs.*Avahi.*blocked.*HDMI/i],
     ["unknown", "systemctl-failed", /could not check.*Avahi.*Settings/i],
     ["unknown", "load-state", /could not check.*Avahi.*Settings/i],
-    ["unknown", "systemctl-missing", /systemctl.*administrator/i]
+    ["unknown", "systemctl-missing", /Avahi.*systemd.*Check/i]
 ];
 for (const [state, reason, message] of discoveryRows) {
     const value = serviceView.setup({ state, reason }, true);
@@ -133,8 +133,8 @@ for (const [state, reason, message] of discoveryRows) {
 }
 assert.equal(serviceView.setup({ state: "needed", reason: "inactive" }, true).action, true);
 assert.equal(serviceView.setup({ state: "absent", reason: "unit-missing" }, true).action, "tools");
-assert.match(serviceView.setup({ state: "denied", reason: "firewalld-active" }, false).hint, /firewalld.*administrator/i);
-assert.match(serviceView.setup({ state: "denied", reason: "nixos-unsupported" }, false).hint, /NixOS.*administrator/i);
+assert.match(serviceView.setup({ state: "denied", reason: "firewalld-active" }, false).hint, /firewalld.*HDMI/i);
+assert.match(serviceView.setup({ state: "denied", reason: "nixos-unsupported" }, false).hint, /NixOS.*Check.*firewall/i);
 assert.match(serviceView.setup({ state: "denied", reason: "other-account" }, false).hint, /another account.*owner/i);
 assert.match(bodySource, /visible: root.idle && root.devices.length === 0 && !root.discoveryBlocked/);
 assert.match(bodySource, /visible: root.discoveryBlocked \|\| root.tools.length > 0/);

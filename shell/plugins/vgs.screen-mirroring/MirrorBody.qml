@@ -30,8 +30,8 @@ Column {
     readonly property var missing: shell === null ? [] : shell.requirements.missing
     readonly property bool discoveryOff: !!values.discovery && values.discovery.action === true
     readonly property bool discoveryBlocked: discoveryOff || values.discovery?.available === false || values.discovery?.action === "tools"
-    readonly property string discoveryMessage: discoveryOff ? "Avahi, the service that finds devices, is off."
-        : values.discovery?.hint || "VGS could not check Avahi. Open Settings again to retry the check."
+    readonly property string discoveryMessage: discoveryOff ? "The service that finds TVs (Avahi) is off."
+        : values.discovery?.hint || "VGS could not check the service that finds TVs (Avahi). Open Settings again to retry the check."
     readonly property var tools: missing.filter(name => name === "python3" || name === "avahi-browse")
     readonly property var receiver: values.receiver || ({ phase: "off", name: "" })
     readonly property bool receiving: receiver.phase === "on" || receiver.phase === "starting"

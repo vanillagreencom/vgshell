@@ -54,7 +54,7 @@ case "$status" in
   0) vgs_tui_success "VPN imported. Open VPN to see your saved profiles." ;;
   2) vgs_tui_error "NetworkManager rejected the import request. Open Import a VPN file again from VPN." ;;
   3) vgs_tui_error "The import timed out. Check VPN for the profile before trying again." ;;
-  8) vgs_tui_error "NetworkManager is not running. Ask your administrator to start it, then import the file again." ;;
+  8) vgs_tui_error "NetworkManager is not running. Start NetworkManager, then import the file again." ;;
   *) vgs_tui_error "VGS could not tell why the import failed. Check VPN for the profile before trying again." ;;
 esac
 exit "$status"

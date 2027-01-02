@@ -87,8 +87,8 @@ sm_blocked_discovery() {
   expect_poll "The blocked menu is gone" absent sm_read panel optionsOpen
 }
 device_reply systemctl 3 "" is-active --quiet avahi-daemon.service
-sm_blocked_discovery 0 masked "Avahi is blocked. Ask your administrator to check the Avahi service." || return 1
-sm_blocked_discovery 1 "" "VGS could not check Avahi. Open Settings again to retry the check." || return 1
+sm_blocked_discovery 0 masked "The service that finds TVs (Avahi) is blocked. Use an HDMI cable instead." || return 1
+sm_blocked_discovery 1 "" "VGS could not check the service that finds TVs (Avahi). Open Settings again to retry the check." || return 1
 device_reply systemctl 0 "" is-active --quiet avahi-daemon.service
 rescan "The private Avahi service is available again" --allow-plain-ok
 expect_poll "Avahi is ready before discovery" Ready sm_avahi_value text

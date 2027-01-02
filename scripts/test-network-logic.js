@@ -836,7 +836,7 @@ function suite(logic) {
     const viewOf = (reading, problem = "") => logic.hotspotView(reading, { state: "ready", reason: "configured" }, "", true, true, true, problem, [], false);
     const foreign = logic.hotspotReply(reply({ state: "unknown", saved: false, reason: "foreign-profile", name: "" }));
     const blocked = viewOf(foreign);
-    assert.match(blocked.disabledReason, /profile.*name.*settings.*account.*administrator/i);
+    assert.match(blocked.disabledReason, /profile.*name.*settings.*account.*Check.*NetworkManager/i);
     assert.doesNotMatch(blocked.disabledReason, /forget|delete|remove/i);
     assert.equal(blocked.setup, false);
     assert.equal(blocked.saved, false);
@@ -854,7 +854,7 @@ function suite(logic) {
         ["start", "activation-refused", /refused.*start.*check.*try again/i],
         ["start", "channel-unavailable", /channel.*disconnect.*try again/i],
         ["start", "device-unavailable", /card.*check.*try again/i],
-        ["start", "permission-denied", /denied.*administrator.*permission/i],
+        ["start", "permission-denied", /denied.*Check.*permission/i],
         ["configure", "profile-write-failed", /save.*why.*check/i],
         ["stop", "stop-failed", /stop.*check.*try again/i],
         ["stop", "timeout", /stop.*time.*check/i],
@@ -874,7 +874,7 @@ function suite(logic) {
         assert.doesNotMatch(lost, /refused|did not start|did not stop/i);
     }
     assert.match(viewOf(logic.hotspotReply("")).disabledReason, /could not read.*checking/i);
-    assert.match(viewOf(logic.hotspotReply(reply({ state: "unknown", reason: "permission-denied" }))).disabledReason, /denied.*administrator/i);
+    assert.match(viewOf(logic.hotspotReply(reply({ state: "unknown", reason: "permission-denied" }))).disabledReason, /denied.*Check.*permission/i);
     for (const [reason, pattern] of [
         ["busy", /system change.*wait/i], ["refused: tui=core/system reason=busy-other", /wait/i],
         ["launcher-failed", /setup window.*try again/i], ["launcher-missing", /xdg-terminal-exec/],
@@ -1034,8 +1034,8 @@ function suite(logic) {
     assert.equal(logic.summary({ state: "limited", wifi, ethernet }), logic.stateText("limited"));
     for (const [reply, want] of [
         ["ok", /^$/], ["busy", /^Wait until the current network change is finished\.$/], ["refused: network=absent", /no longer available/],
-        ["refused: network=unmanaged", /does not manage.*administrator.*enable/], ["refused: network=denied", /denied.*administrator.*access/],
-        ["refused: network=auth", /authorization.*administrator.*access/], ["refused: device=absent", /device/],
+        ["refused: network=unmanaged", /does not manage.*Check.*device settings/], ["refused: network=denied", /denied.*Check.*access/],
+        ["refused: network=auth", /authorization.*Check.*access/], ["refused: device=absent", /device/],
         ["refused: device=unavailable", /Wi-Fi/], ["refused: action=unknown", /action/],
         ["refused: portal=unavailable", /sign-in/], ["refused: router=unavailable", /router/],
         ["unavailable", /service/], ["private-data", /could not tell why/]

@@ -141,8 +141,8 @@ const SSH = {
     nixos: { step: { tone: "info", text: "Off", hint: "Other computers cannot connect while SSH is off. Check your NixOS configuration.", action: true }, line: OFF },
     absent: { step: { tone: "info", text: "Not installed", hint: "Install SSH to let other computers connect", action: "tools" },
         line: "Other computers cannot connect: SSH is not installed. [Install it](page:vgs.remote-desktop/Settings/tool:sshd)." },
-    denied: { step: { tone: "info", text: "Blocked", available: false, hint: "The SSH server is masked. Ask your administrator to check why it cannot start." },
-        line: "Other computers cannot connect. The SSH server is masked. Ask your administrator to check why it cannot start." },
+    denied: { step: { tone: "info", text: "Blocked", available: false, hint: "The computer blocks the SSH server. Check the SSH service settings." },
+        line: "Other computers cannot connect. The computer blocks the SSH server. Check the SSH service settings." },
     unknown: { step: { tone: "info", text: "Not checked", available: false, hint: "VGS could not read whether the SSH server runs. Open Settings again to retry the check." },
         line: "Other computers may not connect. VGS could not read whether SSH runs. Open Settings again to retry the check." }
 };

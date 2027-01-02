@@ -146,7 +146,7 @@ refuse() { # STATUS FIRST_LINE [ENGLISH...]
   fi
   (($# == 0)) || printf '%s\n' "$@" >&2
   if [[ ${auto_on:-} == 1 && $# == 0 ]]; then
-    printf 'VGS could not check access to %s.\nAsk your administrator to check sudo and try again.\n' "$package_helper" >&2
+    printf 'VGS could not check access to %s.\nCheck that sudo allows the update helper, then try again.\n' "$package_helper" >&2
   fi
   exit "$status"
 }
@@ -263,10 +263,10 @@ Reinstall VGS and try again." ;;
 Use the system update settings in your NixOS configuration." ;;
     foreign)
       message="A different rule already exists at $location.
-Ask your administrator to check it before turning on Auto update." ;;
+Check this rule before turning on Auto update." ;;
     staging|write|mode|visudo|publish)
       message="VGS could not install the update rule at $location.
-Ask your administrator to check the sudo rules and write access there." ;;
+Check the sudo rules and write access there." ;;
     *)
       message="VGS could not verify the update rule at $location.
 Turn off Auto update to remove any remaining rule, then try again." ;;
@@ -411,8 +411,8 @@ resolve_account() { # UID
 }
 
 with_lock() { # FUNCTION ARGS...
-  trusted "$prefix/run" || refuse 1 "untrusted=$prefix/run" "Ask your administrator to check ownership and permissions on $prefix/run."
-  exec 9>>"$lock_file" || refuse 1 "lock=open path=$lock_file" "Ask your administrator to check write access to $lock_file."
+  trusted "$prefix/run" || refuse 1 "untrusted=$prefix/run" "Check that root owns $prefix/run and only root can write to it."
+  exec 9>>"$lock_file" || refuse 1 "lock=open path=$lock_file" "Check write access to $lock_file."
   flock -w 60 9 || refuse 1 "lock=busy path=$lock_file" "Another grant action held $lock_file for 60 seconds. Wait for it to finish and try again."
   "$@"
 }
@@ -760,7 +760,7 @@ nixos_uninstall() {
 
 # Drops any cached sudo credential now and again when this command ends.
 cold_sudo() {
-  sudo -k || refuse 1 "sudo=reset-failed" "VGS could not clear the saved sudo password. Ask your administrator to check sudo."
+  sudo -k || refuse 1 "sudo=reset-failed" "VGS could not clear the saved sudo password. End your session before leaving this computer."
   trap 'sudo -k || say "sudo=revoke-failed" "the sudo credential may still be cached; run sudo -k"' EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
@@ -1009,7 +1009,7 @@ user_grant() { # [DURATION]
   sudo -k || refuse 1 "sudo=reset-failed before=check"
   if ! sudo -n -N -- /usr/bin/true </dev/null >/dev/null 2>&1; then
     root_half __disable "$uid"
-    refuse 1 "grant=not-effective revoke-exit=$reply_status" "sudo did not honour the rule. Ask your administrator to check whether sudo reads /etc/sudoers.d."
+    refuse 1 "grant=not-effective revoke-exit=$reply_status" "sudo did not honour the rule. Check whether sudo reads /etc/sudoers.d."
   fi
   if [[ $duration == indefinite ]]; then
     printf 'ok sudo-grant=enabled until=indefinite\n'

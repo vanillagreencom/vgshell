@@ -155,7 +155,7 @@ function verifyServiceRow(logic) {
         const hintKind = entry.hint === "" ? "empty" : entry.hint.endsWith(logic.RECHECK_HINT) ? "recheck" : step === "unknown" ? "lasting" : "own";
         assert.equal(hintKind, hint, "service row: " + label + " hint");
         if (hint === "recheck") assert.ok(entry.hint.length > logic.RECHECK_HINT.length, label + " explains why the check failed");
-        if (hint === "lasting") assert.match(entry.hint, /administrator/, label + " names the person who can act");
+        if (hint === "lasting") assert.match(entry.hint, /Check/, label + " names what to check");
         const requirements = checked.requirements.map(row => Object.assign({}, row, { state: row === bluez && step === "absent" ? "missing" : "present" }));
         const problems = setup.setupProblems(status, requirements, plugin);
         // The missing tool's own row stands first and installs bluez.
@@ -967,7 +967,7 @@ const controls = [
     ["no adapter offers the service step", 'input.step === "needed" || input.step === "nixos" ? "service-needed" : "no-adapter"', '"no-adapter"', "view: no adapter with the service step needed"],
     ["a done service step stays open", 'return { tone: "ok", text: "Running" };', 'return { tone: "warning", text: "Running", action: true };', "service row: an adapter means the service runs before the step reports"],
     ["a missing bluez offers no Review", 'action: "tools", hint:', "hint:", "service row: absent with no adapter waits for the missing tool"],
-    ["a masked unit waits on the user", 'available: false,\n            hint: "An administrator', 'hint: "An administrator', "service row: denied with no adapter is not available"],
+    ["a masked unit waits on the user", 'available: false,\n            hint: "The computer blocks the Bluetooth service', 'hint: "The computer blocks the Bluetooth service', "service row: denied with no adapter is not available"],
     ["an unchecked service waits on the user", 'text: "VGS could not check Bluetooth", available: false, hint: RECHECK_REASONS', 'text: "VGS could not check Bluetooth", hint: RECHECK_REASONS', "service row: probe-failed is not available until a check again"],
     ["a step with no report reads as checked", "    if (step === null) return null;\n", "    if (step === null) return { tone: \"info\", text: \"VGS could not check Bluetooth\", available: false, hint: RECHECK_HINT };\n", "service row: a step with no report is still checked"],
     ["a lasting reason promises a check again", 'available: false, hint: LASTING_HINTS[step.reason] };', 'available: false, hint: RECHECK_HINT };', "service row: systemctl-missing is not available for good hint"],

@@ -71,7 +71,7 @@ function hotspotInput(name, password, saved) {
 }
 
 // The saved profile can fail several checks. None identifies its owner.
-var HOTSPOT_PROFILE = "VGS cannot use the saved hotspot profile. It may have an invalid name, incompatible settings or belong to another account. Ask your administrator to check it in NetworkManager.";
+var HOTSPOT_PROFILE = "VGS cannot use the saved hotspot profile. It may have an invalid name, incompatible settings or belong to another account. Check the profile in NetworkManager.";
 
 // WRITTEN: NetworkManager confirmed this action's new name and password.
 function hotspotFailure(kind, reason, written) {
@@ -90,7 +90,7 @@ function hotspotFailure(kind, reason, written) {
         "no-reply": "NetworkManager did not answer in time. VGS is checking the hotspot again. Wait for the result before trying again.",
         "no-saved-profile": "Set the hotspot name and password in Network settings.",
         "no-secrets": "NetworkManager has no saved password for the hotspot. Enter it in Network settings.",
-        "permission-denied": "NetworkManager denied the hotspot change. Ask your administrator to check your permissions.",
+        "permission-denied": "NetworkManager denied the hotspot change. Check your account’s permissions in NetworkManager.",
         "profile-write-failed": "NetworkManager could not save the hotspot. VGS could not tell why. Check the hotspot settings and try again.",
         "radio-changed": "The Wi-Fi card changed. Try starting the hotspot again.",
         "radio-unreadable": "Network could not read the Wi-Fi card. Try again.",
@@ -107,7 +107,7 @@ function hotspotFailure(kind, reason, written) {
 
 function hotspotStatusProblem(reason) {
     if (reason === "foreign-profile") return HOTSPOT_PROFILE;
-    if (reason === "permission-denied") return "NetworkManager denied the hotspot check. Ask your administrator to check your permissions.";
+    if (reason === "permission-denied") return "NetworkManager denied the hotspot check. Check your account’s permissions in NetworkManager.";
     if (reason === "no-reply" || reason === "timeout") return "The hotspot check took too long. VGS is checking again.";
     if (reason === "unreadable" || reason === "networkmanager-unreadable") return "VGS could not read the hotspot state. VGS is checking again.";
     return "VGS could not check the hotspot. It could not tell why. Reopen Network to check again.";
@@ -139,9 +139,9 @@ function hotspotView(reading, step, pending, writable, wifiEnabled, stationConne
         "ambiguous-radio": "VGS could not choose a Wi-Fi card for the hotspot. Connect to Wi-Fi on the card you want to use, then reopen Network.",
         "ap-unsupported": "This Wi-Fi card cannot run a hotspot. Use a card that supports access point mode.",
         "wifi-missing": "VGS could not find a Wi-Fi card. Connect one and reopen Network.",
-        "firewall-unreadable": "VGS could not read the firewall state. Ask your administrator to check it, then reopen Network.",
-        "firewalld-active": "The hotspot is unavailable while firewalld is running. Ask your administrator about sharing your connection.",
-        "interface-foreign": "Another service is using the hotspot interface. Ask your administrator to check which service uses it.",
+        "firewall-unreadable": "VGS could not read the firewall state. Check the firewall settings, then reopen Network.",
+        "firewalld-active": "The hotspot is unavailable while firewalld is running. You can still use Wi-Fi without sharing it.",
+        "interface-foreign": "Another service is using the hotspot interface. Check which service is using it.",
         "nixos-unsupported": "NixOS manages the system changes this hotspot needs. Check your NixOS configuration.",
         "other-account": "Another account set up the hotspot. Ask that account’s owner to check its settings.",
         "radio-unreadable": hotspotFailure("start", "radio-unreadable"),
@@ -265,7 +265,7 @@ function joinProblem(value) {
     case "start-failed": message = "The join helper could not start. Reopen Network and try again."; break;
     case "refused":
         message = "NetworkManager denied permission to " + (saving ? "save" : "connect to") +
-            " this network. Ask your administrator for access and try again.";
+            " this network. Check your NetworkManager permissions and try again.";
         break;
     case "timeout":
         message = "NetworkManager did not " + (saving ? "save the network" : "connect") +
@@ -571,9 +571,9 @@ function stateText(value) {
     const words = {
         absent: "NetworkManager is not installed on this computer.",
         stopped: "NetworkManager is not running on this computer. Start it and reopen Network.",
-        unmanaged: "NetworkManager does not manage this device. Ask your administrator to enable it.",
-        denied: "NetworkManager denied access to network changes. Ask your administrator for access.",
-        auth: "Network changes need authorization. Ask your administrator for access.",
+        unmanaged: "NetworkManager does not manage this device. Check the device settings in NetworkManager.",
+        denied: "NetworkManager denied access to network changes. Check your account’s access to NetworkManager.",
+        auth: "Network changes need authorization. Check your account’s access to NetworkManager.",
         limited: "Connected with limited internet access.",
         portal: "Connected. Sign in to this network to use the internet.",
         connected: "Connected", "radio-off": "Wi-Fi is off.",

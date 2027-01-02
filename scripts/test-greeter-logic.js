@@ -56,7 +56,7 @@ function verify(logic) {
         const row = logic.unattendedRestartState({ state: "unknown", reason }).unattendedRestart;
         assert.equal(row.available, false);
         assert.match(row.text, cause);
-        assert.match(row.hint, /administrator.*check/);
+        assert.match(row.hint, /Check.*disk/);
     }
     assert.match(unavailable.hint, /Open Settings again/);
 
