@@ -35,8 +35,14 @@ function grantKey(key) {
 // is one line break, and a variation selector stays, which chooses an
 // emoji's form. Unicode lists the signs that precede Arabic, Syriac and
 // Kaithi numbers as format characters too, but they are drawn, so they stay.
-const UNSEEN = /(?![\n\t\p{Variation_Selector}\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2\u{110bd}\u{110cd}])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const UNSEEN = /(?![\n\t\p{Variation_Selector}\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2\u{110bd}\u{110cd}])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\ufffc]/gu;
 function visible(text) { return text.replace(/\r\n/g, "\n").replace(UNSEEN, " "); }
+// A screen task's NAME on its card and while it runs, a fixed one where it
+// draws nothing: a task without a name reads as none (Service.screenTask).
+function taskName(name) {
+    const shown = visible(name);
+    return shown.replace(/\p{Variation_Selector}/gu, "").trim() === "" ? "Task on the screen" : shown;
+}
 
 // A saved key's line on its card and in Settings, one printable line of at
 // most LINE_MAX UTF-16 units, the bound of Session.js GRANT_LINE_MAX on the
@@ -763,6 +769,6 @@ function grantKind(key) {
     return head === "application" || head === "site" || head === "fleet.forward" ? head : head + ":" + second;
 }
 
-module.exports = { visible, grantKind, grantLine, standingForward, inputApprovalTarget, decide, observe, item, summary,
+module.exports = { visible, taskName, grantKind, grantLine, standingForward, inputApprovalTarget, decide, observe, item, summary,
     requestAnswer, questionSpeech, answerLine, answerSentences, readerFrame, speechBody, claimed,
     recipients, assertRecipients, release, releaseGrants, earlierWords, labels, SOURCES, TAINT_SOURCES };

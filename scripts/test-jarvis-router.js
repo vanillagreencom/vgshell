@@ -859,9 +859,9 @@ esac
         // that starts keeps it. Signs that are seen, an emoji's form, LF, a tab
         // and CRLF as one line break stay.
         ["unseen-characters", implementation => {
-            const unseen = "\u202e\u2066\u200f\u061c\u200b\u00ad\u{e0041}\u3164\u2800\u2028\u2029\u0085";
+            const unseen = "\u202e\u2066\u200f\u061c\u200b\u00ad\u{e0041}\u3164\u2800\ufffc\u2028\u2029\u0085";
             const value = "one" + unseen + "two \u2764\ufe0f \u0600\u0661 \u06dd";
-            const drawn = "one" + " ".repeat(12) + "two \u2764\ufe0f \u0600\u0661 \u06dd";
+            const drawn = "one" + " ".repeat(13) + "two \u2764\ufe0f \u0600\u0661 \u06dd";
             const cwd = fixtures.project;
             for (const [tool, args, text, details = ""] of [
                 ["shell.argv", { argv: [value], cwd, network: true }, "Run this command?\n[\"" + drawn + "\"]\nin " + cwd
@@ -874,7 +874,10 @@ esac
                 ["fleet.request", { text: "a\r\nb\tc\rd\n" + value }, "Send this to Jarvis in the terminal?\na\nb\tc d\n" + drawn],
                 ["screen.task", { name: "Reply to\u202eDana now", task: "one\u202e\u200btwo" }, "Reply to Dana now?\nSkydive, an AI of OpenAI, sees this display"
                     + " and clicks and types on it until it is done or you stop it.\nJarvis can’t tell if Skydive types in a password field.",
-                    "Skydive clicks and types until it is done or you stop it.\none  two"]
+                    "Skydive clicks and types until it is done or you stop it.\none  two"],
+                ["screen.task", { name: "\u200b\ufffc \u2060\ufe0f", task: "Reply to Dana" }, "Task on the screen?\nSkydive, an AI of OpenAI, sees this display"
+                    + " and clicks and types on it until it is done or you stop it.\nJarvis can’t tell if Skydive types in a password field.",
+                    "Skydive clicks and types until it is done or you stop it.\nReply to Dana"]
             ]) {
                 const w = make(implementation, Session, { profile: "cautious", executors: ["task", "guidance", "screen-task"] });
                 assert.equal(w.call(tool, args).kind, "held", tool);

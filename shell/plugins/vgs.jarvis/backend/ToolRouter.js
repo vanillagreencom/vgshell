@@ -54,6 +54,7 @@ function sentence(call, scope, grant, screen, browser) {
         const value = call.args[field];
         // Without cwd the sandbox runs the command in a new empty folder (Sandbox.js run).
         if (value === undefined) return field === "cwd" && Tools.TABLE[call.id].executor === "sandbox" ? "a new empty folder" : "default";
+        if (field === "name" && call.id === "screen.task") return Policy.taskName(value);
         return typeof value === "string" ? value : canonical(value);
     };
     let text = template.replace(/\{(\w+)\}/g, (_, field) => filled(field));

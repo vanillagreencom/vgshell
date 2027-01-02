@@ -253,6 +253,9 @@ world(() => {
     }
     assert.deepEqual(["shell.line:exec:cwd=/x", "application:a", "site:https%3A//a", "release:screen:recipient=p|a|https%3A//o", forwardKey].map(Policy.grantKind),
         ["shell.line:exec", "application", "site", "release:screen", "fleet.forward"], "an audit names a key's kind alone");
+    for (const [name, shown] of [["Reply to Dana", "Reply to Dana"], ["Reply\u200b to", "Reply  to"], ["\u{1F469}\u200d \u2764\ufe0f", "\u{1F469}  \u2764\ufe0f"],
+        ["\u200b \u2060", "Task on the screen"], ["\ufe0f \ufffc", "Task on the screen"]])
+        assert.equal(Policy.taskName(name), shown, "a screen task's name: " + JSON.stringify(shown));
     // The line shows a character that draws nothing as a space; its key keeps it.
     const unseen = path.join(home, "a\u202e\u200bb");
     fs.mkdirSync(unseen, { recursive: true });

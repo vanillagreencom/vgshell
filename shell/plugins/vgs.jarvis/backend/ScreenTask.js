@@ -1299,7 +1299,7 @@ function create({ environment, read, captureHidden, captureRulesMatch, directory
             throw new Error("jarvis: screen-task=call id=" + call.id);
         const { action, stops, engine, speech } = state();
         const duplex = show && engine.kind === "duplex";
-        const name = Policy.visible(show ? "Show " + call.args.name : call.args.name);
+        const name = show ? Policy.visible("Show " + call.args.name) : Policy.taskName(call.args.name);
         let phase = null;
         const task = { call, action, stops, show, duplex, options: show ? undefined : options, all: !show && options.displays === "all",
             source: duplex ? speech.op : action.brain,
