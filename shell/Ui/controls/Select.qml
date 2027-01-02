@@ -461,7 +461,7 @@ T.AbstractButton {
                         height: Theme.menu.item.height
                         verticalAlignment: Text.AlignVCenter
                         role: "hint"
-                        text: "No matches"
+                        text: "Nothing found"
                     }
                 }
             }

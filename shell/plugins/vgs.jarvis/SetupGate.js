@@ -680,7 +680,7 @@ var START_CAUSES = [
     [/^jarvis: protocol=/, { kind: "wire-defect", title: "Jarvis message error", detail: "Jarvis could not read a message from its service.", action: START_STOPPED }]
 ];
 var DAEMON_EXIT = { kind: "daemon-exit", title: "Jarvis daemon stopped", detail: "Jarvis stopped after a problem.", action: START_STOPPED };
-var RETRYING_START = "Jarvis is trying again by itself";
+var RETRYING_START = "Jarvis tries again by itself";
 
 // The service's start refused by its own hello check, which a retry
 // repeats: the cause and the refused value. KEY is the setting
@@ -1004,12 +1004,13 @@ function skydiveStep(value, on) {
 // Both Details readings come from Audio's judgment of the current call.
 // In particular, a check in progress never promises simultaneous capture.
 function echoCancellation(provider, reading, holdToTalk) {
-    var closed = { tone: "info", text: "Jarvis does not hear you while it speaks",
-        hint: "Use Stop, or hold Talk with Hold to talk on" };
+    var closed = { tone: "info", text: holdToTalk ? "By key" : "By button or key",
+        hint: "Jarvis does not hear you while it speaks. " + (holdToTalk ? "Hold your Talk key to interrupt."
+            : "Choose Stop, or hold your Talk key if you use one.") };
     if (hearsLocally(provider)) return { route: closed, cancellation: { tone: "info", text: "Off",
         hint: "Works only with OpenAI and Google" } };
     if (holdToTalk) return {
-        route: { tone: "info", text: closed.text, hint: "Hold the Talk key to interrupt" },
+        route: closed,
         cancellation: { tone: "info", text: "Off", hint: "Turn off [Hold to talk](page:vgs.jarvis/Settings/holdToTalk) to use this" }
     };
     if (reading === null || reading.state === "idle") return {
@@ -1021,8 +1022,8 @@ function echoCancellation(provider, reading, holdToTalk) {
         return { route: { tone: "info", text: "Checking" },
             cancellation: { tone: "info", text: "Starting" } };
     case "active":
-        return { route: { tone: "ok", text: "Jarvis hears you while it speaks",
-            hint: "Speak to interrupt" },
+        return { route: { tone: "ok", text: "By speaking",
+            hint: "Jarvis hears you while it speaks" },
             cancellation: { tone: "ok", text: "Active" } };
     case "unavailable":
         return { route: closed, cancellation: { tone: "warning", text: "Unavailable",
@@ -1410,7 +1411,7 @@ var CHECK_FAILURES = {
 function checkFailure(kind, entry) {
     var setup = entry.action !== undefined ? entry.action : entry.actions !== undefined ? entry.actions.setup : undefined;
     if (kind === "timeout") {
-        var unfinished = { tone: "info", text: "Check did not finish", hint: "Jarvis does not need this check to answer and runs it again after the next setup" };
+        var unfinished = { tone: "info", text: "Check did not finish", hint: "Jarvis works without this check and runs it again after the next setup" };
         return setup === undefined ? unfinished : Object.assign(unfinished, { action: false });
     }
     if (!Object.prototype.hasOwnProperty.call(CHECK_FAILURES, kind)) throw new Error("jarvis-setup: check-failure=" + kind + " unexpected");

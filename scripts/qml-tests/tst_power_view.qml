@@ -142,7 +142,7 @@ Item {
         function test_absence_hides_only_the_wake_row() {
             const scope = shell(battery("discharging"));
             scope.status.rows = [{ key: "wakeSources", label: "Wake devices", type: "state", placement: "setup", setup: "required",
-                report: "reported", tone: "success", value: { text: "No wake devices" }, info: "", hint: "" }];
+                report: "reported", tone: "success", value: { text: "Nothing can wake it" }, info: "", hint: "" }];
             scope.status.values.power.wakeAbsent = true;
             const view = createTemporaryObject(section, root, { shell: scope });
             verify(view !== null && renderedFrame(view));

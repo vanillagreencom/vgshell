@@ -89,9 +89,9 @@ function keyRefusedText(voice) {
 // what was missing and what Audio's read held (device-lost target=...).
 var MODEL_REFUSED = /^brain=harness-model-refused model=(.*)$/;
 function modelFallbackNotice(choice, field) {
-    return { title: "Jarvis used another model", tone: "info", icon: "vgs-letter-j",
+    return { title: "Another AI model answered", tone: "info", icon: "vgs-letter-j",
         message: "The AI app refused " + choice.saved + ". Jarvis answered with " + (choice.used || "the app's default model")
-            + ". Your saved choice is unchanged. [Choose a model](page:vgs.jarvis/Settings/" + (field || "model") + ")." };
+            + ". Your choice is kept. [Choose another model](page:vgs.jarvis/Settings/" + (field || "model") + ")." };
 }
 var FAULT_KINDS = [
     [/^thinking-timeout$/, "slow"],

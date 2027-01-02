@@ -183,7 +183,7 @@ var FEEDBACK_PROBLEMS = {
     "no-config": "Voice is not set up. Use Set up on the [Voice page](page:vgs.voice/Settings/setup).",
     "link": "Your voxtype config is a link to another file, so VGS did not change it. Use Configure on the [Voice page](page:vgs.voice/Settings).",
     "write": "VGS could not change the voxtype settings.",
-    "restart": "The change is saved. It applies when voxtype starts again.",
+    "restart": "Saved. It works after the next start of dictation.",
     "mismatch": "voxtype did not keep the change."
 };
 

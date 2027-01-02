@@ -3335,7 +3335,7 @@ try {
         ["a holding line for another profile shows no notice", ' || state.status.profile !== named) return null;', ') return null;'],
         ["a connected or connecting profile shows no notice", 'if (meant.state === "activated" || meant.state === "activating" || motion(', 'if (motion('],
         ["a change in flight shows no notice", ' || motion(meant, profiles.action) !== "") return null;', ') return null;'],
-        ["the count shows only beside the notice", '        if (blockedNotice(state, profiles) === null) return fill({ hint: "Blocking traffic outside the VPN" });\n', ''],
+        ["the count shows only beside the notice", '        if (blockedNotice(state, profiles) === null) return fill({ hint: "Only the VPN can use the internet" });\n', ''],
         ["one refusal reads singular", '(status.blocked === "1" ? " time" : " times")', '" times"'],
         ["the count carries its info", 'countInfo: KILL_COUNT_INFO });', 'countInfo: "" });'],
         ["the held profile reads Dropped", '    if (held === row.uuid) return view("dropped", "Dropped", { switchOn: true, reconnect: true });\n', ''],

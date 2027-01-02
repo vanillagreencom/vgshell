@@ -759,7 +759,7 @@ function wakeAbsent(step) {
 
 function wakeSourcesValue(step, bluetooth) {
     if (!step) return { tone: "info", text: "Checking", pending: true };
-    if (wakeAbsent(step)) return { tone: "ok", text: "No wake devices", action: false };
+    if (wakeAbsent(step)) return { tone: "ok", text: "Nothing can wake it", action: false };
     if (step.state === "needed" || step.state === "nixos")
         return { tone: "info", text: "Not allowed yet", action: true, hint: "Choose Allow first. Then VGS can use these settings." };
     if (step.state !== "ready") return { tone: "info", text: "Not available", available: false,

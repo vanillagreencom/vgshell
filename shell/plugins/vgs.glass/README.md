@@ -10,7 +10,7 @@ Glass gives windows, menus and other parts of the screen see-through, blurred ba
 - One switch turns glass on or off everywhere and keeps your other choices.
 - Choose Auto, Light, Dark or Clear for the launcher, notifications and Jarvis. Auto follows your theme.
 - Clear is see-through, with white text. It needs Lens effect, which also darkens a bright background so that the text stays readable.
-- A checkbox for each place: windows, tooltips, bar panels, menus, the launcher, notifications, Jarvis, the dock, dialogs, volume and brightness, and the clipboard. Buttons, switches and fields take the look of the card they are on.
+- A checkbox for each place: windows, tooltips, bar panels, menus, the launcher, notifications, Jarvis, the dock, dialogs, volume and brightness, and the clipboard.
 - A Window glow switch while Windows has glass.
 - Optional Lens effect bends what is behind the glass at its edges, like a real lens. You see it on notifications and on Jarvis in every style. With the Clear style, you also see it on the launcher and the notification inbox.
 

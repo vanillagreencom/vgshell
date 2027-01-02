@@ -209,7 +209,7 @@ rm -f -- "$tmp/voxtype.calls"
 check "setup with an installed model succeeds" setup_run
 # The terminal's final result covers setup alone. Only the core can
 # report readiness after the daemon tries to load the installed model.
-check "installed model setup reports completion alone" grep -Fq 'Dictation setup finished.' "$tmp/setup.out"
+check "installed model setup reports completion alone" grep -Fq 'Dictation is ready.' "$tmp/setup.out"
 no_download() { ! grep -E '^setup --download ' "$tmp/voxtype.calls"; }
 check "an installed model is not downloaded" no_download
 check "no setup run starts sudo or systemctl" test ! -e "$tmp/forbidden"

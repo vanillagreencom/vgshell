@@ -122,7 +122,7 @@ Column {
             plain: true
             title: root.message
             text: root.mirror.problem === "unreachable"
-                ? "It may be off, or this network keeps devices apart. Turn the TV on, or use an HDMI cable." : ""
+                ? "The TV may be off, or this network does not let devices see each other. Turn the TV on, or use an HDMI cable." : ""
             linkText: root.mirror.problem === "doubletake" ? "Install"
                 : root.mirror.problem === "firewall" && root.values.firewall && root.values.firewall.action === true ? "Allow AirPlay to a TV" : ""
             onActivated: {

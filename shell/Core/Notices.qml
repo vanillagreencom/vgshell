@@ -317,10 +317,10 @@ Singleton {
     })
     property bool newerDismissed: false
     readonly property var newerView: ({
-        title: "Settings need a newer VGS",
+        title: "Your settings are from a newer VGS",
         message: PageReference.fileReference(Config.userPath, Config.userPath) + " uses format " + Config.newerVersion
             + ". This build reads format " + Config.formatVersion + ". The file is untouched. Use the newer VGS build to load these settings."
-            + (Config.preConversionPresent ? "\nSettings saved before the last conversion: " + PageReference.fileReference(Config.preConversionPath, Config.preConversionPath) + "." : ""),
+            + (Config.preConversionPresent ? "\nYour settings from before the last update: " + PageReference.fileReference(Config.preConversionPath, Config.preConversionPath) + "." : ""),
         lines: [],
         actions: [{ label: "Close", role: "cancel" }],
         failure: "",

@@ -24,7 +24,7 @@ function searchRow(outcome) {
     }
     var match = outcome.kind === "failed" ? /^jarvis-accounts: ([a-z-]+)=/.exec(outcome.reason) : null;
     var field = match === null ? "" : match[1];
-    var again = "Jarvis searches again when it starts and after a sign-in or a key change.";
+    var again = "Jarvis looks again when it starts, and after you sign in or change a key.";
     if (field === "directory") return row("danger", "Could not read an account folder you named", again);
     if (field === "added") return row("danger", "Could not read your saved accounts", again);
     return row("danger", "Jarvis could not check for apps and local models", again);
@@ -199,7 +199,7 @@ function stateLabel(state, source) {
     switch (state) {
     case "signed-in": return "Signed in";
     case "found": return source === "cli" ? "Not signed in" : source === "local" ? "Running on this computer" : "Key found";
-    case "unchecked": return source === "cli" ? "Found; Verify checks sign-in" : "Could not check";
+    case "unchecked": return source === "cli" ? "Found, not checked yet" : "Could not check";
     case "verifying": return "Checking that it answers";
     case "verified": return "It answers";
     case "locked": return "Keyring locked";

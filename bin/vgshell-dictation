@@ -255,4 +255,4 @@ PY
 else
   add_history_hook
 fi
-vgs_tui_success "Dictation setup finished."
+vgs_tui_success "Dictation is ready."

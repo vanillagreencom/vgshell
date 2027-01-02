@@ -194,8 +194,8 @@
       "type": "state",
       "label": "Kill switch",
       "setup": "optional",
-      "hint": "Block traffic outside the VPN when the VPN drops",
-      "info": "If a VPN started in VGS drops, traffic stays blocked until it reconnects or you turn it off in VGS.\nThe block stays active when VGS closes and after a restart.",
+      "hint": "Blocks the internet if the VPN stops",
+      "info": "If a VPN that you started in VGS drops, your internet stays blocked until the VPN is back or you turn this off in VGS.\nIt stays blocked after a restart and when VGS is closed.",
       "action": {
         "label": "Set up",
         "system": "vpn-kill-switch"

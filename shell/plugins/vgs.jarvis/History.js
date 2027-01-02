@@ -74,7 +74,7 @@ function faultProblem(row) {
     var setting = CODEX_NAMED.exec(row.cause);
     var named = setting === null ? "" : "Codex turned on a setting that VGS has not checked: " + setting[1] + ". ";
     return { title: View.faultWords(row.category) + ".",
-        body: row.action === "restarted" ? named + "VGS restarted Jarvis in a new conversation." : named + "Jarvis stopped the conversation.",
+        body: row.action === "restarted" ? named + "VGS started a new conversation." : named + "Jarvis stopped the conversation.",
         action: settings ? "Jarvis settings" : "Ask Jarvis again", settings: settings };
 }
 

@@ -587,7 +587,7 @@ function stateChange(file, patch) {
 // expired marker keeps a shell restart from reopening the same pause.
 var PORTAL_SECONDS = 300;
 var PORTAL_CLOSED = "1";
-var PORTAL_PAUSED = "Paused for network sign-in";
+var PORTAL_PAUSED = "Paused until you sign in to this network";
 function portalProfile(file) {
     return file.kind === "valid" ? file.meantOn.toLowerCase() : "";
 }
@@ -978,8 +978,8 @@ function blockedNotice(state, profiles) {
     return { uuid: meant.uuid, text: "VPN dropped: traffic blocked" };
 }
 
-var KILL_COUNT_INFO = "Counts blocked traffic attempts since you started the VPN or kill switch in VGS, or started this computer.\nChanging VPN profiles while connected keeps the count. A VGS update can reset it.\nOne app can make many attempts. This is not a count of apps or sites.";
-var KILL_LAN_HINT = "Printers, shared folders, containers and virtual machines work only with this on";
+var KILL_COUNT_INFO = "How often programs tried to go around the VPN while that was blocked. One app can try many times.\nThe count starts again when you start the VPN, the kill switch or this computer, and sometimes after an update of VGS.";
+var KILL_LAN_HINT = "Needed for printers, shared folders, containers and virtual machines";
 // These reports take precedence over the profile and the local file read.
 // The root status names the rule and what the service can do with it.
 var KILL_RULE_WARNINGS = {
@@ -1017,13 +1017,13 @@ function killSwitchView(state, profiles) {
     if (state.file === "malformed")
         return fill({ hint: "VGS could not read the kill switch setting. Turn it on or off to save it again.", tone: "danger" });
     if (!on) return view;
-    if (pausedProfile(state) !== "") return fill({ hint: "Web traffic and DNS can pass outside the VPN during sign-in" });
+    if (pausedProfile(state) !== "") return fill({ hint: "While you sign in, websites and DNS can go around the VPN" });
     const rows = isPlain(profiles) && Array.isArray(profiles.rows) ? profiles.rows : [];
     const meant = rows.find(row => row.uuid === String(state.meantOn).toLowerCase());
     const name = meant !== undefined ? meant.name : "the VPN";
     if (status === null) return view;
     switch (status.state) {
-    case "passing": return fill({ hint: "Active for " + name });
+    case "passing": return fill({ hint: "On for " + name });
     // Beside the blocked-traffic notice, which says what holds and the way
     // out, the line is the root half's refused count, with what it counts
     // in the switch's info (docs/architecture/design-system.md § Copy).
@@ -1032,7 +1032,7 @@ function killSwitchView(state, profiles) {
     // turned on in VGS and at boot, and deletes it at every off
     // (vgs-kill-switch, sync).
     case "holding":
-        if (blockedNotice(state, profiles) === null) return fill({ hint: "Blocking traffic outside the VPN" });
+        if (blockedNotice(state, profiles) === null) return fill({ hint: "Only the VPN can use the internet" });
         return fill({ hint: "Refused traffic " + status.blocked + (status.blocked === "1" ? " time" : " times") + " since the kill switch started",
             countInfo: KILL_COUNT_INFO });
     case "unavailable": {
@@ -1464,7 +1464,7 @@ function familyLine(key, family) {
 function killLine(kill) {
     if (kill.state === "unknown") return checkLine("Could not check", "VGS could not read the kill switch");
     const times = kill.blocked + (kill.blocked === "1" ? " time" : " times");
-    return checkLine((kill.state === "holding" ? "Holding" : "On") + ", refused traffic " + times
+    return checkLine((kill.state === "holding" ? "Blocking" : "On") + ", refused traffic " + times
         + (kill.rising ? ", up from " + kill.previous + " at the last check" : ""));
 }
 function checkView(check, row, held) {

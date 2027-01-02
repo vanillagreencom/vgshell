@@ -135,7 +135,7 @@ function verify(view) {
         ["acting", up({ action: { kind: "running", gen: 1, op: 7, tool: "shell", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } }), "working", "info", "info", "Running a task", 0],
         ["fault", up({ fault: { kind: "error", reason: "brain=stream-error", category: "other" } }), "problem", "danger", "danger", "Problem", 1],
         ["audio fault", up({}, { audio: { tone: "danger", text: "capture-overflow" } }), "problem", "danger", "danger", "Problem", 1],
-        ["daemon retry", up({}, { daemon: { tone: "warning", text: "Restarting", hint: "Jarvis is trying again by itself" } }), "problem", "danger", "danger", "Problem", 1],
+        ["daemon retry", up({}, { daemon: { tone: "warning", text: "Restarting", hint: "Jarvis tries again by itself" } }), "problem", "danger", "danger", "Problem", 1],
         ["locked", up({ gate: { kind: "down", reason: "locked" } }), "off", "neutral", "warning", "Screen locked", 0],
         ["lock unknown", up({ gate: { kind: "down", reason: "lock-unknown" } }), "off", "neutral", "warning", "Checking screen lock", 0],
         ["node missing", up({ gate: { kind: "down", reason: "node" } }), "off", "neutral", "warning", "Not set up", 1],

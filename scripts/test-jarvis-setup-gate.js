@@ -3481,7 +3481,7 @@ const CONTROLS = [
     ["a timed-out check gets warning severity", 'var unfinished = { tone: "info",', 'var unfinished = { tone: "warning",', "timeout: the check remains informational"],
     ["a timed-out check offers setup", "Object.assign(unfinished, { action: false })", "Object.assign(unfinished, { action: true })",
         "the row offers its setup only while setup mends it"],
-    ["a timed-out check draws its keyed cause", 'hint: "Jarvis does not need this check to answer and runs it again after the next setup" };', 'hint: "setup=probe-timeout" };',
+    ["a timed-out check draws its keyed cause", 'hint: "Jarvis works without this check and runs it again after the next setup" };', 'hint: "setup=probe-timeout" };',
         "timeout: the row draws no keyed cause"],
     ["the Local voice row reads as a setup the Voice step does not offer", 'if (voice.action === "setup") {', 'if (voice.action === "setup" || voice.tone === "warning") {',
         "dictation setup leaves local voice maintenance available: the browser and input read optional"],

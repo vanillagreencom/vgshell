@@ -124,7 +124,7 @@
     "keys": {"type": "presenceList", "label": "Keys", "group": "AI model"},
     "providerKeys": {"type": "rows", "label": "Accounts and keys", "settings": true, "icon": "key-round", "hint": "Kept in your keyring", "action": {"label": "Add API key", "handler": true}, "rowActions": {"edit": {"label": "Edit", "handler": true}, "check": {"label": "Check", "handler": true, "confirm": true}, "remove": {"label": "Remove", "handler": true, "confirm": true, "tone": "danger"}, "forget": {"label": "Remove from Jarvis", "handler": true, "confirm": true, "tone": "danger"}}, "editor": {"choices": "keyProviders", "choice": "Provider", "name": "Key name", "secret": "API key"}},
     "keyProviders": {"type": "choices", "label": "Key providers", "hidden": true},
-    "accounts": {"type": "presenceList", "label": "Accounts", "group": "AI model", "hint": "Check sends a request, which can cost a little"},
+    "accounts": {"type": "presenceList", "label": "Accounts", "group": "AI model"},
     "apps": {"type": "rows", "label": "AI apps and models on this computer", "settings": true, "icon": "app-window", "action": {"label": "Find more", "tui": "accounts"}},
     "brains": {"type": "choices", "label": "AI models", "hidden": true},
     "models": {"type": "choices", "label": "Models", "hidden": true},

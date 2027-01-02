@@ -37,7 +37,7 @@ Section {
             width: parent.width
             inline: true
             label: "Block on VPN drop"
-            info: "If a VPN started in VGS drops, traffic stays blocked until it reconnects or you turn it off in VGS.\nTurning the VPN off elsewhere keeps the block.\nThe block stays active when VGS closes and after a restart.\nIt works only with WireGuard profiles.\nTurn on Local network to use containers and virtual machines."
+            info: "If a VPN that you started in VGS drops, your internet stays blocked until the VPN is back or you turn this off in VGS.\nIt stays blocked after a restart, when VGS is closed, and when another program turns the VPN off.\nIt works only with WireGuard.\nFor containers and virtual machines, also turn on Local network."
                 + (root.view.setup ? "\n" + root.view.hint + "." : "")
                 + (root.view.countInfo === "" ? "" : "\n" + root.view.countInfo)
             hint: !root.view.setup && root.view.tone === "" ? root.view.hint : ""
