@@ -264,7 +264,7 @@ function suite(logic) {
         ["paused by a person", { state: "stopped", message: "Paused" }, ["Paused", true]],
         ["enabled but refusing jobs", { accepting: false, message: "Rejecting Jobs" }, ["Paused", true]],
         ["offline by CUPS's own report", { reasons: ["offline-report"] }, ["Offline", false]],
-        ["holding new jobs", { reasons: ["hold-new-jobs"] }, ["Holding new jobs", false]]
+        ["holding new jobs", { reasons: ["hold-new-jobs"] }, ["Not printing new jobs", false]]
     ]) assert.deepEqual(plain(state(change)), want, name);
     assert.deepEqual(plain(printers[2].jobs.map(job => [logic.jobTitle(job), logic.jobDetail(job)])), [["Report, final", "ana · 2.0 MB"], ["Another person's job", "12 KB · On hold"]]);
     for (const key of Object.keys(logic.PROBLEM_TEXT)) assert.notEqual(logic.problemText(key), "", "a sentence for " + key);

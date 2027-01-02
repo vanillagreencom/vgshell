@@ -791,7 +791,7 @@ class Accounts {
         if (this.epoch !== epoch || account.state.kind !== "verifying" || account.state.operation !== operation)
             return { kind: "superseded" };
         account.state = state;
-        // A stored key keeps its last Check for the Providers and keys list
+        // A stored key keeps its last Check for the Accounts and keys list
         // (AccountStatus.keyStatus); an app's sign-in keeps none.
         if (account.source.kind === "keyring" && this.secrets.revision() === revision)
             this.secrets.recordCheck(account.source.reference,
@@ -1078,7 +1078,7 @@ class Accounts {
         // Each offered account's provider by its id: the service chooses an
         // unset model by it (AccountProviders.unlistedChoice).
         const providers = Object.fromEntries(offered.map(item => [item.id, item.provider]));
-        // The stored keys, the Providers and keys list's rows, each with its
+        // The stored keys, the Accounts and keys list's rows, each with its
         // last Check (Secrets.checks), and the apps and local models apart
         // from them, so no count mixes the two (Jarvis decision, VGS-2335).
         const checks = this.secrets.checks();

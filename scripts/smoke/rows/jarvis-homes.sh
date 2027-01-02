@@ -1,4 +1,4 @@
-# The launcher's Change Jarvis home entry against the real daemon and
+# The launcher's Change the home folder of Jarvis entry against the real daemon and
 # launcher. The daemon's world seeds two ready homes (jarvis_world_home).
 # With the first as the Home folder, the one home it can offer draws no
 # entry. After a change to the second, the entry lists both, newest first.
@@ -41,8 +41,8 @@ homes_rows() {
   ipc smoke jarvisProcess | py_reply 'import json,sys; print(json.dumps([row["label"] for row in json.load(sys.stdin)["status"].get("homeRows") or []]))'
 }
 homes_launcher_rows() { ipc smoke launcherRows overlay vgs.launcher | py_reply 'import json,sys; t=sys.stdin.read(); print(json.dumps(json.loads(t)) if t.startswith("[") else t.strip())'; }
-# The launcher's menu rows whose label holds "Jarvis home".
-homes_entries() { homes_launcher_rows | py_reply 'import json,sys; print(json.dumps([l for k, l, d in json.load(sys.stdin) if k == "menu" and "Jarvis home" in l]))'; }
+# The launcher's menu rows whose label holds "home folder of Jarvis".
+homes_entries() { homes_launcher_rows | py_reply 'import json,sys; print(json.dumps([l for k, l, d in json.load(sys.stdin) if k == "menu" and "home folder of Jarvis" in l]))'; }
 homes_row_labels() { homes_launcher_rows | py_reply 'import json,sys; print(json.dumps([[k, l] for k, l, d in json.load(sys.stdin)]))'; }
 # `settled` once the launcher has read its menus and rows and holds the
 # query, so the rows it draws are the search's.
@@ -91,8 +91,8 @@ expect "the second home reaches the shell" ok ipc shell reloadConfig
 expect_poll "the daemon offers the second home" True homes_offered "~/HomeTwo"
 expect_poll "two homes publish both launcher rows, newest first" '["~/HomeTwo", "~/HomeOne"]' homes_rows
 homes_launcher_open "at two homes"
-expect_poll "two homes draw the entry, Change Jarvis home" '["Change Jarvis home"]' homes_entries
-homes_pick menu "Change Jarvis home" || fail "opening the Jarvis home entry failed"
+expect_poll "two homes draw the entry, Change the home folder of Jarvis" '["Change the home folder of Jarvis"]' homes_entries
+homes_pick menu "Change the home folder of Jarvis" || fail "opening the Jarvis home entry failed"
 expect_poll "the entry lists both homes" '[["plugin", "~/HomeTwo"], ["plugin", "~/HomeOne"]]' homes_row_labels
 homes_launcher_close "at two homes"
 

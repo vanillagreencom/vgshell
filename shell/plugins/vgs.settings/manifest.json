@@ -4,7 +4,7 @@
   "name": "Plugins",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Manage your plugins, settings and shortcuts.",
+  "description": "Turn plugins on or off and change their settings and shortcuts.",
   "license": "MIT",
   "icon": "plug",
   "kinds": [

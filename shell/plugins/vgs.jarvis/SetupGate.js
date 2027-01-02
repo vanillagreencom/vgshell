@@ -3,7 +3,7 @@
 
 // The word of a required step still to do, which the bar widget tells from
 // the step (WidgetView.unconfiguredText).
-var TO_DO = "To do";
+var TO_DO = "Not set up";
 
 // Which setup step Jarvis offers while a command its setup needs is missing,
 // pure so scripts/test-jarvis-setup-gate.js runs it under node. MISSING is
@@ -24,7 +24,7 @@ function setupValue(value, requires, missing, required) {
         return value;
     }
     var withheld = { tone: "warning", text: "Needs " + lacking.join(" and "),
-        hint: "[Install the missing tools](page:vgs.jarvis/Settings/tool:" + lacking[0] + ") first" };
+        hint: "[Install what is missing](page:vgs.jarvis/Settings/tool:" + lacking[0] + ") first" };
     if (value.action === "dictation") { withheld.action = "dictation"; delete withheld.hint; }
     else if (required === true) withheld.action = "tools";
     else if (typeof value.action !== "string") withheld.action = false;
@@ -95,7 +95,7 @@ function dictationSetup(value, state) {
     if (repair !== "") return DICTATION_REPAIRS["speech=dictation-" + repair];
     var setup = state.setup, lines = [];
     if (!setup.compiled) lines.push("The active build cannot use the " + setup.engine + " speech engine.");
-    if (!setup.installed) lines.push("The " + setup.model + " dictation speech model is not installed.");
+    if (!setup.installed) lines.push("The speech model " + setup.model + " is not installed.");
     return lines.length === 0 ? value : Object.assign({}, value, { hint: lines.join(" ") });
 }
 
@@ -124,26 +124,26 @@ var ELEVENLABS_UNREAD = "Jarvis could not read the voices of your ElevenLabs key
 // such as local voice not set up, keeps the declared hint, which says what
 // the step gives, since its action already says to set it up.
 var TODO = {
-    "brain=unselected": "Set [Provider and key](page:vgs.jarvis/Settings/brain) under AI model",
+    "brain=unselected": "[Choose an AI account](page:vgs.jarvis/Settings/brain)",
     "brain=account-unavailable": "The chosen app or key is unavailable: [add a key or sign in](page:vgs.jarvis/Settings/providerKeys)",
-    "brain=model-required": "Set a [Model](page:vgs.jarvis/Settings/model)",
-    "brain=models-reading": "Jarvis is reading the local server model list",
+    "brain=model-required": "[Choose a model](page:vgs.jarvis/Settings/model)",
+    "brain=models-reading": "Jarvis is loading the models",
     "brain=models-unavailable": "Check the local server, then [choose a model](page:vgs.jarvis/Settings) under AI model and press Talk to try again",
     "brain=model-unavailable": "The local server does not offer this model: [choose another model](page:vgs.jarvis/Settings) under AI model",
-    "brain=key-models-reading": "Jarvis is reading the provider's model list",
+    "brain=key-models-reading": "Jarvis is loading the models",
     "brain=key-models-unavailable": "Jarvis could not choose a model. Check your key or choose another provider under [AI model](page:vgs.jarvis/Settings/brain).",
-    "brain=signed-out": "Sign in to the chosen AI app, then [choose it under AI model](page:vgs.jarvis/Settings)",
-    "brain=pi-update": "Jarvis needs Pi 1.1.0 or later: [update Pi](page:vgs.jarvis/Settings/tool:pi), or choose another app under AI model",
+    "brain=signed-out": "Sign in to your AI app, then [choose it](page:vgs.jarvis/Settings)",
+    "brain=pi-update": "Your Pi is too old. [Update it](page:vgs.jarvis/Settings/tool:pi), or choose another app.",
     "brain=accounts-unreadable": "Jarvis could not read your apps and keys. Add a key with Add API key to use an AI model.",
-    "speech=live-account-unselected": "[Add an API key under Providers and keys](page:vgs.jarvis/Settings/providerKeys): OpenAI for Realtime, Gemini for Gemini Live or ElevenLabs for ElevenLabs",
-    "speech=live-account-unreadable": "Jarvis could not read your voice key: [check it under Providers and keys](page:vgs.jarvis/Settings/providerKeys)",
-    "speech=live-key-required": "Set an [API key](page:vgs.jarvis/Settings/voiceAccount) for your voice provider. OpenAI Realtime uses an OpenAI key, Gemini Live uses a Google key, and ElevenLabs uses an ElevenLabs key. Use Add API key to store a new key.",
+    "speech=live-account-unselected": "[Add an API key](page:vgs.jarvis/Settings/providerKeys) from OpenAI, Google or ElevenLabs",
+    "speech=live-account-unreadable": "Jarvis could not read your voice key: [check it under Accounts and keys](page:vgs.jarvis/Settings/providerKeys)",
+    "speech=live-key-required": "Your voice needs a key. [Choose it](page:vgs.jarvis/Settings/voiceAccount), or add a new one.",
     "speech=elevenlabs-voice": ELEVENLABS_UNREAD,
-    "speech=local-not-ready": "Set up the local voice again",
+    "speech=local-not-ready": "Set up the voice again",
     "speech=local-ready-timeout": "Local voice did not get ready. See [Voice](page:vgs.jarvis/Settings/setupVoice).",
 };
 // Local voice that did not get ready in time is set up: its step states
-// that result in place of To do, and the bar shows the step's hint for it
+// that result in place of Not set up, and the bar shows the step's hint for it
 // (WidgetView.unconfiguredText).
 var TIMED_OUT = "Timed out";
 // The shell's own causes (LocalRuntime.qml setupCause), by their hint. The
@@ -158,26 +158,26 @@ var CAUTION = {
 // Voice owns the model change and its download disclosure. The optional
 // voxtype tool has its own Update button beside Jarvis's Local voice model.
 var DICTATION_REPAIRS = {
-    "speech=dictation-update": { tone: "warning", text: "voxtype needs an update", hint: "[Update voxtype](page:vgs.jarvis/Settings/tool:voxtype) to version 2.0.0 or later" },
-    "speech=dictation-migration": { tone: "warning", text: "Old speech model", hint: "voxtype 2 cannot use your old speech model. [Update it in Voice](page:vgs.voice/Settings/setup)." },
-    "speech=dictation-retired": { tone: "warning", text: "Old speech model", hint: "voxtype 2 cannot use your old speech model. [Choose another model in Voice](page:vgs.voice/Settings/setup)." },
+    "speech=dictation-update": { tone: "warning", text: "voxtype is too old", hint: "[Update it](page:vgs.jarvis/Settings/tool:voxtype)" },
+    "speech=dictation-migration": { tone: "warning", text: "The speech model is too old", hint: "voxtype 2 cannot use your old speech model. [Update it in Voice](page:vgs.voice/Settings/setup)." },
+    "speech=dictation-retired": { tone: "warning", text: "The speech model is too old", hint: "voxtype 2 cannot use your old speech model. [Choose another model in Voice](page:vgs.voice/Settings/setup)." },
     "speech=dictation-load-failed": { tone: "warning", text: "Speech model failed to load", hint: "[Choose another model in Voice](page:vgs.voice/Settings/setup)" }
 };
 // The dictation causes (dictationCause), by the Voice step's value. The
 // core's dictation setup copies voxtype's defaults and downloads its model;
 // the user stops another voxtype, or chooses voxtype's microphone, in Voice.
 var DICTATION = Object.assign({
-    "speech=dictation-absent": { tone: "warning", text: TO_DO, hint: "Set up dictation so the local voice can hear you", action: "dictation" },
+    "speech=dictation-absent": { tone: "warning", text: TO_DO, hint: "Set up dictation, so that Jarvis can hear you", action: "dictation" },
     "speech=dictation-failed": { tone: "warning", text: TO_DO, hint: "Set up dictation again", action: "dictation" },
-    "speech=dictation-elsewhere": { tone: "warning", text: "Another voxtype runs", hint: "Stop it beside [Other dictation service](page:vgs.voice/Settings/otherService)" },
-    "speech=dictation-device": { tone: "warning", text: "Dictation uses another microphone", hint: "The local voice hears the system default microphone: choose it with [Configure in Settings > Voice](page:vgs.voice/Settings)" }
+    "speech=dictation-elsewhere": { tone: "warning", text: "Another dictation program is running", hint: "[Stop it](page:vgs.voice/Settings/otherService)" },
+    "speech=dictation-device": { tone: "warning", text: "Dictation listens to another microphone", hint: "Jarvis hears the normal microphone of the computer. [Choose the same for dictation](page:vgs.voice/Settings)." }
 }, DICTATION_REPAIRS);
 // Causes whose step the voice setup action cannot complete: the user
 // changes a setting, adds a key or fixes the ElevenLabs key instead.
 function setupActs(cause) {
     return cause.indexOf("speech=live-") !== 0 && cause.indexOf("speech=elevenlabs-") !== 0;
 }
-var STEP_TODO = { brain: "Add a key or sign in, then [choose an AI model](page:vgs.jarvis/Settings) under AI model" };
+var STEP_TODO = { brain: "Add a key or sign in, then [choose an AI](page:vgs.jarvis/Settings)" };
 // The path reader resolves the selected folder even when its contents are
 // refused. Never use a previously selected folder while that read runs.
 function homeReference(name, home, suffix) {
@@ -203,7 +203,7 @@ var HOME_STEP_TODO = "Check that you can open and change the folder, or choose a
 // So the row offers no Update, Repair or file to edit. HOST is Jarvis
 // main's name (copyOf).
 function copyText(host) {
-    return "This home is a copy of the home on " + host + ". Change it there.";
+    return "This is a copy from " + host + ". Change it there.";
 }
 // A satellite's broken copy: a refreshing Repair would write the copy, so
 // the way back is a new copy from Jarvis main through the Home folder
@@ -214,18 +214,18 @@ function copyRepairText(host) {
 // The fact a satellite's file step keeps, by its cause, with copyText in
 // place of the edit its action offers on Jarvis main.
 var COPY_FACTS = { "home=text": "Your instructions are not plain text.", "guidance=home-skills-too-large": "A skill set exceeds 256 entries." };
-var HOME_FILES = { agents: "/AGENTS.md", skills: "/skills/", memory: "/memory/MEMORY.md", persona: "/.agents/skills/jarvis/persona.md", folder: "/", state: "/state/" };
+var HOME_FILES = { agents: "/AGENTS.md", skills: "/skills/", folder: "/" };
 // A folder that is not a Jarvis home yet, by its cause: Set up makes it one
 // (backend/fleet-setup.js setup), whose screen asks first whether this
 // computer is the main one. While this computer's Jarvis package names a
 // main computer, MAIN (role), the home is a copy of that computer's home
 // instead, so the step offers the clone.
 var HOME_SETUP = {
-    "home=missing": "This folder does not exist yet: Set up makes it a new Jarvis home",
-    "home=not-set-up": "This folder is not a complete Jarvis home: Set up adds the Jarvis package and your starting files"
+    "home=missing": "This folder does not exist yet. Set up makes it.",
+    "home=not-set-up": "Something is missing in this folder. Set up adds it."
 };
-var HOME_SETUP_INFO = "Adds the Jarvis package and starting files to your Home folder.\nIf Jarvis runs on another computer, you can copy that computer's home here.";
-var HOME_CLONE = "Jarvis runs on another computer, so this computer uses a copy of its home.";
+var HOME_SETUP_INFO = "Adds what Jarvis needs. If Jarvis runs on another computer already, you can copy its folder.";
+var HOME_CLONE = "Jarvis runs on another computer, so this is a copy";
 // The one route that makes the Home folder a Jarvis home, the action every
 // step that offers it names: the clone while MAIN, else Set up.
 function homeSetupRoute(main) {
@@ -252,7 +252,7 @@ function homeStep(cause, home, repair, copy) {
     }
     if (value.action !== undefined) {
         if (home.kind !== "ready") return { tone: "warning", text: TO_DO, hint: home.kind === "reading"
-            ? "Jarvis is finding the file in your [Home folder](page:vgs.jarvis/Settings/home)"
+            ? "Looking for the file in your [Home folder](page:vgs.jarvis/Settings/home)"
             : "Jarvis could not find the file. Check your [Home folder](page:vgs.jarvis/Settings/home)." };
         value.file = home.path + HOME_FILES[value.action];
     }
@@ -271,23 +271,23 @@ function homeStep(cause, home, repair, copy) {
 // (`setup`) has no Repair, so the home's setup route (homeSetupRoute, by
 // MAIN) is its way on. Neither route transfers ownership.
 var PACKAGE_SETUP = {
-    setup: "kendex did not install the Jarvis package in this folder. Set up installs it. Or choose another [Home folder](page:vgs.jarvis/Settings/home).",
-    clone: "kendex did not install the Jarvis package in this folder. Use a copy of your main computer's home, or choose another [Home folder](page:vgs.jarvis/Settings/home)."
+    setup: "Jarvis is not installed in this folder. Set up installs it. Or choose another [folder](page:vgs.jarvis/Settings/home).",
+    clone: "Jarvis is not installed in this folder. Copy it from your main computer, or choose another [folder](page:vgs.jarvis/Settings/home)."
 };
 function homePackageStep(home, main, copy) {
     if (home === undefined || home.kind !== "ready") return { tone: "warning", text: TO_DO, hint: home !== undefined && home.kind === "reading"
-        ? "Jarvis is checking how to repair your Home folder"
+        ? "Jarvis is checking how to repair this folder"
         : "Jarvis could not check the repair route. Choose another [Home folder](page:vgs.jarvis/Settings/home)." };
     if (home.repair.kind === "setup") {
         var route = homeSetupRoute(main === true);
         return { tone: "warning", text: TO_DO, action: route, hint: PACKAGE_SETUP[route] };
     }
     if (copy !== null) return { tone: "warning", text: TO_DO, hint: copyRepairText(copy) };
-    return { tone: "warning", text: TO_DO, action: "repair", hint: "Repair restores missing Home files with kendex. Or choose another [Home folder](page:vgs.jarvis/Settings/home)." };
+    return { tone: "warning", text: TO_DO, action: "repair", hint: "Repair brings back the missing files. Or choose another [folder](page:vgs.jarvis/Settings/home)." };
 }
 // The normal checks own each row's reading. A failed Repair or Update adds
 // its cause to VALUE, the Home folder step that is not done, whose Repair
-// failed, or the Jarvis package row (packageStep), whose Update failed,
+// failed, or the Jarvis version row (packageStep), whose Update failed,
 // without replacing that reading or removing the route to another folder.
 // Only a row that reads ok, the package row once its reading is
 // `current`, is past that run; a hidden row stays hidden. Each row that
@@ -307,7 +307,7 @@ function homeRepairResult(value, home) {
 }
 var HOME_READY = { tone: "ok", text: "Done" };
 
-// The Jarvis package row (the manifest's setupPackage), an optional step,
+// The Jarvis version row (the manifest's setupPackage), an optional step,
 // from KIND, the drift reading of the ready home (backend/Drift.js,
 // driftKind). kendex judges every package of the home, and the one it
 // finds behind need not be Jarvis. Only `behind` has an action: Update runs
@@ -317,22 +317,22 @@ var HOME_READY = { tone: "ok", text: "Done" };
 // changes no file in the folder (KEN-5547). A pending update or failed
 // check on this optional row never blocks Jarvis Voice. Its caution appears
 // on this row alone (Steps.stepView). A missing kendex links to Needs attention.
-var TOOLS_HINT = "[Install the missing tools](page:vgs.jarvis/Settings/Attention) first";
+var TOOLS_HINT = "[Install what is missing](page:vgs.jarvis/Settings/Attention) first";
 var SOURCE_REFRESH = "kendex source refresh gets the package source again without changing a file in this folder";
 var COULD_NOT_CHECK = "Could not check";
 var PACKAGE_READINGS = {
     none: { tone: "info", text: "Checking" },
     checking: { tone: "info", text: "Checking" },
-    pending: { tone: "info", text: "Checking", lines: ["kendex is still comparing this home folder's packages"] },
+    pending: { tone: "info", text: "Checking", lines: ["Checking this folder"] },
     current: { tone: "ok", text: "Up to date" },
-    behind: { tone: "warning", text: "Update available", hint: "A package in this home folder has an update", action: true },
+    behind: { tone: "warning", text: "Update available", action: true },
     drift: { tone: "warning", text: "Changed in this folder",
         hint: "kendex found a change in this home folder's packages that it does not update by itself. Keep or undo the change in the Home folder." },
     unknown: { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH, lines: ["kendex could not compare every package in this home folder"] },
     malformed: { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH, lines: ["VGS could not read kendex's package check"] },
     failed: { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH, lines: ["VGS could not read kendex's package check"] },
     timeout: { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH, lines: ["kendex's package check took too long"] },
-    "kendex-missing": { tone: "warning", text: COULD_NOT_CHECK, hint: TOOLS_HINT, lines: ["kendex is not installed"] }
+    "kendex-missing": { tone: "warning", text: COULD_NOT_CHECK, hint: TOOLS_HINT, lines: ["kendex, which installs Jarvis, is missing"] }
 };
 // The drift kind of MESSAGE, the daemon's last `home-drift` message or
 // null, for CURRENT, the `current` of its last `homes` message: the ready
@@ -358,106 +358,36 @@ function packageStep(kind, homeReady, copy) {
     value.hint = copyText(copy);
     return value;
 }
-// The home texts over their size budget (JarvisProtocol SETUP_CAUTIONS),
-// by the name the Conversation start text row (startTextStep) gives each
-// and the start-text layer it counts. Jarvis loads each whole and answers,
-// so the summary stays Ready and the Home folder step Done; the optional
-// start text row names the texts, not the summary, whose hint a session
-// fault and a shell caution already share.
-// backend/Guidance.js owns the byte budgets; the suite checks these copies.
-var OVER_BUDGET = {
-    "guidance=persona-over-budget": { name: "persona.md", bytes: 3072, action: "persona", layer: "home/persona" },
-    "guidance=agents-over-budget": { name: "AGENTS.md", bytes: 8192, action: "agents", layer: "home/AGENTS.md" },
-    "guidance=voice-rules-over-budget": { name: "voice rules file", bytes: 4096, action: "skills", layer: "home/voice-rules" },
-    "guidance=skills-over-budget": { name: "skill list", bytes: 8192, action: "skills", layer: "home/skills" },
-    "guidance=memory-over-budget": { name: "memory/MEMORY.md", bytes: 4096, action: "memory", layer: "home/MEMORY.md" },
-    "guidance=start-over-budget": { name: "start text", bytes: 32768, action: "folder", layer: "start" }
-};
 function numberText(value) {
     return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 function messageLimit(maximum) {
     return { maximum: maximum,
-        info: "Each message can contain up to " + numberText(maximum) + " characters, within the size Jarvis can send to the AI model.\nSplit longer requests into separate messages.\nLine breaks, tabs and other control characters are not supported." };
-}
-var START_REASON = "Every AI model receives this text at the start of a conversation.\nLonger text costs more and leaves less room for the conversation.\nJarvis still reads each file in full.";
-function budgetInfo(causes, home) {
-    var facts = causes.map(function (cause) {
-        var budget = OVER_BUDGET[cause];
-        return homeReference(budget.name, home, HOME_FILES[budget.action]) + " " + numberText(budget.bytes);
-    });
-    return "Byte budgets:\n" + facts.join("\n") + ".\n" + START_REASON;
-}
-var START_FILES = {
-    "home/persona": { name: "Persona", action: "persona" },
-    "home/AGENTS.md": { name: "Instructions", action: "agents" },
-    "home/voice-rules": { name: "Voice rules", action: "skills" },
-    "home/skills": { name: "Skills", action: "skills" },
-    "home/MEMORY.md": { name: "Memory index", action: "memory" },
-    "home/state": { name: "Working folder", action: "state" }
-};
-function startTextInfo(layers, causes, home) {
-    var over = causes.filter(function (cause) { return Object.prototype.hasOwnProperty.call(OVER_BUDGET, cause); });
-    var reason = over.length > 0 ? budgetInfo(over, home)
-        : "Tokens are small pieces of words. These counts are estimates.\n" + START_REASON;
-    return reason + "\nOpen:\n" + layers.map(function (layer) {
-        var file = START_FILES[layer.layer];
-        return homeReference(file.name, home, HOME_FILES[file.action]);
-    }).join("\n") + ".";
-}
-// The Conversation start text row (the manifest's startText), an optional
-// step, from SIZE, the daemon's last start-text message's size or
-// null before one, and CAUSES, its last answer's: Within its target, or
-// Longer than its target while a text exceeds its budget (OVER_BUDGET),
-// with the owner's sentence (Jarvis settings design, decision 5) and an
-// action that opens the text, or the folder when several are over. Each
-// line is a layer's estimate. The row shows only beside a ready home, and
-// not while its text cannot be read, which the Home folder step words.
-// COPY is Jarvis main's name on a satellite, else null (copyOf): there the
-// row opens nothing and says where the copy changes.
-var START_LONGER = "The text Jarvis Voice reads at the start of every conversation is longer than its target. Jarvis Voice still reads all of it. Longer text makes each answer slower and costs more.";
-function startTextStep(size, causes, home, copy) {
-    if (size === null || size.kind !== "read" || !home || home.kind !== "ready") return { hidden: true };
-    var over = causes.filter(function (cause) { return Object.prototype.hasOwnProperty.call(OVER_BUDGET, cause); });
-    var overLayers = over.map(function (cause) { return OVER_BUDGET[cause].layer; });
-    var count = function (tokens, layer) {
-        return "about " + numberText(tokens) + " tokens" + (overLayers.indexOf(layer) === -1 ? "" : ", over its budget");
-    };
-    var value = { tone: over.length === 0 ? "ok" : "warning", text: over.length === 0 ? "Within its target" : "Longer than its target",
-        lines: ["All: " + count(size.tokens, "start")].concat(size.layers.map(function (layer) {
-            return START_FILES[layer.layer].name + ": " + count(layer.tokens, layer.layer);
-        })),
-        info: startTextInfo(size.layers, causes, home) };
-    if (copy !== null) {
-        value.hint = copyText(copy);
-        return value;
-    }
-    if (over.length === 0) return value;
-    value.hint = START_LONGER;
-    value.action = over.length === 1 ? OVER_BUDGET[over[0]].action : "folder";
-    value.file = home.path + HOME_FILES[value.action];
-    return value;
+        info: "A message can have up to " + numberText(maximum) + " characters. Send a longer text in parts." };
 }
 // Only Jarvis main can edit the Home folder, so satellites withhold Edit.
 function instructionsRow(shown, home, copy) {
-    var value = instructionsReading(shown, home);
+    var value = instructionsReading(shown, home, copy);
     if (copy === undefined || copy === null || value.action !== true) return value;
     return Object.assign({}, value, { action: false, hint: copyText(copy) });
 }
-function instructionsReading(shown, home) {
+function instructionsReading(shown, home, copy) {
     var file = homeReference("AGENTS.md", home, "/AGENTS.md");
     var value = shown.kind === "set" ? { tone: "ok", text: "Set", hint: "From " + file + " in your Home folder", action: true }
-        : shown.kind === "empty" ? { tone: "info", text: "Your instructions are empty", hint: "Write them in " + file + " with Edit", action: true }
+        : shown.kind === "empty" ? { tone: "info", text: "Your instructions are empty", hint: "Choose Edit to write them", action: true }
         : shown.kind === "none" ? { tone: "info", text: "No home folder", available: false,
-            hint: "Set a [Home folder](page:vgs.jarvis/Settings/home) for your instructions" }
+            hint: "Choose a [Home folder](page:vgs.jarvis/Settings/home) first" }
         : shown.kind === "unreadable" || shown.kind === "missing" ? { tone: "info",
             text: shown.kind === "missing" ? "File is missing" : "Cannot be read", available: false,
-            hint: "Complete the [Home folder](page:vgs.jarvis/Settings/setupHome) step first" }
+            hint: "Set up the [Home folder](page:vgs.jarvis/Settings/setupHome) first" }
         : null;
     if (value === null) throw new Error("jarvis-setup: instructions=" + shown.kind + " unexpected");
-    if (shown.overBudget)
-        return Object.assign({}, value, { lines: ["Over the " + numberText(OVER_BUDGET["guidance=agents-over-budget"].bytes) + "-byte budget"],
-            info: budgetInfo(["guidance=agents-over-budget"], home) });
+    if (shown.bytes > shown.limit)
+        value.lines = ["AGENTS.md is " + numberText(shown.bytes) + " bytes. Shorten it to " + numberText(shown.limit) + " bytes or less."];
+    if (shown.voiceRules && home && home.kind === "ready") {
+        var rules = copy === undefined || copy === null ? homeReference("Voice rules", home, "/" + shown.voiceRules) : "Voice rules";
+        value.info = "Jarvis also reads " + rules + ".";
+    }
     return value;
 }
 
@@ -470,27 +400,31 @@ var VOICE_RULES = {
     "guidance=voice-rules-missing": "Jarvis did not load your voice rules: the file the skill names does not exist",
     "guidance=voice-rules-link": "Jarvis did not load your voice rules: the file is a link"
 };
-// Whether CAUSE is a caution that holds no step: a text over its budget,
-// the Conversation start text row's (startTextStep), or a voice rules file
-// Jarvis did not load, the Done Home folder step's line (homeDone).
+// Guidance.js loads the full text. Instructions reports the AGENTS.md
+// warning with the file's measured size and limit from the daemon.
+var HOME_BUDGETS = {
+    "guidance=persona-over-budget": "Shorten persona.md to 3,072 bytes or less.",
+    "guidance=voice-rules-over-budget": "Shorten your Voice rules to 4,096 bytes or less.",
+    "guidance=skills-over-budget": "Shorten the skill list to 8,192 bytes or less by removing unused skills.",
+    "guidance=memory-over-budget": "Shorten memory/MEMORY.md to 4,096 bytes or less.",
+    "guidance=start-over-budget": "Shorten the files in your Home folder to keep the start text within 32,768 bytes."
+};
 function homeCaution(cause) {
-    return Object.prototype.hasOwnProperty.call(OVER_BUDGET, cause) || Object.prototype.hasOwnProperty.call(VOICE_RULES, cause);
+    return cause === "guidance=agents-over-budget" || Object.prototype.hasOwnProperty.call(HOME_BUDGETS, cause)
+        || Object.prototype.hasOwnProperty.call(VOICE_RULES, cause);
 }
-// The Home folder step over CAUSES, the home cautions of an answer whose
-// home step is done: Done, linking the folder. A text over its budget is
-// the Conversation start text row's (startTextStep), never this step's. A
-// voice rules file Jarvis did not load adds its line and opens the skills
-// folder, except on a satellite, COPY non-null, where nothing opens for
-// editing.
+// A voice rules file Jarvis could not load offers the skills folder on main.
 function homeDone(causes, home, copy) {
     if (home && home.kind === "empty") return { tone: "info", text: "No folder chosen", available: false,
-        hint: "Voice works without a [folder](page:vgs.jarvis/Settings/home), but Jarvis sessions need one" };
+        hint: "Talking works without a [folder](page:vgs.jarvis/Settings/home), but Jarvis in the terminal needs one" };
     var rules = causes.filter(function (cause) { return Object.prototype.hasOwnProperty.call(VOICE_RULES, cause); });
     var ready = home && home.kind === "ready";
-    var value = ready ? Object.assign({}, HOME_READY, { hint: homeReference("Home folder", home, "/") }) : HOME_READY;
-    if (rules.length === 0) return value;
-    value = Object.assign({}, value, { lines: rules.map(function (cause) { return VOICE_RULES[cause]; }) });
-    if (ready && copy === null) {
+    var value = ready ? Object.assign({}, HOME_READY, { hint: homeReference("Open folder", home, "/") }) : HOME_READY;
+    var lines = causes.filter(function (cause) { return Object.prototype.hasOwnProperty.call(HOME_BUDGETS, cause); })
+        .map(function (cause) { return HOME_BUDGETS[cause]; });
+    if (rules.length === 0 && lines.length === 0) return value;
+    value = Object.assign({}, value, { lines: lines.concat(rules.map(function (cause) { return VOICE_RULES[cause]; })) });
+    if (rules.length > 0 && ready && copy === null) {
         value.action = "skills";
         value.file = home.path + HOME_FILES.skills;
     }
@@ -507,21 +441,20 @@ function voiceCheck(value, check, talk) {
     if (value.tone !== "ok" || check === null || check.kind === "unavailable" || check.kind === "kept") return value.action === true
         ? Object.assign({}, value, { action: "setup" }) : typeof value.action === "string" ? value : noAction(value);
     if (check.kind === "waiting" || check.kind === "recording")
-        return { tone: "info", text: "Say Hey Jarvis", hint: "The microphone is open for three seconds",
-            info: "Say Hey Jarvis. The microphone closes after three seconds.\nPress Check microphone to try again." };
+        return { tone: "info", text: "Say Hey Jarvis", hint: "The microphone is open for three seconds" };
     if (check.kind === "finishing") return { tone: "info", text: "Checking" };
     if (check.kind === "failed") return { tone: "danger", text: "Check failed",
         hint: "Jarvis could not check the microphone: press Check microphone to try again", action: "check" };
     if (check.kind === "done") {
-        if (check.result === "ready") return { tone: "ok", text: "Microphone check passed", hint: talk, action: "check" };
+        if (check.result === "ready") return { tone: "ok", text: "Jarvis heard you", hint: talk, action: "check" };
         // Only the local voice checks, and it hears the system default.
         if (check.result === "silent") return { tone: "warning", text: "Muted or silent", hint: "The default microphone is muted or sends silence: [check it in System > Sound](page:vgs.sound)", action: "check" };
         return { tone: "warning", text: "Not heard", hint: "Jarvis did not hear Hey Jarvis: try again closer or in a quieter room", action: "check" };
     }
     // A changed device asks for the check again, and says why.
     if (check.kind === "again") return { tone: "info", text: "Check again",
-        hint: "Jarvis now hears another microphone: press Check microphone, then say Hey Jarvis", action: "check" };
-    return { tone: "info", text: "Not checked", hint: "Press Check microphone, then say Hey Jarvis", action: "check" };
+        hint: "You have another microphone now. Choose Check microphone, then say Hey Jarvis.", action: "check" };
+    return { tone: "info", text: "Not checked", hint: "Choose Check microphone, then say Hey Jarvis", action: "check" };
 }
 
 // The console follows the engine's required steps. A microphone check
@@ -547,9 +480,9 @@ function consoleStep(values, problems) {
 // TALK, its key as people read it, or null while no key is set:
 // the one sentence the Voice step, the bar and the console say it with.
 function talkHint(holdToTalk, talk) {
-    if (talk === null) return "Set the [Talk key](page:vgs.jarvis/Settings/Keys) in the Keys section";
+    if (talk === null) return "Choose a [Talk key](page:vgs.jarvis/Settings/Keys)";
     if (Commons.PageReference.parse(talk).page !== "") return talk;
-    return holdToTalk ? "Hold " + talk + " while you speak" : "Press " + talk + " to talk, then press again to close the call";
+    return holdToTalk ? "Hold " + talk + " while you speak" : "Press " + talk + ", and press it again to end";
 }
 
 // Each cause a failed local voice setup records (setup-local
@@ -562,7 +495,7 @@ var LOCAL_FAILURES = {
     probe: "The voice did not pass its test on this computer: choose a model that runs on any computer",
     unavailable: "This model needs an NVIDIA graphics card: choose a model that runs on any computer",
     refused: "This model is no longer offered: choose another model",
-    cancelled: "The setup was cancelled: set it up again when you are ready",
+    cancelled: "The setup was canceled",
     other: "The setup stopped before it finished: try again"
 };
 // The causes a failed in-place update words apart from a setup's
@@ -573,13 +506,13 @@ var UPDATE_FAILURES = {
     timeout: "The update took too long, so Jarvis stopped it",
     other: "The update stopped before it finished"
 };
-var LOCAL_SETUP_INFO = "Setup downloads voice models that run on this computer, so your speech stays here.";
+var LOCAL_SETUP_INFO = "Downloads a voice, so that no voice service hears you. Your AI still gets your words as text.";
 var UPDATE_FAILED = "Local voice update failed";
 
 // The Voice step as the page shows it, from VALUE, the step readiness,
 // voiceCheck and setupValue made, and FACTS: `provider` (voiceProvider),
 // `voice`, that provider as AccountProviders.cloudVoice gives it, null for
-// Local, `causes`, the daemon's last setup causes, `talk` (talkHint), `keys`, how
+// This computer, `causes`, the daemon's last setup causes, `talk` (talkHint), `keys`, how
 // many keys of the provider are stored, `size`, the download size of the
 // local voice setup-local picks or "", `updating`, whether the Service
 // updates the local voice now, and `failure`, the last failed local setup of
@@ -594,14 +527,14 @@ function voiceStep(value, facts) {
     var voice = facts.voice;
     var failed = facts.failure !== null && hearsLocally(facts.provider);
     if (facts.updating === true && hearsLocally(facts.provider)) return UPDATING_VOICE;
-    if (value.tone === "ok" && value.text === "Done" && !failed) return { tone: "ok", text: voice === null ? "Local voice" : voice.product, hint: facts.talk };
+    if (value.tone === "ok" && value.text === "Done" && !failed) return { tone: "ok", text: voice === null ? LOCAL_VOICE : voice.product, hint: facts.talk };
     var has = function (cause) { return facts.causes.indexOf(cause) !== -1; };
     // Only a cloud voice takes a key, so only its key causes name one.
     if (voice !== null && has("speech=live-key-refused"))
         return { tone: "warning", text: KEY_REFUSED, hint: voice.product + " refused your " + voice.company + " key: add a new one", action: "key" };
     if (voice !== null && (has("speech=live-key-required") || has("speech=live-account-unselected")))
-        return facts.keys > 0 ? { tone: "warning", text: "No key chosen", hint: "Choose your " + voice.company + " key in [API key](page:vgs.jarvis/Settings/voiceAccount), or add one", action: "key" }
-            : { tone: "warning", text: "No " + voice.company + " key", hint: voice.product + " needs your " + voice.company + " key", action: "key" };
+        return facts.keys > 0 ? { tone: "warning", text: "No key chosen", hint: "[Choose your " + voice.company + " key](page:vgs.jarvis/Settings/voiceAccount), or add one", action: "key" }
+            : { tone: "warning", text: "No " + voice.company + " key", hint: voice.product + " needs a key from " + voice.company, action: "key" };
     // A step another action mends, such as a missing tool, keeps it.
     if (failed && (value.action === "setup" || value.tone === "ok" || facts.failure.update === true && value.tone === "info")) {
         if (facts.failure.update === true) {
@@ -618,7 +551,7 @@ function voiceStep(value, facts) {
     if (value.action !== "setup" || value.tone === "ok") return value;
     if (has("speech=local-not-set-up"))
         return { tone: "warning", text: "Not set up", action: "setup", info: LOCAL_SETUP_INFO,
-            hint: "Downloads the local voice" + (facts.size === "" ? "" : ", about " + facts.size) + ". Or [use a cloud voice](page:vgs.jarvis/Settings/voiceProvider)." };
+            hint: "Downloads the voice" + (facts.size === "" ? "" : ", about " + facts.size) + ". Or [use one from the internet](page:vgs.jarvis/Settings/voiceProvider)." };
     return value;
 }
 
@@ -699,7 +632,7 @@ function localVoiceChosen(before, after, reading) {
 // keys editor for that provider, for a cloud voice with none of its keys
 // among KEYS (the account reader's voice keys, undefined before its first
 // read, which starts nothing), VOICE being AFTER as
-// AccountProviders.cloudVoice gives it, null for Local, else "setup-local"
+// AccountProviders.cloudVoice gives it, null for This computer, else "setup-local"
 // when localVoiceChosen holds over READING, else null. One choice starts
 // one step: ElevenLabs with no tier ready and no key opens the editor, and
 // the local download then stands as the Voice step's action.
@@ -824,7 +757,7 @@ function noAction(value) {
     delete out.action;
     return out;
 }
-var SIGNED_OUT_HINT = "Sign in to your Claude Code or Codex account, then [choose it under AI model](page:vgs.jarvis/Settings)";
+var SIGNED_OUT_HINT = "Sign in to Claude Code or Codex, then [choose it](page:vgs.jarvis/Settings)";
 
 // Account discovery supplies typed states even before it offers a model:
 // present while an app is signed in, signed-out while an app Sign in serves
@@ -937,11 +870,11 @@ function copilotMemory(accounts) {
         ? { tone: "info", text: "Kept by GitHub" } : { hidden: true };
 }
 
-// The provider a Voice provider stored as "auto" before VGS-1953 becomes,
+// The provider a Voice service stored as "auto" before VGS-1953 becomes,
 // the migration the service runs on its first read of SETTINGS (D107):
 // The Voice key choices from KEYS, the account reader's stored cloud voice
 // keys, for VOICE, the selected voice as AccountProviders.cloudVoice gives
-// it: the keys of its provider, none for Local, which takes no key.
+// it: the keys of its provider, none for This computer, which takes no key.
 function voiceKeys(keys, voice) {
     return keys.filter(function (key) { return voice !== null && key.provider === voice.provider; })
         .map(function (key) { return { value: key.value, label: key.label }; });
@@ -951,10 +884,10 @@ function voiceKeys(keys, voice) {
 // VOICE (voiceKeys) and NAMED, the key the Voice key setting names:
 // while a cloud voice is chosen, its sole stored key, while the Voice key
 // setting names none or a stored key of another cloud voice, as after a
-// change of Voice provider; and "" for such a key of another voice while
+// change of Voice service; and "" for such a key of another voice while
 // the chosen voice has no sole key, so the field reads Choose a key, never
-// an unavailable key. Under Local, which shows no Voice key, nothing is
-// written, so a Gemini key chosen before survives a visit to Local; a
+// an unavailable key. Under This computer, which shows no Voice key, nothing is
+// written, so a Gemini key chosen before survives a visit to This computer; a
 // named key that is not stored, such as a locked one, stays too.
 function voiceChoice(keys, voice, named) {
     if (voice === null) return null;
@@ -964,7 +897,7 @@ function voiceChoice(keys, voice, named) {
     return other ? "" : null;
 }
 
-// The Cloned voice setup row (the manifest's clonedVoiceSetup) for VALUE,
+// The Own voice setup row (the manifest's clonedVoiceSetup) for VALUE,
 // `setup-local clone status`'s answer, or the reader's own failure value
 // with `action: true`. PROVIDER is the voice the daemon runs
 // (voiceProvider), SELECTED the Local voice model the user chose with Auto
@@ -976,22 +909,22 @@ function voiceChoice(keys, voice, named) {
 // with the reason. The row reads the choice, not the clone probe's own
 // `tierReady` alone: a chosen Large that is not ready yet (by either
 // reader) says so and offers Set up local voice, the step that readies it,
-// beside the row; only another chosen model reads Needs the Large model
-// (owner, VGS-2735). Remove recording stays offered whatever the voice.
+// beside the row; only another chosen model reads Needs the Large voice
+// (owner, VGS-2735). Delete recording stays offered whatever the voice.
 // `recording` and `tierReady` are setup-local's, for this row only; a
 // failed read has neither. The row words its state: a failed read's keyed
 // line stays off it. It is an optional step, as Browser and Input
 // are: any state but ready reads info.
 var CLONE_WITHHELD = {
-    provider: { text: "Needs the Local voice", hint: "The cloned voice speaks only through Local in [Provider](page:vgs.jarvis/Settings/voiceProvider)" },
-    tier: { text: "Needs the Large model", hint: "The cloned voice needs the Large model in [Local voice model](page:vgs.jarvis/Settings/localTier), and the Large model runs only on an NVIDIA graphics card" },
-    notReady: { text: "Large model not ready", hint: "The Large model is chosen in [Local voice model](page:vgs.jarvis/Settings/localTier) but is not set up yet. Set up local voice gets it ready.", aside: true },
+    provider: { text: "Needs another choice under Voice service", hint: "Jarvis can use your own voice only while it speaks on this computer. Change that under [Voice service](page:vgs.jarvis/Settings/voiceProvider)." },
+    tier: { text: "Needs the Large voice", hint: "Own voice needs the [Large voice](page:vgs.jarvis/Settings/localTier), which works only with an NVIDIA graphics card" },
+    notReady: { text: "The Large voice is not set up", hint: "Set up the voice first", aside: true },
     // Before the Local voice model's first reading no model is named.
-    unread: { text: "Checking the local voice model" }
+    unread: { text: "Checking the voice" }
 };
 // The hint of a ready row: what the recording gives now. The declared hint
 // says how to set the step up, which a done step no longer asks.
-var CLONE_READY_HINT = "Jarvis speaks in this voice while Cloned voice is on";
+var CLONE_READY_HINT = "Jarvis uses it while Own voice is on";
 function cloneReason(value, provider, selected, ready) {
     if (provider !== "local") return CLONE_WITHHELD.provider;
     if (selected === "") return value.tierReady === false ? CLONE_WITHHELD.unread : null;
@@ -1028,36 +961,38 @@ function clonedVoiceStep(value, provider, selected, ready) {
 // or waiting while another cause holds the Voice step. Only the hints
 // that send the user to ElevenLabs API keys name it, the declared one and
 // the failed read's, so the row's link draws in those two states alone.
-var ELEVENLABS_READY = "Set a voice in [Voice settings](page:vgs.jarvis/Settings/voice)";
-var ELEVENLABS_READING = "Jarvis is reading the voices of your ElevenLabs key";
-var ELEVENLABS_WAITING = "Jarvis reads the voices of your ElevenLabs key once voice setup is done";
+var ELEVENLABS_READY = "[Choose a voice](page:vgs.jarvis/Settings/voice)";
+var ELEVENLABS_READING = "Loading your ElevenLabs voices";
+var ELEVENLABS_WAITING = "Loads your ElevenLabs voices after the setup";
 function elevenLabsStep(facts) {
     if (facts.provider !== "elevenlabs") return { hidden: true };
     var named = facts.account;
     var chosen = named !== "" && (facts.keys === undefined
         || facts.keys.some(function (key) { return key.provider === "elevenlabs" && key.value === named; }));
-    if (!chosen) return { tone: "info", text: named === "" ? "No key chosen" : "Key not stored" };
+    if (!chosen) return { tone: "info", text: named === "" ? "No key chosen" : "Key not saved" };
     if (facts.voices > 0) return { tone: "ok", text: facts.voices === 1 ? "1 voice" : facts.voices + " voices", hint: ELEVENLABS_READY };
     var causes = facts.answer.kind === "answered" ? facts.answer.causes : [];
     if (causes.indexOf("speech=elevenlabs-voice") !== -1) return { tone: "warning", text: "Could not read voices", hint: ELEVENLABS_UNREAD };
     if (facts.answer.kind === "checking" || causes.indexOf("speech=elevenlabs-voices-reading") !== -1)
-        return { tone: "info", text: "Reading voices", hint: ELEVENLABS_READING };
+        return { tone: "info", text: "Loading voices", hint: ELEVENLABS_READING };
     return { tone: "info", text: "Waiting for setup", hint: ELEVENLABS_WAITING };
 }
 
-// The voiceRoute reading on Details for SETTING, the Voice provider the
+// The voiceRoute reading on Details for SETTING, the Voice service the
 // user chose, and VOICE, that provider as AccountProviders.cloudVoice gives
-// it, null for Local: the voice's name, then what leaves the computer, to
+// it, null for This computer: the voice's name, then what leaves the computer, to
 // whom, and with which key.
+// The name of the local option of Voice service in manifest.json.
+var LOCAL_VOICE = "This computer";
 var VOICE_ROUTES = {
-    local: "Local keeps your voice and the replies on this computer, and answers fastest",
-    realtime: "OpenAI Realtime sends your voice and the replies Jarvis lets out to OpenAI, with your OpenAI key",
-    gemini: "Gemini Live sends your voice and the replies Jarvis lets out to Google, with your Gemini key",
-    elevenlabs: "ElevenLabs keeps your voice on this computer and sends the replies Jarvis lets out to ElevenLabs, with your ElevenLabs key"
+    local: "Your voice stays on this computer, and the answers come fastest",
+    realtime: "OpenAI hears you and gets the answers",
+    gemini: "Google hears you and gets the answers",
+    elevenlabs: "ElevenLabs gets the answers, but does not hear you"
 };
 function voiceRoute(setting, voice) {
     if (!Object.prototype.hasOwnProperty.call(VOICE_ROUTES, setting)) throw new Error("jarvis-setup: voice-provider=" + setting);
-    return { tone: "info", text: voice === null ? "Local" : voice.product, hint: VOICE_ROUTES[setting] };
+    return { tone: "info", text: voice === null ? LOCAL_VOICE : voice.product, hint: VOICE_ROUTES[setting] };
 }
 
 // The Skydive setup row for VALUE, `setup-local screen status`'s answer, and
@@ -1069,25 +1004,25 @@ function skydiveStep(value, on) {
 // Both Details readings come from Audio's judgment of the current call.
 // In particular, a check in progress never promises simultaneous capture.
 function echoCancellation(provider, reading, holdToTalk) {
-    var closed = { tone: "info", text: "Microphone closes during replies",
+    var closed = { tone: "info", text: "Jarvis does not hear you while it speaks",
         hint: "Use Stop, or hold Talk with Hold to talk on" };
     if (hearsLocally(provider)) return { route: closed, cancellation: { tone: "info", text: "Off",
-        hint: "Only OpenAI Realtime and Gemini Live use echo cancellation" } };
+        hint: "Works only with OpenAI and Google" } };
     if (holdToTalk) return {
-        route: { tone: "info", text: closed.text, hint: "Hold Talk to interrupt a reply" },
-        cancellation: { tone: "info", text: "Off", hint: "Turn off [Hold to talk](page:vgs.jarvis/Settings/holdToTalk) to use echo cancellation" }
+        route: { tone: "info", text: closed.text, hint: "Hold the Talk key to interrupt" },
+        cancellation: { tone: "info", text: "Off", hint: "Turn off [Hold to talk](page:vgs.jarvis/Settings/holdToTalk) to use this" }
     };
     if (reading === null || reading.state === "idle") return {
-        route: { tone: "info", text: "No call" },
+        route: { tone: "info", text: "Not talking now" },
         cancellation: { tone: "info", text: "Starts when you talk" }
     };
     switch (reading.state) {
     case "pending":
-        return { route: { tone: "info", text: "Checking devices" },
+        return { route: { tone: "info", text: "Checking" },
             cancellation: { tone: "info", text: "Starting" } };
     case "active":
-        return { route: { tone: "ok", text: "Microphone stays open during replies",
-            hint: "Speak to interrupt a reply" },
+        return { route: { tone: "ok", text: "Jarvis hears you while it speaks",
+            hint: "Speak to interrupt" },
             cancellation: { tone: "ok", text: "Active" } };
     case "unavailable":
         return { route: closed, cancellation: { tone: "warning", text: "Unavailable",
@@ -1103,17 +1038,17 @@ function echoCancellation(provider, reading, holdToTalk) {
 function interruptionNotice(provider, reading, holdToTalk) {
     var local = hearsLocally(provider);
     if (!local && (holdToTalk || reading === null || reading.state !== "unavailable")) return null;
-    var step = local ? "[Use Realtime or Gemini](page:vgs.jarvis/Settings/voiceProvider)"
-        : "[Check echo cancellation](page:vgs.jarvis/Details/echoCancel)";
-    return { title: "Jarvis Voice", message: "Microphone closes during replies. " + step + ".",
+    var step = local ? "[Use OpenAI or Google](page:vgs.jarvis/Settings/voiceProvider)"
+        : "[See why](page:vgs.jarvis/Details/echoCancel)";
+    return { title: "Jarvis Voice", message: "It does not hear you while it speaks. " + step + ".",
         icon: "vgs-letter-j", tone: local ? "info" : "warning", transient: true, wait: false };
 }
 
 var FLEET_WATCH = {
-    running: { tone: "ok", text: "Watch running" },
-    stopped: { tone: "warning", text: "Watch stopped", action: "repairWatch" },
-    absent: { tone: "warning", text: "Watch not installed", action: "repairWatch" },
-    unavailable: { tone: "warning", text: "Cannot check watch", action: "repairWatch" }
+    running: { tone: "ok", text: "Connected to your agents" },
+    stopped: { tone: "warning", text: "Not connected to your agents", action: "repairWatch" },
+    absent: { tone: "warning", text: "Not installed", action: "repairWatch" },
+    unavailable: { tone: "warning", text: "Cannot check the connection to your agents", action: "repairWatch" }
 };
 // The package's read-back determines whether the watch applies. Homes
 // without a satellite role keep the mail tool's setup route.
@@ -1128,48 +1063,48 @@ function fleetStep(home, tool, watch) {
     if (tool !== null) return DONE;
     return { tone: "info", text: "Optional", action: true };
 }
-// The Agent fleet row (the manifest's setupFleet) from VALUE, the reading
+// The Other agents row (the manifest's setupFleet) from VALUE, the reading
 // fleetStep or a failed check (checkFailure) gave, beside the Home folder
 // step: HOME_READY true while that step reads Done, before its drift
 // reading. Until then the row links that step, which owns the setup route;
 // a Done home without the mail tool offers the same route as that step
 // (homeSetupRoute, by MAIN), under the same label. The core withholds it
 // behind the requirement notice while one of its tools is missing.
-var FLEET_HOME_FIRST = "Set up this home folder first in [Home folder](page:vgs.jarvis/Settings/setupHome)";
+var FLEET_HOME_FIRST = "Set up the [Home folder](page:vgs.jarvis/Settings/setupHome) first";
 function fleetRoute(value, homeReady, main) {
     if (value.action === "repairWatch") return value;
     if (value.hidden === true || value.action !== true) return noAction(value);
-    if (!homeReady) return { tone: "info", text: "Needs a Jarvis home", available: false, hint: FLEET_HOME_FIRST };
+    if (!homeReady) return { tone: "info", text: "Needs a home folder", available: false, hint: FLEET_HOME_FIRST };
     return Object.assign({}, value, { action: homeSetupRoute(main) });
 }
 
-// The Jarvis session row (the manifest's sessionStart): what the Jarvis
+// The Jarvis in the terminal row (the manifest's sessionStart): what the Jarvis
 // package's session command answers, in the page's words. Each sentence is
 // the owner's (VGS-1439, 2026-10-12; the no-home one, which links the Home
 // folder field as the Instructions row does and leaves that row's badge the
 // one place the Home group says no folder is chosen, VGS-1785).
-var SESSION_BOOT = "When VGS starts after you sign in, a terminal starts Jarvis in your selected home folder";
+var SESSION_BOOT = "Jarvis starts in a terminal after you sign in";
 // Each block of session-control.js, by its row: { text, hint, action },
 // `action` the row's action, absent where the hint's link is the way on.
 // A home kendex installed lacks its session program until Repair restores
 // it. A folder kendex never set up as a Jarvis home has none, so the row
 // links the Home folder step, whose Set up makes it one; until then the
 // session is a choice not made. A command that ran outside its contract
-// reads again on Retry. A way to the program Jarvis cannot follow is the
+// reads again on Try again. A way to the program Jarvis cannot follow is the
 // Home folder's to fix.
 var SESSION_BLOCKS = {
-    "no-account": { text: "Optional", hint: "Start asks which signed-in app Jarvis runs in, once, the first time", action: "start" },
-    "not-app": { text: "Optional", hint: "No session can start with an API key or a local model: Start asks for a signed-in app", action: "start" },
-    "no-home": { text: "Optional", hint: "No session can start until [Home folder](page:vgs.jarvis/Settings/home) sets a folder" },
+    "no-account": { text: "Optional", hint: "Start asks once which app Jarvis runs in", action: "start" },
+    "not-app": { text: "Optional", hint: "Jarvis in the terminal needs an app you are signed in to, not a key", action: "start" },
+    "no-home": { text: "Optional", hint: "Choose a [Home folder](page:vgs.jarvis/Settings/home) first" },
     "package": { text: "Cannot start", hint: "This home folder's Jarvis package has no session program. Repair restores it with kendex.", action: "repair" },
-    "not-set-up": { text: "Optional", hint: "Set up this home folder first in [Home folder](page:vgs.jarvis/Settings/setupHome)" },
+    "not-set-up": { text: "Optional", hint: "Set up the [Home folder](page:vgs.jarvis/Settings/setupHome) first" },
     "unread": { text: "Cannot start", hint: "The Jarvis session program did not answer as expected. Try again.", action: "retry" },
     "home-link": { text: "Cannot start", hint: HOME_TODO["home=link"].hint },
     "home-kind": { text: "Cannot start", hint: HOME_STEP_TODO },
     "home-unreadable": { text: "Cannot start", hint: HOME_STEP_TODO }
 };
 // The blocks that wait only on a choice the user has not made yet, or that
-// the home cannot offer: the session is optional (Start Jarvis at boot is
+// the home cannot offer: the session is optional (Start with the computer is
 // off at first), so these read in the info tone while boot start is off;
 // boot start on makes every block a warning to fix (sessionSummary).
 var SESSION_CHOICES = ["no-account", "not-app", "no-home", "not-set-up"];
@@ -1192,28 +1127,28 @@ var SESSION_ROWS = {
     "stopped never-started": { wanted: true },
     "stopped stopped": { wanted: true },
     "stopped ended": { wanted: true },
-    "starting launching": { tone: "info", text: "Starting", hint: "Jarvis is starting in your selected home folder" },
-    "starting resuming": { tone: "info", text: "Resuming", hint: "Jarvis is resuming its work from before the restart" },
-    "running new-no-record": { tone: "ok", text: "Running", hint: "Jarvis started a new session because none was saved", action: "stop" },
-    "running new-history-gone": { tone: "ok", text: "Running", hint: "A new session continued your saved work because the saved conversation is unavailable", action: "stop" },
-    "running new-selection-changed": { tone: "ok", text: "Running", hint: "A new session continued your saved work on the selected account", action: "stop" },
+    "starting launching": { tone: "info", text: "Starting", hint: "Jarvis is starting" },
+    "starting resuming": { tone: "info", text: "Resuming", hint: "Jarvis goes on with its work from before the restart" },
+    "running new-no-record": { tone: "ok", text: "Running", hint: "New: nothing was saved", action: "stop" },
+    "running new-history-gone": { tone: "ok", text: "Running", hint: "New, with your saved work: the old conversation is gone", action: "stop" },
+    "running new-selection-changed": { tone: "ok", text: "Running", hint: "New, with your saved work, because the account changed", action: "stop" },
     "running resumed": { tone: "ok", text: "Running", names: true, action: "stop" },
     "running new-requested": { tone: "ok", text: "Running", names: true, action: "stop" },
     "running existing": { tone: "ok", text: "Running", names: true, action: "stop" },
-    "handing-over succession": { tone: "info", text: "Handing over", hint: "Jarvis is moving its saved work to a new session" },
-    "stopping stop-requested": { tone: "info", text: "Stopping", hint: "Jarvis is saving its state and stopping" },
+    "handing-over succession": { tone: "info", text: "Moving to a new conversation", hint: "Jarvis takes its saved work along" },
+    "stopping stop-requested": { tone: "info", text: "Stopping", hint: "Jarvis saves its work and stops" },
     "blocked name-conflict": { tone: "warning", text: "Cannot start", hint: "Close the other session in the Jarvis terminal or choose its home folder" },
     "blocked record-unreadable": { tone: "warning", text: "Cannot start", hint: "Jarvis cannot read its saved session record" },
     "blocked sign-in-required": { tone: "warning", text: "Cannot start", detail: true },
     "blocked selection-conflict": { tone: "warning", text: "Cannot start", hint: "Jarvis found no account its app can start with" },
-    "blocked tmux-missing": { tone: "warning", text: "Cannot start", hint: "No session can start without tmux: [install tmux](page:vgs.jarvis/Settings/tool:tmux)" },
+    "blocked tmux-missing": { tone: "warning", text: "Cannot start", hint: "[Install tmux](page:vgs.jarvis/Settings/tool:tmux) first" },
     "blocked app-missing": { tone: "warning", text: "Cannot start", hint: "No session can start, because the app of the selected account is not installed" },
     "blocked trust-required": { tone: "warning", text: "Cannot start", detail: true, action: "retry" },
     "failed launch-failed": { tone: "danger", text: "Not started", detail: true, action: "retry" },
     "failed handover-failed": { tone: "danger", text: "Not started", detail: true, action: "retry" }
 };
 // The setting's two session choices; the first is what the unset value means.
-var SESSION_MODES = [{ label: "Resume the last session", value: "resume" }, { label: "Start a new session", value: "new" }];
+var SESSION_MODES = [{ label: "Go on with the last conversation", value: "resume" }, { label: "Start a new conversation", value: "new" }];
 // The clock of ISO, an ISO 8601 time session-control.js accepted.
 function sessionClock(iso) {
     return Commons.Timestamp.clock(Date.parse(iso));
@@ -1230,10 +1165,10 @@ function sessionRunning(result) {
 
 // The row for RESULT, backend/session-control.js's answer, null before the
 // first one and { kind: "failed" } where the helper gave none. WANTED is
-// the Start Jarvis at boot setting, which words only a session that does
+// the Start with the computer setting, which words only a session that does
 // not run: a live session reads as it is, whatever the setting. ROLE
 // (role) shows the row only on Jarvis main: a satellite starts no session
-// by itself and shows the Jarvis main row (jarvisMain) in its place, and
+// by itself and shows the Main computer row (jarvisMain) in its place, and
 // while the role is unknown no Start is offered.
 function sessionStart(wanted, result, role) {
     if (result === null || role !== "main") return { hidden: true };
@@ -1251,11 +1186,11 @@ function sessionStart(wanted, result, role) {
     var row = SESSION_ROWS[result.state + " " + result.reason];
     if (row === undefined) return failure;
     var value;
-    if (row.wanted) value = wanted ? { tone: "info", text: "Starts at the next boot", hint: SESSION_BOOT, action: "start" }
-        : { tone: "info", text: "Not started", hint: "Start Jarvis to continue your work", action: "start" };
+    if (row.wanted) value = wanted ? { tone: "info", text: "Starts with the computer", hint: SESSION_BOOT, action: "start" }
+        : { tone: "info", text: "Not started", hint: "Choose Start to go on", action: "start" };
     else {
         var hint = row.detail ? (result.detail !== "" ? result.detail : SESSION_FAILED)
-            : row.names ? (result.names === null ? "" : "Jarvis runs in " + result.names.home + " with " + result.names.account) : row.hint;
+            : row.names ? (result.names === null ? "" : "Runs in " + result.names.home + " with " + result.names.account) : row.hint;
         // The status judge takes a hint of 1 to SESSION_HINT_MAX
         // characters: a recorded session with no names, or with names too
         // long for one, reads by its row text alone.
@@ -1272,12 +1207,12 @@ function sessionStart(wanted, result, role) {
     return value;
 }
 
-// The Setup summary SETUP beside SESSION, the Jarvis session row
+// The Setup summary SETUP beside SESSION, the Jarvis in the terminal row
 // (sessionStart). The session is optional, so it never makes Jarvis not
 // ready, but a Ready summary names a session the user must fix, as one
 // link to the row that holds the fix: the page gives one
 // judgement.
-var SESSION_FAULT = "[Jarvis session cannot start](page:vgs.jarvis/Settings/sessionStart)";
+var SESSION_FAULT = "[Jarvis in the terminal cannot start](page:vgs.jarvis/Settings/sessionStart)";
 var SESSION_FAULTS = { warning: SESSION_FAULT, danger: SESSION_FAULT };
 function sessionSummary(setup, session) {
     if (setup.tone !== "ok" || !Object.prototype.hasOwnProperty.call(SESSION_FAULTS, session.tone)) return setup;
@@ -1303,7 +1238,7 @@ function sessionModes(wanted, role) {
 // either; or a package older than the satellite contract, which refuses
 // status --main as well as main-host (Satellite.js read). The package's setting is the one
 // owner of the role, and this the one judge of its reading: every row and
-// gate of the service, the Jarvis main row among them, and every automatic
+// gate of the service, the Main computer row among them, and every automatic
 // session call SessionStart makes, takes it here.
 var ROLE_HELD_NOWHERE = ["no-home", "not-set-up", "package", "home-link", "home-kind", "home-unreadable", "package-old"];
 function role(reach) {
@@ -1322,10 +1257,10 @@ function role(reach) {
 // "Jarvis main".
 function copyOf(reach) {
     if (role(reach) !== "satellite") return null;
-    return reach.host === "" ? "Jarvis main" : reach.host;
+    return reach.host === "" ? "the main computer" : reach.host;
 }
 
-// The Jarvis main row (the manifest's jarvisMain), the role step, for
+// The Main computer row (the manifest's jarvisMain), the role step, for
 // REACH. Jarvis main reads "This computer"; a satellite reads the main's
 // name, whether the package last reached it and when it checked
 // (sessionClock), beside the state. The role is set on both, so the step
@@ -1336,9 +1271,9 @@ function copyOf(reach) {
 // Change to read it again. Before the first reading the row reads
 // Checking.
 var JARVIS_MAIN_HELD_NOWHERE = {
-    "no-home": "Until a Jarvis home is set up here, this computer counts as Jarvis main",
-    "not-set-up": "Until a Jarvis home is set up here, this computer counts as Jarvis main",
-    "package-old": "The Jarvis package in your home folder is too old to keep another computer's name. Update it on the Jarvis package step.",
+    "no-home": "Nothing is set up here yet, so this is the main computer",
+    "not-set-up": "Nothing is set up here yet, so this is the main computer",
+    "package-old": "Jarvis is too old in this folder. [Update it](page:vgs.jarvis/Settings/setupPackage).",
     "package": "The Jarvis package in your home folder has no session program. Repair it on the Home folder step.",
     "home-link": HOME_TODO["home=link"].hint,
     "home-kind": HOME_STEP_TODO,
@@ -1365,13 +1300,13 @@ function jarvisMain(reach) {
         return { tone: "warning", text: "Cannot read the main computer's name", action: true,
             hint: "The Jarvis package in your home folder holds a name it cannot read" };
     var checked = reach.checkedAt === null ? "" : " · checked " + sessionClock(reach.checkedAt);
-    if (reach.reachable === true) return { tone: "ok", text: reach.host + ": reachable" + checked, action: true };
-    if (reach.reachable === false) return { tone: "ok", text: reach.host + ": not reachable" + checked, action: true,
-        hint: "Requests wait on this computer until " + reach.host + " answers" };
+    if (reach.reachable === true) return { tone: "ok", text: reach.host + ": answers" + checked, action: true };
+    if (reach.reachable === false) return { tone: "ok", text: reach.host + ": does not answer" + checked, action: true,
+        hint: "Requests wait here until " + reach.host + " answers" };
     return { tone: "ok", text: reach.host + ": not checked yet", action: true };
 }
 
-// The Local voice reading VALUE under a voice that hears the user
+// The Voice of this computer reading VALUE under a voice that hears the user
 // elsewhere (localVoiceStep): that state, in the info tone while it is not
 // ok, since that voice needs no local voice. Optional steps
 // take their chip from the page (Steps.stepView), so they need no tone.
@@ -1379,7 +1314,7 @@ function optionalStep(value) {
     return value.tone === "ok" ? value : Object.assign({}, value, { tone: "info" });
 }
 
-// The Local voice row from VALUE, setup-local's reading, under PROVIDER,
+// The Voice of this computer row from VALUE, setup-local's reading, under PROVIDER,
 // the voice the daemon runs (voiceProvider), beside VOICE, the Voice step's
 // published value (voiceCheck). The row is a Details reading and offers no
 // action: setting up the local voice is the Voice step's Set up local voice
@@ -1390,10 +1325,9 @@ function optionalStep(value) {
 // its own, states why the step asks for it. Else, under a voice that hears
 // the user on this computer, the row keeps its reading's tone, and under a
 // voice that hears the user elsewhere it is optional, and its hint says the
-// voice is not used: the declared hint links Local voice model, a field the
-// page withholds under such a voice.
-var LOCAL_VOICE_NEEDED = "The selected voice provider needs the local voice";
-var LOCAL_VOICE_UNUSED = "Not used with the voice you chose in [Provider](page:vgs.jarvis/Settings/voiceProvider)";
+// voice is not used.
+var LOCAL_VOICE_NEEDED = "What you chose under Voice service needs this voice";
+var LOCAL_VOICE_UNUSED = "Not used with what you chose under [Voice service](page:vgs.jarvis/Settings/voiceProvider)";
 function localVoiceStep(value, provider, voice) {
     var reading = noAction(value);
     delete reading.failure;
@@ -1463,7 +1397,7 @@ function localModelCompletion(run, started, seen) {
 // answer that is no status, "timeout" for a check past its deadline.
 // ENTRY is the reader's manifest status entry. An entry with a setup
 // action, its one action or its named setup action, offers it, and the
-// hint names it; an entry without one, a reading such as Local voice,
+// hint names it; an entry without one, a reading such as Voice of this computer,
 // states the failure alone. A timeout is no step
 // to do: the daemon judges setup without the check, so the row is not
 // open under a Ready summary and offers no setup. It says what holds under
@@ -1488,8 +1422,8 @@ function checkFailure(kind, entry) {
 
 var REPLY_LABELS = { technical: "Technical", style: "Style" };
 var REPLY_WORDS = { technical: { off: "Off", on: "On" }, style: { concise: "Concise", friendly: "Friendly", fun: "Fun" } };
-var REPLY_LAYERS = { "private-file": "Private settings", "nested-settings": "Settings in the agent folder",
-    "root-settings": "Home settings", "template-default": "Package defaults" };
+var REPLY_LAYERS = { "private-file": "your private settings", "nested-settings": "the settings of the agents",
+    "root-settings": "the settings of the home folder", "template-default": "the normal values" };
 var REPLY_REFUSALS = {
     "not-declared": "The Jarvis package does not declare this choice.",
     "not-allowed": "The Jarvis package does not allow this choice.",
@@ -1500,7 +1434,7 @@ var REPLY_REFUSALS = {
     unavailable: "The settings command could not start.",
     unsupported: "Reply settings need Kendex 1.26.0 or later.",
     locked: "Your session was locked.",
-    "main-only": "Change this choice on Jarvis main."
+    "main-only": "Change this choice on the main computer."
 };
 
 var REPLY_UNCONFIRMED = {
@@ -1518,12 +1452,12 @@ function replyRows(reading, copy, writable, write) {
         var row = { id: key, label: REPLY_LABELS[key], state: reading.kind === "read" ? { tone: "info", text: words[value] }
             : reading.kind === "reading" ? CHECKING_SUMMARY : { tone: "warning", text: "Cannot be read" }, actions: [] };
         if (reading.kind !== "read") return row;
-        if (copy !== null) row.secondary = "Set on Jarvis main";
+        if (copy !== null) row.secondary = "Set on the main computer";
         if (writable && (write === null || write.kind !== "saving")) row.actions = Object.keys(words).filter(function (choice) { return choice !== value; });
         if (write === null || write.key !== key) return row;
         if (write.kind === "saving") row.secondary = "Saving";
         if (write.kind === "saved" && write.written !== write.value)
-            row.secondary = "Saved " + words[write.written] + ". " + REPLY_LAYERS[write.layer] + " keep " + words[write.value] + ".";
+            row.secondary = "Saved, but Jarvis still uses another choice, because of " + REPLY_LAYERS[write.layer] + ".";
         if (write.kind === "refused")
             row.secondary = write.cause === "unread-after-write" ? "Saved the choice. Could not read it back."
                 : REPLY_UNCONFIRMED[write.cause] || "Could not save. " + REPLY_REFUSALS[write.cause];

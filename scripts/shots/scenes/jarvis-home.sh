@@ -49,6 +49,12 @@ Calm and brief. Answer in short, plain sentences.
 Ask before you send a message for me.
 Keep notes in memory when I say remember.
 AGENTS
+  if "$instructions"; then
+    mkdir -p -- "$folder/skills/voice/references" || fail "the voice rules folder is not made"
+    printf '%s\n' '---' 'jarvis-voice: true' 'jarvis-voice-rules: spoken' '---' '# Voice' >"$folder/skills/voice/SKILL.md" ||
+      fail "the voice skill is not written"
+    printf '%s\n' 'Speak briefly.' >"$folder/skills/voice/references/spoken.md" || fail "the voice rules are not written"
+  fi
   if "$replies"; then
     # The home's settings, which the package's jarvis-env.sh config reads
     # with the mailbox library the home fixture puts beside the package.
@@ -88,6 +94,9 @@ AGENTS
   ! "$instructions" || key=instructions
   label="$(jarvis_status_label "$key")" || fail "the instructions row's label is unreadable"
   expect_poll "the home's instructions row reads the file" Set jarvis_status_text "$key"
+  if "$instructions" && ! grep -q '^function instructionsText' "$repo/shell/plugins/vgs.jarvis/JarvisProtocol.js"; then
+    expect_poll "the daemon reports the voice rules file on Instructions" linked jarvis_home_voice_rules
+  fi
   # The row's label sits under the tab strip at the usual margin.
   jarvis_label_shot "jarvis-home-$1-instructions" "$label" 96
   expect_poll "the Jarvis session row reads the home" reported jarvis_session_reported
@@ -138,7 +147,7 @@ JSDRIFT
         jarvis_home_step_shot "jarvis-home-$1-setup-$role-home"
       else
         jarvis_anchor_shot "jarvis-home-$1-setup-$role" SectionHeader Home
-        jarvis_label_shot "jarvis-home-$1-setup-$role-home" "$(jarvis_status_label startText)" 96
+        jarvis_label_shot "jarvis-home-$1-setup-$role-home" "$(jarvis_status_label instructions)" 96
       fi
       if "$reply_choices"; then
         jarvis_home_reply_shot "jarvis-home-$1-replies-$role"
@@ -183,16 +192,14 @@ const causes = ["guidance=agents-over-budget"];
 const protocol = load(path.join(tree, "shell/plugins/vgs.jarvis/JarvisProtocol.js"));
 const instructions = copy => typeof protocol.instructionsText === "function"
     ? gate.instructionsRow({ kind: "text", lines: ["# Jarvis home"], more: false }, causes, home, copy)
-    : gate.instructionsRow({ kind: "set", overBudget: true }, home, copy);
+    : gate.instructionsRow({ kind: "set", bytes: 9200, limit: 8192, voiceRules: "skills/voice/references/spoken.md" }, home, copy);
 // A tree before the role row draws none.
 const rows = typeof gate.jarvisMain === "function" ? { jarvisMain: gate.jarvisMain(reach) } : {};
 if (typeof gate.packageStep === "function") {
     const copy = gate.copyOf(reach);
-    const size = { kind: "read", tokens: 41000, layers: [{ layer: "home/persona", tokens: 900 }, { layer: "home/AGENTS.md", tokens: 2400 },
-        { layer: "home/skills", tokens: 1300 }, { layer: "home/MEMORY.md", tokens: 700 }, { layer: "home/state", tokens: 60 }] };
     const values = gate.readiness({ kind: "answered", causes }, home, undefined, copy);
     Object.assign(rows, { setup: values.setup, setupHome: values.setupHome, setupPackage: gate.packageStep("behind", true, copy),
-        startText: gate.startTextStep(size, causes, home, copy), instructions: instructions(copy) });
+        instructions: instructions(copy) });
     if (typeof gate.replyRows === "function") {
         const reading = { kind: "read", technical: "on", style: "friendly" };
         if (replyChoices === "true") rows.replyChoices = gate.replyRows(reading, copy, role === "main", null);
@@ -207,6 +214,13 @@ if (typeof gate.packageStep === "function") {
 }
 for (const [key, value] of Object.entries(rows)) console.log(key + "\t" + JSON.stringify(value));
 JSSETUPROLE
+}
+
+jarvis_home_voice_rules() {
+  ipc smoke jarvisProcess | py_reply 'import json,sys
+from urllib.parse import unquote
+row=json.load(sys.stdin)["status"].get("instructions") or {}
+print("linked" if "/skills/voice/references/spoken.md" in unquote(row.get("info", "")) else "pending")'
 }
 
 # The effective reading of one row in the live Replies list.

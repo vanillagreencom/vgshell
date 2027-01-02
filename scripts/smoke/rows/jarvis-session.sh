@@ -1,4 +1,4 @@
-# The Jarvis session row against the real core and shipped helper, with
+# The Jarvis in the terminal row against the real core and shipped helper, with
 # the inert package command scripts/fixtures/jarvis/session-package.py.
 # Boot and manual starts keep their mode and origin and start on the
 # session record, with no account. An Account change reaches no session,
@@ -6,9 +6,9 @@
 # choices leave the live session's home held. Model/since remain on Settings.
 # Controls retain duplicate-start detection, refused-home ownership and
 # model/since publication at these existing boundaries. The Settings tab
-# draws the Home folder and Jarvis session labels where the screenshot
+# draws the Home folder and Jarvis in the terminal labels where the screenshot
 # scenes' jarvis_label_shot finds them, by displayed words alone.
-# Settings shows the default Safety level and saves a more cautious choice.
+# Settings shows the default Permissions and saves a more cautious choice.
 # With voxtype 2.0.0 feedback on, a Local request and a cancelled request
 # leave no cues. Plain dictation on the same daemon plays start and stop.
 # The stand-in records cues in order. It plays no sound.
@@ -168,7 +168,7 @@ jarvis_setup_requirements "$jarvis_fixture_shim"
 session_set "$(python3 -c 'import json,sys; print(json.dumps({"brain": sys.argv[1], "home": "~/SmokeJarvis"}))' "$session_brain")"
 session_shell_start "$jarvis_fixture_tree" no-package
 expect_poll "a folder that is no Jarvis home yet reads as a choice not made, linking its Set up" \
-  '["Optional", "Set up this home folder first in [Home folder](page:vgs.jarvis/Settings/setupHome)"]' session_row
+  '["Optional", "Set up the [Home folder](page:vgs.jarvis/Settings/setupHome) first"]' session_row
 
 mkdir -p -- "$session_package/scripts"
 cp -- "$source_repo/scripts/fixtures/jarvis/session-package.py" "$session_package/scripts/jarvis-session"
@@ -218,7 +218,7 @@ expect_poll "the reference opens Jarvis" '"vgs.jarvis"' ipc smoke readInstance w
 expect_poll "a status outside the contract reads its own cause" "$(python3 -c 'import json,sys; print(json.dumps(["Cannot start", sys.argv[1]]))' "$session_unread_hint")" session_row
 expect_poll "the reference opens Settings" Settings settings_tab_text
 expect_poll "the reference marks the session row" '"sessionStart"' session_revealed
-expect_poll "the reference marks the Jarvis session label" true ipc smoke readMatchingDescendant window vgs.settings StatusLine label "Jarvis session" referenced
+expect_poll "the reference marks the Jarvis in the terminal label" true ipc smoke readMatchingDescendant window vgs.settings StatusLine label "Jarvis in the terminal" referenced
 expect_poll "the marked session row lies in view" true session_in_view "$session_unread_hint"
 settings_page_close vgs.jarvis
 session_answer status '{"exit": 0, "object": {"state": "stopped", "reason": "never-started"}}'
@@ -228,7 +228,7 @@ session_label_drawn() { # LABEL
   ipc smoke windowGeometry window vgs.settings DisplayedText "$1" \
     | py_reply 'import sys; print("drawn" if sys.stdin.read().startswith("[") else "absent")'
 }
-for label in "Home folder" "Jarvis session"; do
+for label in "Home folder" "Jarvis in the terminal"; do
   expect_poll "the Settings tab draws the $label label by its words alone" drawn session_label_drawn "$label"
 done
 
@@ -248,19 +248,19 @@ session_saved_safety() {
 }
 settings_details
 settings_settings
-expect "the fixture has no saved Safety level" absent session_saved_safety
-expect_poll "Safety level offers all three levels and shows Standard by default" \
+expect "the fixture has no saved Permissions choice" absent session_saved_safety
+expect_poll "Permissions offers all three levels and shows Standard by default" \
   '[["cautious", "standard", "trusted"], "standard", "Standard", true]' session_safety_choice
 expect "the Settings control chooses Cautious" chosen ipc smoke invokeInstance window vgs.settings chooseField \
   '{"id":"vgs.jarvis","key":"safetyLevel","index":0}'
 expect_poll "Settings saves the Cautious value to the user file" cautious session_saved_safety
-expect_poll "Safety level shows the saved Cautious choice" \
+expect_poll "Permissions shows the saved Cautious choice" \
   '[["cautious", "standard", "trusted"], "cautious", "Cautious", true]' session_safety_choice
 settings_page_close vgs.jarvis
 
 session_set '{"startAtBoot": true, "safetyLevel": null}'
 expect "the configuration reloads with the setting on" ok ipc shell reloadConfig
-expect_poll "turned on in a running shell, the row reads the next boot" "Starts at the next boot" session_text
+expect_poll "turned on in a running shell, the row reads that it starts with the computer" "Starts with the computer" session_text
 expect "the page is offered both session choices" '["resume", "new"]' session_modes
 expect "turning the setting on asks for no start" '[]' session_calls start
 
@@ -336,7 +336,7 @@ session_set '{"startAtBoot": true, "bootSession": "new"}'
 session_answers "stopped ended" "running new-requested" "stopping stop-requested"
 session_answer start '{"exit": 0, "object": {"state": "starting", "reason": "launching"}, "then": {"status": {"exit": 0, "object": {"state": "running", "reason": "new-requested"}}}}'
 session_shell_start "$jarvis_fixture_tree" boot-new
-expect_poll "with Start a new session a shell start asks for one boot start" "$(session_start_words new boot)" session_calls start
+expect_poll "with Start a new conversation a shell start asks for one boot start" "$(session_start_words new boot)" session_calls start
 expect_poll "the new boot session runs" Running session_text
 session_set '{"startAtBoot": false, "bootSession": "new"}'
 

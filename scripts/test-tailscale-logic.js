@@ -559,7 +559,7 @@ function suite(logic, service = serviceSource) {
         [plain(logic.inbound(0, text("outbound.ss"), sheet.inboundIndex, idle, T)), { shown: true, secondary: "No one right now", info: false, offer: false }],
         [plain(logic.inboundHeld("unread", later)), { shown: true, secondary: "Could not check connections.", info: false, offer: false }],
         [plain(logic.inboundHeld("userspace", later)), { shown: true, secondary: logic.USERSPACE_TEXT, info: true, offer: false }],
-        [plain(logic.inboundHeld("no-ss", later)), { shown: true, secondary: "To see connections, install one more program.", info: false, offer: true }],
+        [plain(logic.inboundHeld("no-ss", later)), { shown: true, secondary: "To see connections, install iproute2.", info: false, offer: true }],
         [idle, { shown: false, secondary: "", info: false, offer: false }],
         [undefined, { shown: false, secondary: "", info: false, offer: false }]
     ]) assert.deepEqual(plain(logic.inboundView(value, clock)), Object.assign({ rows: [] }, want), JSON.stringify(value));

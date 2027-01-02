@@ -1,7 +1,7 @@
 import QtQuick
 import "SetupGate.js" as Gate
 
-// The Cloned voice setup row (SetupGate.clonedVoiceStep) uses the same
+// The Own voice setup row (SetupGate.clonedVoiceStep) uses the same
 // setup status reader as local voice, read again after either clone TUI
 // ends, after each requirement scan and when the voice the daemon runs
 // changes. `provider` is that voice (Service.voiceProvider); `selectedTier`
@@ -22,7 +22,7 @@ LocalRuntime {
     onRemovedAtChanged: {
         if (removedAt === null) return;
         // TUI state keeps the last ended record across restarts; a reader
-        // must not turn off a setting for an old Remove recording run.
+        // must not turn off a setting for an old Delete recording run.
         const endedMs = Date.parse(removedAt);
         if (removeState.code === 0 && !isNaN(endedMs) && endedMs >= readerStartedAtMs
                 && shell !== null && shell.settings.clonedVoice === true)

@@ -21,7 +21,7 @@ FocusScope {
         const reply = shell.ipc.call("recovery", "");
         const current = reply.indexOf("{") === 0 ? JSON.parse(reply) : { waiting: false };
         waiting = current.waiting === true;
-        reason = waiting ? current.reason : "Nothing waits here. Choose Find out why on a notification about a failure.";
+        reason = waiting ? current.reason : "No failure is open here. Choose Find out why on a notification about a failure.";
     }
     // The window closed on this choice, or turned to another: the diagnosis
     // goes.

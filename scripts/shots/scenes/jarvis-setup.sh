@@ -65,7 +65,7 @@ JSHOME
   [[ $failed == 0 ]] && echo ok || return 1
 }
 
-# The Providers and keys list and the Apps and local models list over
+# The Accounts and keys list and the list of AI apps and models over
 # stand-in keys and apps, as the selected tree's own words draw them
 # (AccountStatus.keyRows and appRows): a key in use by the AI model that a
 # Check answered, one whose Check failed, a speech key no Check answers and
@@ -148,14 +148,14 @@ scene_jarvis-setup() { # MODE
     expect "the selected revision publishes its $home_slug Home refusal" ok jarvis_plant_home_cause "$home_cause"
     jarvis_home_step_shot "jarvis-setup-$1-home-$home_slug"
   done
-  # A tree with the Providers and keys list draws it over stand-in keys,
+  # A tree with the Accounts and keys list draws it over stand-in keys,
   # then its Add API key form, which opens no terminal.
   if tree_has shell/plugins/vgs.jarvis/manifest.json '"providerKeys"'; then
     shots_baseline_safety expect "the stand-in key list publishes" ok jarvis_plant_key_list
     if ! "$has_setup_tab"; then
-      jarvis_reveal_setting providerKeys "Providers and keys" || return 1
+      jarvis_reveal_setting providerKeys "$(jarvis_status_label providerKeys)" || return 1
     fi
-    jarvis_anchor_shot "jarvis-setup-$1-keys" SectionHeader "Providers and keys"
+    jarvis_anchor_shot "jarvis-setup-$1-keys" SectionHeader "$(jarvis_status_label providerKeys)"
     shots_baseline_safety expect "Add API key opens the key form" ok settings_act vgs.jarvis providerKeys
     expect_poll "the key form draws" True jarvis_key_form_drawn
     # The form opens under the list, past the list's own view.
@@ -218,8 +218,10 @@ jarvis_dictation_settled() {
 }
 
 jarvis_voice_check_step() { # CHIP_TONE
+  local heard="Microphone check passed"
+  ! tree_has shell/plugins/vgs.jarvis/SetupGate.js '"Jarvis heard you"' || heard="Jarvis heard you"
   if ! "$has_setup_tab" && [[ $1 == success ]]; then
-    if [[ $(jarvis_status_text setupVoice) == "Microphone check passed" ]]; then
+    if [[ $(jarvis_status_text setupVoice) == "$heard" ]]; then
       jarvis_setup_drawn
     else
       echo False

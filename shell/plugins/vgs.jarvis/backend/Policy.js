@@ -29,20 +29,36 @@ function grantKey(key) {
     return typeof key === "string" && require("./Core.js").tuiArguments().valid([key]);
 }
 
-// A saved key's line on its card and in Settings: the status rows judge
-// takes a label of one printable line of at most STATUS_LABEL_MAX UTF-16
-// units (PluginLogic.isPrintableLine), so the cut counts units and keeps
-// each character whole.
-const LINE_MAX = 60;
-function grantLine(text) {
-    const line = text.replace(new RegExp(require("./Core.js").settingValues().CONTROL_OR_SEPARATOR.source, "g"), " ");
-    if (line.length <= LINE_MAX) return line;
-    let cut = "";
-    for (const char of line) {
-        if (cut.length + char.length > LINE_MAX - 1) break;
-        cut += char;
-    }
-    return cut + "…";
+// A saved key's line on its card and in Settings, one printable line of at
+// most LINE_MAX UTF-16 units, the bound of Session.js GRANT_LINE_MAX on the
+// shell's side. LINE is a text, or the list of its parts: a text stands
+// whole, so the act and every receiver do, and a { value }, a path or a
+// name the request gives, loses its middle where the line has no room for
+// it, the longest first.
+const LINE_MAX = 200;
+function grantLine(line) {
+    const control = new RegExp(require("./Core.js").settingValues().CONTROL_OR_SEPARATOR.source, "g");
+    const parts = [line].flat().map(part => typeof part === "string" ? { text: part.replace(control, " "), whole: true }
+        : { text: part.value.replace(control, " "), whole: false });
+    const values = parts.filter(part => !part.whole).sort((left, right) => left.text.length - right.text.length);
+    let room = LINE_MAX - parts.filter(part => part.whole).reduce((sum, part) => sum + part.text.length, 0);
+    values.forEach((part, index) => {
+        part.text = shortened(part.text, Math.floor(room / (values.length - index)));
+        room -= part.text.length;
+    });
+    // Only VGS's own words can leave no room, and its tables hold none.
+    if (room < 0) throw new Error("jarvis: policy=grant-line");
+    return parts.map(part => part.text).join("");
+}
+
+// TEXT in at most MAX units, its middle as an ellipsis: its start and its
+// last part, a path's last name, stay. A last part that would leave the
+// start no quarter of the room gives its own start. No character is split.
+function shortened(text, max) {
+    if (text.length <= max) return text;
+    const last = text.length - Math.max(0, text.lastIndexOf("/", text.length - 2));
+    const end = Math.min(last, Math.ceil((max - 1) * 3 / 4));
+    return text.slice(0, max - 1 - end).replace(/[\ud800-\udbff]$/, "") + "…" + text.slice(text.length - end).replace(/^[\udc00-\udfff]/, "");
 }
 
 /** The saved Always allow keys of a context or a release, [] for none. */
@@ -372,7 +388,7 @@ function decide(call, context) {
     if (refined.unconfined) {
         if (context.profile === "trusted") effect = "destructive";
         else return { kind: "refuse", reason: "unconfined-command", safetyLevel: "trusted",
-            message: "Running a command outside the sandbox needs the Trusted safety level in Jarvis settings." };
+            message: "Running a command outside the sandbox needs Trusted under Permissions in Jarvis settings." };
     }
     let scope = null;
     let target = null;
@@ -409,7 +425,7 @@ function decide(call, context) {
             if (input.text !== true) return { kind: "refuse", reason: "text-context" };
             if (input.target.kind === "terminal") {
                 if (context.profile !== "trusted") return { kind: "refuse", reason: "terminal-text", safetyLevel: "trusted",
-                    message: "Typing into a terminal needs the Trusted safety level in Jarvis settings." };
+                    message: "Typing into a terminal needs Trusted under Permissions in Jarvis settings." };
                 effect = "destructive";
             }
         }
@@ -420,7 +436,7 @@ function decide(call, context) {
         if (context.spoken === true && context.taint.kind === "clean" && Tools.navigation(refined.call))
             return { kind: "allow", effect };
     }
-    // The package's consent mode, never the Safety level, decides whether
+    // The package's consent mode, never Permissions, decides whether
     // a forward asks (D147): in on mode it asks as a confirm does.
     const forward = refined.call.id === "fleet.forward";
     if (forward) {
@@ -453,7 +469,7 @@ function decide(call, context) {
     const asked = (physical, extra = {}) => covered ? { kind: "allow", effect, grant }
         : { kind: "confirm", effect, physical, ...extra, ...(offered === undefined ? {} : { grant: offered, line: grantLine(line) }) };
     if (context.correction !== undefined) {
-        // An external call always asks, at every Safety level. The user's Yes
+        // An external call always asks, at every choice of Permissions. The user's Yes
         // to the running task's card covers a choice inside it and no more.
         const words = saidDuring(context.correction.words, refined.call.args.task, context.correction.held);
         if (words === "inside") return { kind: "allow", effect, words };
@@ -652,9 +668,9 @@ function inputApprovalTarget(target) {
 /**
  * The Always allow key of a refined call and the line that names what it
  * covers, built from the same parts so the line never claims less than the
- * key allows; line null for a call no key covers. Every role and wildcard
- * word comes before the first path, so grantLine's cut shortens path text
- * alone. An application's or
+ * key allows; line null for a call no key covers. Each path and name the
+ * request gives is a { value } of the line, so grantLine shortens that text
+ * alone and keeps every role and wildcard word. An application's or
  * site's input scope covers every input tool there. Otherwise the key is the
  * tool, its effect, its input target and each judged path by its field; a
  * coding task's also names its agent and account as the call gives them.
@@ -670,40 +686,40 @@ function standing(refined, effect, target, scoped, forward) {
     const args = refined.call.args;
     if (id === "fleet.forward") {
         const key = forwardKey(forward);
-        return { key, line: key === null ? null : "Forward any request to Jarvis main at " + forward.main };
+        return { key, line: key === null ? null : ["Send any request to your main computer, ", { value: forward.main }] };
     }
-    const where = target === null ? "" : (target.kind === "site" ? " on " : " in ") + target.id;
+    const where = target === null ? [] : [target.kind === "site" ? " on " : " in ", { value: target.id }];
     if (scoped) return { key: target.kind + ":" + escaped(target.id),
-        line: target.kind === "site" ? "Click and type anything on " + target.id : "Any input anywhere in " + target.id };
+        line: ["Click and type anything", ...where] };
     const named = (field, value) => field + "=" + escaped(value);
     const key = [id, effect, ...(target === null ? [] : [named(target.kind, target.id)]),
         ...refined.paths.filter(([field]) => args[field] !== undefined).flatMap(([field]) => [args[field]].flat().map(value => named(field, value))),
         ...(id === "task.start" ? ["agent", "account"].filter(field => args[field] !== undefined).map(field => named(field, args[field])) : [])].join(":");
-    const folder = args.cwd === undefined ? "a new empty folder" : args.cwd;
-    const roles = [["remove", args.remove], ["move", args.move], ["write any text to", args.write]]
+    const folder = args.cwd === undefined ? "a new empty folder" : { value: args.cwd };
+    const roles = [["delete", args.remove], ["move", args.move], ["write any text to", args.write]]
         .filter(([, list]) => Array.isArray(list) && list.length > 0);
     const verbs = roles.map(([verb]) => verb);
-    const files = roles.length === 0 ? "" : (verbs.length === 1 ? verbs[0] : verbs.slice(0, -1).join(", ") + " and " + verbs.at(-1))
-        + " files: " + roles.map(([, list]) => list.join(", ")).join("; ");
+    const act = verbs.length < 2 ? verbs.join("") : verbs.slice(0, -1).join(", ") + " and " + verbs.at(-1);
+    const files = roles.flatMap(([, list], role) => list.flatMap((file, index) => [index > 0 ? ", " : role > 0 ? "; " : "", { value: file }]));
     const lines = {
-        "input.text": () => "Type any text" + where,
-        "input.key": () => "Press any keys" + where,
-        "input.click": () => "Click anywhere" + where,
-        "input.scroll": () => "Scroll anywhere" + where,
-        "browser": () => (effect === "external" ? "Submit anything" : "Click and type anything") + where,
-        "memory.replace": () => "Replace any memory note",
-        "fleet.request": () => "Put any request in your Jarvis session mailbox",
+        "input.text": () => ["Type any text", ...where],
+        "input.key": () => ["Press any keys", ...where],
+        "input.click": () => ["Click anywhere", ...where],
+        "input.scroll": () => ["Scroll anywhere", ...where],
+        "browser": () => [effect === "external" ? "Submit anything" : "Click and type anything", ...where],
+        "memory.replace": () => "Replace any note",
+        "fleet.request": () => "Send any request to Jarvis in the terminal",
         "windows.close": () => "Close any window",
-        "files.write": () => "Write any text to " + args.path,
-        "files.mkdir": () => "Create a folder at " + args.path,
-        "files.move": () => "Move a file, from and to: " + args.from + " → " + args.to,
-        "files.delete": () => "Delete " + args.path,
-        "shell.argv": () => "Run any " + (effect === "external" ? "online " : "") + "command in " + folder,
-        "shell.line": () => "Run any " + (effect === "external" ? "online " : "") + "command in " + folder,
-        "task.start": () => "Start any " + (args.agent === undefined ? "" : args.agent + " ") + "task"
-            + (args.account === undefined ? "" : " with account " + args.account) + " in " + folder,
-        "harness.command": () => "Run any command outside the sandbox in " + folder,
-        "harness.files": () => files === "" ? null : files.charAt(0).toUpperCase() + files.slice(1)
+        "files.write": () => ["Write any text to ", { value: args.path }],
+        "files.mkdir": () => ["Create a folder at ", { value: args.path }],
+        "files.move": () => ["Move a file, from and to: ", { value: args.from }, " → ", { value: args.to }],
+        "files.delete": () => ["Delete ", { value: args.path }],
+        "shell.argv": () => ["Run any " + (effect === "external" ? "online " : "") + "command in ", folder],
+        "shell.line": () => ["Run any " + (effect === "external" ? "online " : "") + "command in ", folder],
+        "task.start": () => ["Start any ", ...(args.agent === undefined ? [] : [{ value: require("../AccountProviders.js").providerLabel(args.agent) }, " "]), "task",
+            ...(args.account === undefined ? [] : [" with account ", { value: args.account }]), " in ", folder],
+        "harness.command": () => ["Run any command without protection in ", folder],
+        "harness.files": () => roles.length === 0 ? null : [act.charAt(0).toUpperCase() + act.slice(1) + " files: ", ...files]
     };
     return { key, line: Object.hasOwn(lines, id) ? lines[id]() : null };
 }

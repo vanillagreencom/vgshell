@@ -253,7 +253,7 @@ FocusScope {
         }
     }
 
-    readonly property string inboundInfo: "In this mode of Tailscale, VGS cannot see who is connected."
+    readonly property string inboundInfo: "Tailscale runs here without its own network device, so VGS cannot see who is connected."
 
     CopyText { id: copier }
 

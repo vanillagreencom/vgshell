@@ -1373,7 +1373,7 @@ for row in rows:
     row = row.rstrip()
     assert not row or re.match(r"^ {3}\S", row), row
     body.append(row)
-first = next(i for i, row in enumerate(body) if "blank page." in row)
+first = next(i for i, row in enumerate(body) if "separate from yours." in row)
 assert not body[first + 1].strip() and body[first + 2].strip(), body
 PY
 }

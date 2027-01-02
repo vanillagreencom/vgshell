@@ -23,7 +23,7 @@ declined() {
   exit 130
 }
 vgs_tui_header "Set up an AI model on this computer"
-vgs_tui_text "For a model you added to Ollama, use AI model, Provider and key, then Model."
+vgs_tui_text "To use a model that you added to Ollama yourself, choose Ollama under AI account in the settings of Jarvis, then the model under Model."
 setup_answer model choices
 choices=()
 for row in "${answer[@]}"; do
@@ -33,16 +33,16 @@ for row in "${answer[@]}"; do
     vgs_tui_text "$row"
   fi
 done
-selected="$(vgs_tui_choose --label-delimiter=$'\t' --header "Graphics memory and test results" -- "${choices[@]}")" || declined
+selected="$(vgs_tui_choose --label-delimiter=$'\t' --header "Which model? Each line shows the graphics memory it needs and its test result" -- "${choices[@]}")" || declined
 setup_answer model plan "$vgshell" "$selected"
 policy=keep
 if [[ -n ${answer[2]} ]]; then
-  vgs_tui_text "If the local model stops, Jarvis can send your last request to these cloud backups:"
+  vgs_tui_text "If the model on this computer does not answer, Jarvis can send your instructions and your last request over the internet to these backups:"
   vgs_tui_text "${answer[2]}"
-  policy="$(vgs_tui_choose --label-delimiter=$'\t' --header "Keep these models as backups?" -- \
-    $'Keep cloud backups\tkeep' $'No cloud backups\tlocal')" || declined
+  policy="$(vgs_tui_choose --label-delimiter=$'\t' --header "Keep these backups?" -- \
+    $'Keep them\tkeep' $'Use only models on this computer\tlocal')" || declined
   if [[ $policy == local ]]; then
-    vgs_tui_text "After the test passes, Jarvis will remove these models from Backup models. Your local backups stay."
+    vgs_tui_text "When the new model has passed its test, Jarvis removes these from Backup models. Backups on this computer stay."
   fi
 fi
 for fact in "${answer[@]:3}"; do vgs_tui_text "$fact"; done
@@ -83,7 +83,7 @@ case "$status" in
   130) vgs_tui_cancelled "Setup stopped."; exit 130 ;;
   70)
     if [[ -n $started ]]; then
-      vgs_tui_text "VGS turned on Ollama for this setup."
+      vgs_tui_text "VGS turned on Ollama for this."
       "$vgshell" system undo service-ollama || :
     fi ;;
 esac

@@ -403,7 +403,7 @@ var SS_ARGV = ["ss", "-Htan", "state", "established", "state", "listening"];
 var SSH_PORT = 22;
 // The addresses a listener bound to every address shows.
 var WILDCARDS = ["0.0.0.0", "::", "*"];
-var USERSPACE_TEXT = "Not possible in this mode of Tailscale.";
+var USERSPACE_TEXT = "Not available on this computer";
 var UNREAD_TEXT = "Could not check connections.";
 
 function userName(user) {
@@ -600,7 +600,7 @@ function inboundView(value, clock) {
         view.info = true;
         return view;
     case "no-ss":
-        view.secondary = "To see connections, install one more program.";
+        view.secondary = "To see connections, install iproute2.";
         view.offer = true;
         return view;
     case "off":
@@ -742,7 +742,7 @@ function replyText(reply) {
     case "busy": return BUSY_TEXT;
     case "refused: exit-node=offline": return "This exit node is offline.";
     case "refused: admin-console=missing-tool":
-    case "refused: login=missing-tool": return "To open your browser, install the program that VGS asks for.";
+    case "refused: login=missing-tool": return "To open the sign-in page, install xdg-utils.";
     }
     return "Tailscale cannot do this now.";
 }
@@ -771,7 +771,7 @@ function setup(context) {
     if (context.missing) return setupState("info", "Not installed", "[Install Tailscale](page:vgs.tailscale/Settings/tool:tailscale) to use it", "");
     if (context.state === "service-off") {
         if (context.service === "") return null;
-        if (stepOffered(context.service)) return setupState("warning", "Off", "Tailscale is off. Choose Enable to turn it on.", "enable");
+        if (stepOffered(context.service)) return setupState("warning", "Off", "Tailscale is off", "enable");
         var unoffered = has(SERVICE_UNOFFERED, context.service) ? SERVICE_UNOFFERED[context.service]
             : { text: "Not checked", hint: "VGS could not check the Tailscale service." };
         return setupState("info", unoffered.text, unoffered.hint, "");

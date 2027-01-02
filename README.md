@@ -95,7 +95,7 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Bar](shell/plugins/vgs.bar/README.md) | The bar at the top of each display, with your widgets. |
 | [Bluetooth](shell/plugins/vgs.bluetooth/README.md) | Pair and connect your Bluetooth devices. |
 | [Capture](shell/plugins/vgs.capture/README.md) | Take screenshots, record the screen and copy text from the screen. |
-| [Clipboard](shell/plugins/vgs.clipboard/README.md) | Find and paste anything you copied earlier. Your history is saved on disk, and Shift+Delete in the Clipboard list clears it. |
+| [Clipboard](shell/plugins/vgs.clipboard/README.md) | Find and paste anything you copied earlier. Your history is saved on disk, and Shift+Delete in the Clipboard list clears it, except for pinned entries. |
 | [Clock](shell/plugins/vgs.clock/README.md) | Shows the date and time on the bar. Click to open the calendar. |
 | [Dev Tools](shell/plugins/vgs.devtools/README.md) | Install and update developer tools. |
 | [Displays](shell/plugins/vgs.displays/README.md) | Set each display's mode, scale, orientation and brightness. |
@@ -105,7 +105,7 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Glass](shell/plugins/vgs.glass/README.md) | See-through, blurred backgrounds for windows, menus and other parts of the screen. |
 | [Google Drive](shell/plugins/vgs.google-drive/README.md) | Keep folders on this computer the same as on Google Drive. |
 | [Login screen](shell/plugins/vgs.greeter/README.md) | Log in on a screen that looks like your VGS. |
-| [Jarvis](shell/plugins/vgs.jarvis/README.md) | Talk to a voice assistant. |
+| [Jarvis](shell/plugins/vgs.jarvis/README.md) | Ask for things by voice or text, and Jarvis does them on this computer. |
 | [Keyboard](shell/plugins/vgs.keyboard/README.md) | Change keyboard layouts and key repeat. |
 | [Keyboard Shortcuts](shell/plugins/vgs.keyhints/README.md) | See and change every shortcut VGS adds. |
 | [Launcher](shell/plugins/vgs.launcher/README.md) | Find and open apps, files and system actions. |
@@ -123,7 +123,7 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Scratchpads](shell/plugins/vgs.scratchpads/README.md) | Keep an app hidden, and show it with one shortcut. |
 | [Screen mirroring](shell/plugins/vgs.screen-mirroring/README.md) | Show your screen on a TV, or your iPhone on this computer. |
 | [Screensaver](shell/plugins/vgs.screensaver/README.md) | Moving text and pictures when you do not use the computer. |
-| [Plugins](shell/plugins/vgs.settings/README.md) | Manage your plugins, settings and shortcuts. |
+| [Plugins](shell/plugins/vgs.settings/README.md) | Turn plugins on or off and change their settings and shortcuts. |
 | [Sound](shell/plugins/vgs.sound/README.md) | Set the volume, the sound devices and each app's volume. |
 | [Sounds](shell/plugins/vgs.sounds/README.md) | Change or mute the sound of each event. |
 | [Passwordless Sudo](shell/plugins/vgs.sudo/README.md) | Run administrator commands without your password, for a time you choose. |
@@ -136,7 +136,7 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Corners](shell/plugins/vgs.ui/README.md) | Round or square corners for buttons, panels, the launcher and notifications. |
 | [Updates](shell/plugins/vgs.updates/README.md) | Update your system, VGS, plugins, themes and tools. |
 | [Voice](shell/plugins/vgs.voice/README.md) | Speak, and VGS types your words. |
-| [VPN](shell/plugins/vgs.vpn/README.md) | Connect to your VPNs, by hand or by itself. |
+| [VPN](shell/plugins/vgs.vpn/README.md) | Connect to your VPNs, by hand or automatically. |
 | [Web Apps](shell/plugins/vgs.webapps/README.md) | Turn a website into an app with its own window. |
 | [Windows](shell/plugins/vgs.windows/README.md) | Change window corners, borders and shadows. |
 | [Workspaces](shell/plugins/vgs.workspaces/README.md) | Your workspaces as numbers in the bar. Click one to go there. |

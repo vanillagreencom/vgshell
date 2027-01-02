@@ -317,7 +317,7 @@ function verify(logic) {
     same(drawn(row({ section: "apps", channels: ["stable", "preview"] })),
         ["Claude Code", "bot", "brand", "Not installed", [{ text: "Not installed", tone: "warning" }], ["stable", "preview"], ["Install"], []]);
     same(drawn(row({ section: "apps", channels: ["stable", "preview"], installed: true, origin: "mise", version: "1", actions: ["update"] }))[5], [], "an installed row offers no channel");
-    same(drawn(row({ section: "databases", actions: [] }))[3], "Not installed · Not for this system");
+    same(drawn(row({ section: "databases", actions: [] }))[3], "Not installed · Not available for this computer");
     same(drawn({ section: "other", id: "github:o/x", installed: true, version: "1", actions: ["update", "remove"] }),
         ["github:o/x", "package", "neutral", "1", [{ text: "Installed", tone: "success" }], [], ["Update", "Remove"], []]);
     same(logic.toolRow("agents", row({ launcher: "foreign" }), true).lines, ["Another program owns this command."]);

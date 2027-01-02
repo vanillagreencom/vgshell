@@ -234,9 +234,11 @@ PYKEYBOARD
     take "system-$1-keyboard-widget"
     widget_right_click vgs.keyboard || fail "opening the Keyboard widget menu failed"
     expect_poll "the Keyboard widget menu is open for its shot" true ipc smoke readInstance "$(bar_key)" vgs.keyboard frameMenuOpen
-    expect "the widget menu includes Keyboard Controls, System settings, Readme and Settings" '["Hide","Keyboard Controls","Keyboard Settings","Readme","Settings"]' ipc smoke readInstance "$(bar_key)" vgs.keyboard frameMenuEntries
+    local controls="Layouts and key repeat"
+    ! tree_has shell/plugins/vgs.keyboard/Widget.qml '"Keyboard Controls"' || controls="Keyboard Controls"
+    expect "the widget menu includes $controls, System settings, Readme and Settings" "[\"Hide\",\"$controls\",\"Keyboard Settings\",\"Readme\",\"Settings\"]" ipc smoke readInstance "$(bar_key)" vgs.keyboard frameMenuEntries
     take "system-$1-keyboard-widget-menu"
-    type_keys -k Home -k Down -k Return || fail "opening Keyboard Controls from its widget menu failed"
+    type_keys -k Home -k Down -k Return || fail "opening $controls from its widget menu failed"
     expect_poll "the widget action opens the typed Keyboard panel" '[["us", ""], ["de", "nodeadkeys"]]' keyboard_shot_panel_sources
     # A before tree's list is a DeviceList, whose row opens its menu.
     if tree_has shell/plugins/vgs.keyboard/KeyboardControls.qml "DeviceList {"; then
@@ -249,7 +251,7 @@ PYKEYBOARD
     expect_poll "the source menu opens with the Remove entry" True keyboard_shot_source_menu
     take "system-$1-keyboard-panel-menu"
     type_keys -k Escape || fail "closing the Keyboard input source menu failed"
-    expect "Keyboard Controls hides after its shot" ok ipc shell hide panel vgs.keyboard
+    expect "$controls hides after its shot" ok ipc shell hide panel vgs.keyboard
     expect "disabling Keyboard after its shot is allowed" ok ipc shell setPluginEnabled vgs.keyboard false
     cp -- "$keyboard_saved" "$home/.config/vgshell/shell.json.tmp" && mv -T -- "$home/.config/vgshell/shell.json.tmp" "$home/.config/vgshell/shell.json"
     expect "the keyboard shot configuration restores" ok ipc shell reloadConfig
@@ -261,8 +263,9 @@ PYKEYBOARD
 }
 
 keyboard_shot_modifier_list() {
-  local box x y
-  box="$(ipc smoke scopedWindowGeometry window vgs.keyboard KeyboardRow "Modifier keys" Select Default)" || return 1
+  local box x y row="Modifier keys"
+  ! tree_has shell/plugins/vgs.keyboard/KeyboardControls.qml 'label: "Key changes"' || row="Key changes"
+  box="$(ipc smoke scopedWindowGeometry window vgs.keyboard KeyboardRow "$row" Select Default)" || return 1
   read -r x y < <(at_centre "window:System Settings" "$box") || return 1
   hover "$((x - 1))" "$y" && click "$x" "$y"
 }

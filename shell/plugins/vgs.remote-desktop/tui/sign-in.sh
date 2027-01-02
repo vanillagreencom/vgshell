@@ -80,6 +80,7 @@ commands+=("ssh-copy-id -i $(shown "$key").pub -- $host")
 
 lines=("This computer signs in to $host with a key, so Connect needs no password.")
 $exposed && lines+=("Other users of this computer can read your key, so SSH refuses it. VGS makes it readable only by you.")
+$make && lines+=("VGS makes a new key without a password. Anyone who can use your account on this computer can then sign in to $host.")
 $add && lines+=("Your key has a passphrase. Type it when asked. It stays open until you sign out.")
 lines+=("Type the password of your account on $host when it asks. VGS does not see or keep it.")
 vgs_tui_header "Set up sign-in to $host" "${lines[@]}"

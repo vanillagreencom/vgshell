@@ -188,19 +188,18 @@ compiled="$(vgs_voxtype_compiled "$engine" 2>/dev/null)" ||
 model_installed="$(vgs_voxtype_installed "$engine" "$model" 2>/dev/null)" ||
   refuse "VGS could not read the speech models in voxtype." models-unread
 [[ $model_installed != absent ]] || refuse "VGS could not find this speech model in voxtype." model-absent
-vgs_tui_header "Set up dictation" "Existing voxtype settings stay in place."
+vgs_tui_header "Set up dictation" "Your earlier settings of voxtype stay."
 route_status=0
 vgs_tui_logged "$log" python3 "$root/bin/lib/voxtype.py" check-route || route_status=$?
 case "$route_status" in
   0) ;;
-  69) vgs_tui_step "Dictation needs the PipeWire audio library." ;;
+  69) vgs_tui_step "Dictation needs one more program for sound (PipeWire)." ;;
   *) vgs_tui_failed "$log" "Dictation could not check the audio library."; exit "$route_status" ;;
 esac
 if [[ $model_installed != yes ]]; then
-  vgs_tui_step "The $model speech model is not installed."
+  vgs_tui_step "The speech model $model is not here yet."
   question="Download the $model speech model and set up dictation?"
 else
-  vgs_tui_step "The $model speech model is already installed."
   question="Set up dictation with the $model speech model?"
 fi
 status=0
@@ -218,7 +217,7 @@ if [[ $route_status != 0 ]]; then
     exit "$status"
   }
   mapfile -t audio_package <<<"$audio_package"
-  vgs_tui_step "Installing the PipeWire audio library"
+  vgs_tui_step "Installing the sound program"
   # The package manager asks its question and reports its errors on stderr,
   # so the install keeps both streams on this terminal, not in the log.
   "$root/bin/vgshell-pkg" run install --manager "${audio_package[0]}" "${audio_package[1]}" || {
@@ -238,7 +237,6 @@ if [[ $model_installed != yes ]]; then
   voxtype setup --download --model "$model" --no-post-install
 fi
 if [[ ${#config_read[@]} != 0 ]]; then
-  vgs_tui_step "Copying dictation defaults"
   mkdir -p -- "$config_dir"
   cp -R -- "$root/config/voxtype/sounds" "$config_dir/"
   sounds="$(cd -- "$config_dir/sounds/bloop" && pwd -P)"

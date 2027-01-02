@@ -7,7 +7,7 @@ import "Steps.js" as Steps
 // section of its own, its published rows an EntryList (Steps.rowsView). A
 // row with a declared folder opens it through the page's file-reference
 // route. The entry's action on the whole list, such as Add, is the list's
-// last row. Under the list stand "None yet" or "Not reported" while it has
+// last row. Under the list stand "None yet" or "Not known yet" while it has
 // neither a row nor that action, its hint, whose `link` words open an
 // address through `openLink` and whose page reference opens a page through
 // the section's `pageActivated`, and `reply`, the refusal of the last press

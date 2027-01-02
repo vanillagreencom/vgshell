@@ -381,7 +381,7 @@ Item {
             status.values = { readings: sample(5, { name: "Sleeping GPU", state: "asleep" }) };
             const asleep = readings.find(item => item.iconName === "gpu");
             compare(detailRows(asleep).length, 1, "sleep intentionally changes the detail count");
-            compare(detailRows(asleep)[0].text, "The graphics card is asleep.");
+            compare(detailRows(asleep)[0].text, "VGS does not wake it to read it.");
             status.values = { readings: sample(5, null) };
             compare(asleep.visible, false);
         }
@@ -414,10 +414,10 @@ Item {
                 compare(pane.scrollArea.contentY, originalScroll, "a reading click does not scroll");
                 verify(!descendants(reading).some(item => item instanceof FocusRing && item.visible), "a reading click draws no focus ring");
             }
-            const seeAll = descendants(panel).find(item => item instanceof Button && item.text === "See all");
+            const seeAll = descendants(panel).find(item => item instanceof Button && item.text === "See all processes");
             verify(seeAll !== undefined && seeAll.visible);
             seeAll.forceActiveFocus(Qt.TabFocusReason);
-            compare(seeAll.activeFocus, true, "See all remains keyboard accessible");
+            compare(seeAll.activeFocus, true, "See all processes remains keyboard accessible");
         }
         function test_production_tone_boundaries_data() {
             const rules = [

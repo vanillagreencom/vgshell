@@ -28,6 +28,10 @@ var TOGGLE_DEBOUNCE_MS = 250;
 // of an utterance, up to 8 s of them from before the speech, and fails past that.
 var UNBROKEN_CLOSE_MS = 90000;
 var TRANSCRIPT_CHARS = 4096;
+// A line of Always allow in UTF-16 units: what the key covers, and who
+// receives it, whole. PluginLogic's STATUS_TEXT_MAX bounds the longest line
+// a Settings row takes, and backend/Policy.js grantLine fits each to it.
+var GRANT_LINE_MAX = 200;
 // The engine's cause categories (ChainedEngine's cause table), which a
 // brain-failed event names and the restart region keeps for the shell's
 // plain words (WidgetView.FAULT_WORDS).
@@ -1693,7 +1697,7 @@ function validate(s) {
         if (region === "approval" && r.kind === "held" && ["action", "release", "question"].indexOf(r.purpose) === -1) return false;
         if (region === "approval" && r.purpose === "question" && (r.grantable || r.always || r.destructive || r.cancellable
                 || r.tool !== "question" || r.brain !== r.op || r.played && (!r.recordingClosed || r.shownAt === null))) return false;
-        if (region === "approval" && r.kind === "held" && (r.label.length > 60 || (r.label !== "") !== r.grantable
+        if (region === "approval" && r.kind === "held" && (r.label.length > GRANT_LINE_MAX || (r.label !== "") !== r.grantable
                 || !/^[^\x00-\x1f\x7f]{1,60}$/.test(r.verb) || r.purpose === "release" && r.destructive)) return false;
         if (region === "conversation" && r.kind !== "ended" && ["conversation", "preview"].indexOf(r.purpose) === -1) return false;
         if (region === "history" && r.kind === "reset" && ["requested", "turn-limit"].indexOf(r.reason) === -1) return false;

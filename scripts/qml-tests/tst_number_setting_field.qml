@@ -79,7 +79,7 @@ Item {
         }
 
         function test_the_spend_cap_states_its_range_and_accepts_an_exact_amount() {
-            const made = make({ type: "number", label: "Weekly OpenAI spend cap", min: 0, max: 10000, step: 1 }, 80, 600);
+            const made = make({ type: "number", label: "Weekly OpenAI limit", min: 0, max: 10000, step: 1 }, 80, 600);
             const input = inputOf(made);
             verify(input !== undefined);
             compare(hintOf(made).plain, "From 0 to 10,000");

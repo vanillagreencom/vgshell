@@ -2,7 +2,7 @@
 .import "Session.js" as Session
 
 // Shell produces hello, intent, indicator, shown, requirements-scan, tui-state and reply. Voice confirmation
-// is daemon-internal. Daemon produces status/state/devices/echo-cancel/homes/voices/instructions/home-drift/replies/start-text/level/audio-fault,
+// is daemon-internal. Daemon produces status/state/devices/echo-cancel/homes/voices/instructions/home-drift/replies/level/audio-fault,
 // request, tasks, task-answer, model-fallback, call-notice, voice-renewal, allow, display and transcript. A line excludes its LF.
 // A transcript is one speaker's caption segment: partial text grows under
 // a rising rev; final closes the segment.
@@ -369,20 +369,67 @@ function printable(value, min, max) {
 
 // One saved Always allow item: a standing grant key (Policy.decide,
 // Policy.releaseGrants), a status row id of 1 to 256 characters, and its
-// Settings line, of at most 60 (PluginLogic.js STATUS_LABEL_MAX): what
-// PluginLogic.statusRowFits takes, so publishing a saved row never fails.
+// line, of at most Session.GRANT_LINE_MAX: what PluginLogic.statusRowFits
+// takes of grantRow's row, so publishing a saved row never fails. MAX is
+// that bound, or Infinity for a line that Settings alone shows (savedGrants).
 // A forward's key, in the form the Jarvis package checks (forward.py
 // STANDING_KEY), also holds the confirmation that saved it, which the
 // package compares with each standing record (forward.py saved_standing);
 // no other key holds one (D148).
 var ALLOW_MAX = 64;
 var FORWARD_GRANT = /^fleet\.forward:[0-9a-f]{64}$/;
-function grantItem(value) {
+function grantItem(value, max) {
     var forward = object(value) && typeof value.grant === "string" && FORWARD_GRANT.test(value.grant);
     return object(value) && Object.keys(value).sort().join(",") === (forward ? "confirmation,grant,label" : "grant,label")
         && typeof value.grant === "string" && value.grant.length >= 1 && Array.from(value.grant).length <= 256
-        && !ROW_ID_UNPRINTABLE.test(value.grant) && statusLine(value.label, 60)
+        && !ROW_ID_UNPRINTABLE.test(value.grant) && statusLine(value.label, max)
         && (!forward || grantConfirmation(value.confirmation));
+}
+
+// ITEM, a saved Always allow item, as its Settings row, its id the key: the
+// line's act over the rest, "Run any command" over "In /home/...", with no
+// word lost. The row draws its name on one line, which a narrow window or a
+// large text cuts at the end, where the receiver stands, and wraps the line
+// under it. The act ends at the first "in", "on", "at" or "to", a colon or a
+// path, whichever comes first, as Policy.js `standing` and ChainedEngine.js
+// `releaseLabel` write it. A line with none of them is the name alone, or
+// past PluginLogic.js STATUS_LABEL_MAX, as a hand-edited one, parts between
+// two words, or within a word too long. The row's Remove says both parts
+// (`namedBySecondary`), since two rows can share an act. A line past
+// Session.GRANT_LINE_MAX (savedGrants) loses its middle, so its start and
+// its end stay, and its row says that Jarvis asks before a new request: the
+// Jarvis package still sends a forward it queued under that row.
+var ROW_NAME_MAX = 60;
+var GRANT_PARTS = /^([^\/]{1,60}?)(?:: | (?=(?:in|on|at|to(?! files: )) |\/))(.+)$/;
+function grantRow(item) {
+    var line = item.label;
+    var row = { id: item.grant };
+    if (line.length > Session.GRANT_LINE_MAX) {
+        var half = Session.GRANT_LINE_MAX / 2;
+        line = line.slice(0, half - 1).replace(/[\ud800-\udbff]$/, "") + "\u2026" + line.slice(-half).replace(/^[\udc00-\udfff]/, "");
+        row.state = { tone: "warning", text: "Jarvis asks before each new request" };
+    }
+    var parts = GRANT_PARTS.exec(line);
+    var act, rest;
+    if (parts === null && line.length <= ROW_NAME_MAX) {
+        act = line;
+    } else if (parts !== null) {
+        act = parts[1];
+        rest = parts[2].replace(/^(?:in|on|at|to) /, function (word) { return word.charAt(0).toUpperCase() + word.slice(1); });
+    } else {
+        // A space that ends the line leaves the second part no text.
+        var space = line.lastIndexOf(" ", Math.min(ROW_NAME_MAX, line.length - 2));
+        var end = space > 0 ? space : /[\ud800-\udbff]/.test(line[ROW_NAME_MAX - 1]) ? ROW_NAME_MAX - 1 : ROW_NAME_MAX;
+        act = line.slice(0, end);
+        rest = line.slice(space > 0 ? end + 1 : end);
+    }
+    row.label = act;
+    if (rest !== undefined) {
+        row.secondary = rest;
+        row.namedBySecondary = true;
+    }
+    row.actions = ["remove"];
+    return row;
 }
 
 // The Yes a forward's Always allow saved: the start row's own reference and
@@ -398,11 +445,19 @@ function grantConfirmation(value) {
 // The well-formed items of the saved alwaysAllow setting, first ALLOW_MAX,
 // without a repeated key: the hello carries these, so a hand-edited row
 // the judge would refuse never stops the daemon.
-function grantList(value) {
+function grantList(value) { return grantItems(value, Session.GRANT_LINE_MAX); }
+
+// The same items, then those whose line is past the bound, as a hand-edited
+// file holds: the daemon hears none of these, so Jarvis asks. Settings lists
+// them, each with its Remove, and a write keeps them as the file has them, all
+// within ALLOW_MAX: where the keys in force leave no room, the rest goes.
+function savedGrants(value) { return grantItems(grantList(value).concat(Array.isArray(value) ? value : []), Infinity); }
+
+function grantItems(value, max) {
     if (!Array.isArray(value)) return [];
     var seen = {};
     return value.filter(function (item) {
-        if (!grantItem(item) || Object.prototype.hasOwnProperty.call(seen, item.grant)) return false;
+        if (!grantItem(item, max) || Object.prototype.hasOwnProperty.call(seen, item.grant)) return false;
         seen[item.grant] = true;
         return true;
     }).slice(0, ALLOW_MAX).map(function (item) {
@@ -629,22 +684,6 @@ function setupCautions(cautions) {
     for (var i = 0; i < cautions.length; i++) {
         var at = SETUP_CAUTIONS.indexOf(cautions[i]);
         if (at <= last) return false;
-        last = at;
-    }
-    return true;
-}
-
-// The home layers Guidance.compose adds after the shipped ones, in its order;
-// the `start-text` message's layers name each at most once, in this order,
-// with its estimated tokens.
-var HOME_LAYERS = ["home/persona", "home/AGENTS.md", "home/voice-rules", "home/skills", "home/MEMORY.md", "home/state"];
-function homeLayerTokens(layers) {
-    if (!Array.isArray(layers)) return false;
-    var last = -1;
-    for (var i = 0; i < layers.length; i++) {
-        if (!object(layers[i]) || Object.keys(layers[i]).sort().join(",") !== "layer,tokens") return false;
-        var at = HOME_LAYERS.indexOf(layers[i].layer);
-        if (at <= last || !Number.isSafeInteger(layers[i].tokens) || layers[i].tokens < 0) return false;
         last = at;
     }
     return true;
@@ -1165,8 +1204,11 @@ function accept(line, direction) {
         var shown = message.instructions;
         if (!object(shown)) fail("instructions");
         if (shown.kind === "set" || shown.kind === "empty") {
-            keys(shown, ["kind", "overBudget"], "instructions");
-            if (typeof shown.overBudget !== "boolean") fail("instructions-budget");
+            keys(shown, ["kind", "bytes", "limit", "voiceRules"], "instructions");
+            if (!Number.isSafeInteger(shown.bytes) || shown.bytes < 0 ||
+                    !Number.isSafeInteger(shown.limit) || shown.limit <= 0) fail("instructions-budget");
+            if (typeof shown.voiceRules !== "string" || (shown.voiceRules !== "" &&
+                    !/^skills\/[A-Za-z0-9][A-Za-z0-9_-]{0,47}\/references\/[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.md$/.test(shown.voiceRules))) fail("instructions-rules");
         } else {
             keys(shown, ["kind"], "instructions");
             if (["none", "missing", "unreadable"].indexOf(shown.kind) === -1) fail("instructions-kind");
@@ -1192,19 +1234,6 @@ function accept(line, direction) {
         if (message.write !== undefined && (!replyWrite(message.write) || message.home === "" || message.replies.kind !== "read"
                 || (message.write.kind === "saved" && message.write.value !== message.replies[message.write.key]))) fail("reply-write");
         break;
-    case "start-text":
-        if (direction !== "daemon") fail("direction-start-text");
-        keys(message, ["v", "type", "gen", "revision", "size"], "start-text");
-        var size = message.size;
-        if (!object(size)) fail("start-text");
-        if (size.kind === "read") {
-            keys(size, ["kind", "tokens", "layers"], "start-text");
-            if (!Number.isSafeInteger(size.tokens) || size.tokens < 0 || !homeLayerTokens(size.layers)) fail("start-text-tokens");
-        } else {
-            keys(size, ["kind"], "start-text");
-            if (size.kind !== "unreadable") fail("start-text-kind");
-        }
-        break;
     case "level":
         if (direction !== "daemon") fail("direction-level");
         keys(message, ["v", "type", "gen", "revision", "level"], "level");
@@ -1228,7 +1257,7 @@ function accept(line, direction) {
             .concat(object(message) && message.confirmation !== undefined ? ["confirmation"] : []), "allow");
         var allowed = { grant: message.grant, label: message.label };
         if (message.confirmation !== undefined) allowed.confirmation = message.confirmation;
-        if (!grantItem(allowed)) fail("allow");
+        if (!grantItem(allowed, Session.GRANT_LINE_MAX)) fail("allow");
         break;
     case "forward-notice":
         if (direction !== "shell") fail("direction-forward-notice");

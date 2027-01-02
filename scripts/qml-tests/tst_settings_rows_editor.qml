@@ -20,7 +20,7 @@ Item {
     width: 1200
     height: 1200
     readonly property var screen: ({ name: "DP-1", x: 0, y: 0, width: 1920, height: 1080 })
-    readonly property var keysEntry: ({ type: "rows", label: "Providers and keys", settings: true, icon: "key-round",
+    readonly property var keysEntry: ({ type: "rows", label: "Accounts and keys", settings: true, icon: "key-round",
         action: { label: "Add API key", handler: true },
         rowActions: { edit: { label: "Edit", handler: true }, remove: { label: "Remove", handler: true, tone: "danger", confirm: true } },
         editor: { choices: "kinds", choice: "Provider", name: "Key name", secret: "API key" } })
@@ -117,7 +117,7 @@ Item {
             const window = opened("Settings");
             compare(tabsOf(window).model[tabsOf(window).currentIndex], "Settings");
             const lists = onTab(window, RowsList);
-            compare(lists.map(list => list.title), ["Providers and keys"], "the list is a section of its own");
+            compare(lists.map(list => list.title), ["Accounts and keys"], "the list is a section of its own");
             compare(onTab(window, RowsEditor).length, 0, "no form stands open unasked");
         }
 

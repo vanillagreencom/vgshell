@@ -10,7 +10,11 @@ scene_voice-keys_init() {
   return 0
 }
 
-voice_keys_section() { settings_section Keys KeyField "Dictate while held"; }
+voice_keys_section() {
+  local held="Hold a key to dictate"
+  ! tree_has shell/plugins/vgs.voice/Service.qml '"Dictate while held"' || held="Dictate while held"
+  settings_section Keys KeyField "$held"
+}
 
 voice_key_shown() {
   local box

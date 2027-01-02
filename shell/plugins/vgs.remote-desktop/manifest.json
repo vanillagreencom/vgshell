@@ -59,7 +59,7 @@
       "page": "vgs.remote-desktop",
       "type": "boolean",
       "label": "Remote access",
-      "description": "Other computers can then see and use this desktop. SSH stays as it is when you turn this off.",
+      "description": "Other computers can see and use this desktop. Turning this off does not turn off SSH.",
       "info": "On each computer that will connect, open Remote desktop, add this computer and choose Set up sign-in.",
       "problem": "hostingProblem"
     },
@@ -90,7 +90,7 @@
         "output": {
           "type": "string",
           "label": "Name of the display",
-          "description": "Only for One display",
+          "description": "Needed only when you show one display",
           "presets": [
             { "value": "", "label": "None" },
             { "value": "eDP-1" },
@@ -140,8 +140,8 @@
         },
         "capture": {
           "type": "enum",
-          "label": "Capture",
-          "info": "If the picture is black, choose the other one.",
+          "label": "Screen capture",
+          "info": "If the picture is black, try another choice.",
           "options": [
             { "value": "auto", "label": "Automatic" },
             { "value": "dmabuf", "label": "Fast way" },

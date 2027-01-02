@@ -11,7 +11,7 @@
 # turning on the fixture from the CLI shows in the open window with no
 # reopen; turning it on also puts its widget on the bar
 # (PluginLogic.withEnabled). A plugin with other kinds that is off ends in
-# an Enable plugin link: a click, or Return after the arrows reach it,
+# a Turn on plugin link: a click, or Return after the arrows reach it,
 # turns it on and puts its widget on the bar in one write with no other
 # window, and the row then shows its Switch, on, with the focus moved to
 # it, drawing its ring only after the keys. Every row is one height.
@@ -249,7 +249,7 @@ expect_poll "the open window shows the outside placement as its Switch on" '["Sw
 expect "the CLI takes the fixture off the bar" ok ipc shell setPluginPlaced acme.add-widget false
 expect_poll "the open window shows the outside removal as its Switch off" '["Switch", "", false]' aw_control
 expect "the CLI turns the fixture off" ok ipc shell setPluginEnabled acme.add-widget false
-expect_poll "the open window shows the plugin turned off outside as its Enable plugin link" '["RowAction", "Enable plugin", null]' aw_control
+expect_poll "the open window shows the plugin turned off outside as its Turn on plugin link" '["RowAction", "Turn on plugin", null]' aw_control
 expect "the CLI turns the fixture on" ok ipc shell setPluginEnabled acme.add-widget true
 expect_poll "the open window shows the plugin turned on outside, which places it, as its Switch on" '["Switch", "", true]' aw_control
 expect "turning the fixture on from outside put it on the bar" True aw_placed
@@ -259,7 +259,7 @@ expect "the fixture is taken off the bar before it is turned off" ok ipc shell s
 expect_poll "the fixture is off the bar before the link" False aw_placed
 expect "the fixture is disabled without removing its inventory row" ok ipc shell setPluginEnabled acme.add-widget false
 expect_poll "a disabled plugin with other kinds offers its link" '"enable"' aw_row acme.add-widget action
-expect "the disabled row ends in its Enable plugin link" '["RowAction", "Enable plugin", null]' aw_control
+expect "the disabled row ends in its Turn on plugin link" '["RowAction", "Turn on plugin", null]' aw_control
 expect "the disabled row shows no chip" '[]' aw_row acme.add-widget chips
 expect "the disabled observer starts empty" 0 ipc smoke chooserCount true
 expect "the delivered manager refuses a disabled widget" "refused: placed=acme.add-widget reason=disabled" ipc smoke chooserInsert acme.add-widget "$(first_name)" 20
@@ -267,12 +267,12 @@ expect "the delivered manager refuses a non-widget" "refused: placed=vgs.bar rea
 expect "refused rows commit nothing" 0 ipc smoke chooserCount false
 expect "the link observer starts empty" 0 ipc smoke chooserCount true
 aw_click acme.add-widget control
-expect_poll "a click on Enable plugin turns the plugin on" True aw_enabled
-expect "Enable plugin turns it on in one configuration update" single aw_one_write
+expect_poll "a click on Turn on plugin turns the plugin on" True aw_enabled
+expect "Turn on plugin turns it on in one configuration update" single aw_one_write
 expect_poll "the clicked row then shows its Switch on" '["Switch", "", true]' aw_control
-expect "Enable plugin puts the widget on the bar" True aw_placed
+expect "Turn on plugin puts the widget on the bar" True aw_placed
 expect "the clicked row offers remove" '"remove"' aw_row acme.add-widget action
-expect "Enable plugin opens no Plugins window" 0 window_count Plugins
+expect "Turn on plugin opens no Plugins window" 0 window_count Plugins
 expect "the chooser stays the one Bar window" 1 window_count Bar
 expect "the click moves the focus to the row's Switch" true aw_row acme.add-widget focused
 expect "the focus a click moved draws no ring" '[false, false]' aw_ring
@@ -280,14 +280,14 @@ expect "the focus a click moved draws no ring" '[false, false]' aw_ring
 expect "the fixture is taken off the bar again for the keyboard path" ok ipc shell setPluginPlaced acme.add-widget false
 expect_poll "the fixture is off the bar before the keys" False aw_placed
 expect "the fixture is turned off again for the keyboard path" ok ipc shell setPluginEnabled acme.add-widget false
-expect_poll "the row shows its link again" '["RowAction", "Enable plugin", null]' aw_control
+expect_poll "the row shows its link again" '["RowAction", "Turn on plugin", null]' aw_control
 expect_poll "the chooser holds the keyboard before the keys" true ipc smoke windowFocused window vgs.bar
 aw_key_to acme.add-widget
-expect_poll "the arrows reach the Enable plugin link" true aw_row acme.add-widget focused
+expect_poll "the arrows reach the Turn on plugin link" true aw_row acme.add-widget focused
 expect "the link the arrows reached shows its ring" '[true, true]' aw_ring
 expect "the key observer starts empty" 0 ipc smoke chooserCount true
 type_keys -k Return
-expect_poll "Return on Enable plugin turns the plugin on" True aw_enabled
+expect_poll "Return on Turn on plugin turns the plugin on" True aw_enabled
 expect "Return turns it on in one configuration update" single aw_one_write
 expect_poll "the row then shows its Switch on after Return" '["Switch", "", true]' aw_control
 expect "Return puts the widget on the bar" True aw_placed

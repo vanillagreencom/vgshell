@@ -58,10 +58,14 @@ jarvis_reach_tailscale_setup() {
 
 jarvis_reach_tailscale_capture() { # NAME
   local before="$failures" box expected
+  local route="Some requests go to" stopped="Tailscale is off, so requests for your main computer wait here."
+  if tree_has shell/plugins/vgs.jarvis/Console.qml "Requests that need your main Jarvis go to "; then
+    route="Requests that need your main Jarvis go to" stopped="Tailscale is off. Requests for your main Jarvis wait here."
+  fi
   if [[ $baseline_side == before ]] || { [[ -z $baseline_side ]] && ! tree_has shell/plugins/vgs.tailscale/manifest.json '"handoffs":'; }; then
-    expected='["main-unreachable", "Requests that need your main Jarvis go to fixture-main. It did not answer. Requests wait here.", ""]'
+    expected='["main-unreachable", "'"$route"' fixture-main. It did not answer. Requests wait here.", ""]'
   else
-    expected='["main-unreachable", "Tailscale is off. Requests for your main Jarvis wait here.", "Turn on Tailscale"]'
+    expected='["main-unreachable", "'"$stopped"'", "Turn on Tailscale"]'
   fi
   shots_baseline_safety expect "the main computer reports unreachable" ok ipc smoke heldStatusSet mainReach \
     '{"kind":"satellite","host":"fixture-main","reachable":false,"cause":"main-unreachable","checkedAt":null}'

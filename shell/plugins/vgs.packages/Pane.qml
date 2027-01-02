@@ -250,7 +250,7 @@ FocusScope {
                         value: root.updateRow.settings[key]
                         choices: root.updateRow.settingChoices[key] || []
                         problem: spec.problem === undefined ? "" : root.updateRow.fieldProblems[key]
-                        liveReason: root.updateRow.enabled ? "" : Reply.line("refused: disabled=vgs.updates")
+                        liveReason: root.updateRow.enabled ? "" : "Turn on Updates first."
                         disabledReason: root.updateRow.autoChoiceKeys?.includes(key) ? liveReason : ""
                         unlock: disabledReason === "" ? null : ({ label: "Turn on", run: () => root.answered(root.shell.manager.setEnabled(pluginId, true)) })
                         onApply: value => root.changeUpdate(key, value)
@@ -274,11 +274,11 @@ FocusScope {
                     inline: true
                     label: "Before installing"
                     info: beforeInstalling.currentIndex === 2 ? "When you install or update, VGS asks first. It offers the review if it finds an AI agent." : ""
-                    hint: "If VGS cannot review with your own AUR command, it asks you first"
+                    hint: "If your own AUR command does not allow a review, VGS asks before it installs without one"
                     Select {
                         id: beforeInstalling
                         objectName: "packageReviewChoice"
-                        model: ["Review", "Skip review", "Automatic"]
+                        model: ["Review", "Install without review", "Automatic"]
                         currentIndex: root.review.enabled === true ? 0 : root.review.enabled === false ? 1 : 2
                         onActivated: index => root.changeReview("enabled", index === 2 ? null : index === 0)
                     }
@@ -319,7 +319,7 @@ FocusScope {
                     key: "command"
                     spec: ({
                         type: "string", label: "Review command",
-                        info: customChosen || Boolean(root.review.command) ? "VGS does not limit what your command can do. With claude, add -p, or it stops and waits for you." : "",
+                        info: customChosen || Boolean(root.review.command) ? "VGS does not limit what your command can do. With claude, add -p, or it stops and waits for you. The daily update cannot run your command, so AUR packages that need a review wait." : "",
                         presets: [{ value: "", label: "Use the agent above" }],
                         allowCustom: true
                     })

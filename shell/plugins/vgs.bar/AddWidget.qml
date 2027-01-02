@@ -10,7 +10,7 @@ import qs.Ui
 // it off takes the widget off the bar, and turning it on puts it at the
 // clicked point, or turns a widget-only plugin back on, which places it in
 // its default section. A plugin that is off and has other kinds ends in an
-// "Enable plugin" link, which turns it on in place, and turning it on puts
+// "Turn on plugin" link, which turns it on in place, and turning it on puts
 // its widget on the bar (PluginLogic.withEnabled); the row then ends in
 // its Switch, on. Whichever control a change shows, made here or outside
 // the window, takes the focus the other held. The list holds
@@ -178,7 +178,7 @@ FocusScope {
                         id: link
                         anchors.verticalCenter: parent.verticalCenter
                         visible: entry.rowAction === "enable"
-                        text: "Enable plugin"
+                        text: "Turn on plugin"
                         Accessible.name: text + " " + entry.modelData.name
                         // keyboard-path: the list's arrows reach every row's control; Tab enters at the selected row
                         // The focused control, or the first row while none

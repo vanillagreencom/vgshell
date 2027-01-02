@@ -15,11 +15,10 @@ mkdir -p -- "$state"
 details() {
   vgs_tui_error "The details are in ${log/#"$HOME"/\~}."
 }
-vgs_tui_header "Remove recording" "Deletes the recording Jarvis's cloned voice speaks in." \
-  "The model stays on this computer for a later setup."
-vgs_tui_confirm "Remove the recording?" || { vgs_tui_cancelled "The recording stays."; exit 130; }
+vgs_tui_header "Delete recording" "Jarvis then no longer speaks in this voice."
+vgs_tui_confirm "Delete the recording? You cannot undo this." || { vgs_tui_cancelled "The recording stays."; exit 130; }
 if ! vgs_tui_split "$log" jarvis-setup python3 -I "$VGS_PLUGIN_DIR/setup-local" clone remove; then
   details
   exit 1
 fi
-vgs_tui_success "The recording is removed. Cloned voice turns off when you close this window."
+vgs_tui_success "The recording is deleted. Jarvis uses its own voice again."

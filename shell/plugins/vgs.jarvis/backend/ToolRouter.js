@@ -6,6 +6,7 @@ const path = require("node:path");
 const Tools = require("./Tools.js");
 const Policy = require("./Policy.js");
 const Redact = require("./Redact.js");
+const { providerLabel } = require("../AccountProviders.js");
 const RESULT_BYTES = 16 * 1024;
 const GRANT_SCOPES = 64;
 const SCREEN_RETRY = Object.freeze({ reason: "turn-limit", line: "screen-retry",
@@ -40,14 +41,20 @@ function sameRoute(a, b) {
 // grant is the live-session binding a session grant request names. details
 // is what the card leaves for its More: a screen task's whole words.
 function sentence(call, scope, grant, screen) {
-    const scopeText = screen?.displays === "all" ? "OpenAI sees all displays" : "OpenAI sees this screen";
+    const all = screen?.displays === "all";
     const template = screen === undefined ? Tools.TABLE[call.id].sentence
-        : Tools.TABLE[call.id].sentence.replace("OpenAI sees this screen", scopeText + " (" + screen.connectors + ")");
+        : Tools.TABLE[call.id].sentence
+            .replace("OpenAI sees this screen", (all ? "OpenAI sees all displays" : "OpenAI sees this screen") + " (" + screen.connectors + ")")
+            .replace("sees this display and clicks and types on it", (all ? "sees all displays (" : "sees this display (") + screen.connectors
+                + ") and clicks and types on " + (all ? "them" : "it"));
     let verb = template.split(" ", 1)[0];
     const filled = field => {
         const value = call.args[field];
         // Without cwd the sandbox runs the command in a new empty folder (Sandbox.js run).
         if (value === undefined) return field === "cwd" && Tools.TABLE[call.id].executor === "sandbox" ? "a new empty folder" : "default";
+        // A card draws a separator in a folder's name as a line break, and a
+        // line of its own there could pass for one of the card's.
+        if (field === "cwd") return value.replace(new RegExp(require("./Core.js").settingValues().CONTROL_OR_SEPARATOR.source, "g"), " ");
         // A window target the executor resolves when it acts.
         if (field === "window" && value === "active") return "in focus";
         if (field === "window" && value.startsWith("class:")) return "of class " + value.slice("class:".length);
@@ -65,27 +72,38 @@ function sentence(call, scope, grant, screen) {
     case "files.list": text = "List files in " + name(args.path) + "?\n" + args.path; break;
     case "files.read": text = "Read " + name(args.path) + "?\n" + args.path; break;
     case "files.search": text = "Search " + name(args.path) + "?\n" + args.path + "\nSearch for:\n" + args.query; break;
-    case "files.write": text = "Write " + name(args.path) + "?\n" + args.path + "\nText:\n" + args.text; break;
+    case "files.write": text = "Write " + name(args.path) + "?\n" + args.path + "\nA file with this name is replaced.\nText:\n" + args.text; break;
     case "files.mkdir": text = "Create the folder " + name(args.path) + "?\n" + args.path; break;
     case "files.move": text = "Move " + name(args.from) + " to " + name(args.to) + "?\n" + args.from + " → " + args.to; break;
-    case "files.delete": text = "Delete " + name(args.path) + "?\n" + args.path; break;
+    case "files.delete": text = "Delete " + name(args.path) + "?\n" + args.path
+        + "\nA folder is deleted with everything in it. You cannot undo this."; break;
     // A command's or a task's card asks the act; the command or the task,
     // whole, and where it runs stand on the lines under it.
-    case "shell.argv": text = "Run this command?\n" + filled("argv") + "\nin " + filled("cwd") + ", network " + filled("network"); break;
-    case "shell.line": text = "Run this shell text?\n" + filled("line") + "\nin " + filled("cwd") + ", network " + filled("network"); break;
-    case "task.start": text = "Start this task?\n" + filled("goal") + "\nin " + filled("cwd") + ", agent " + filled("agent")
-        + ", account " + filled("account"); break;
+    // Tools.refine refuses a command that does not say whether it uses the
+    // network, so the sentence on it always holds: with it the command
+    // shares this computer's own network, servers included, and without it
+    // the command reaches none (Sandbox.js runtime).
+    case "shell.argv": text = "Run this command?\n" + filled("argv") + "\nin " + filled("cwd")
+        + "\nIt " + (args.network ? "can use the internet and your local network." : "cannot use the internet."); break;
+    case "shell.line": text = "Run these commands?\n" + filled("line") + "\nin " + filled("cwd")
+        + "\nThey " + (args.network ? "can use the internet and your local network." : "cannot use the internet."); break;
+    // The names stand on a line of their own, which no folder's name fills.
+    case "task.start": {
+        const names = [...(args.agent === undefined ? [] : [providerLabel(args.agent)]), ...(args.account === undefined ? [] : ["the account " + args.account])];
+        text = "Start this task?\n" + filled("goal") + "\nin " + filled("cwd") + (names.length === 0 ? "" : "\nwith " + names.join(" and "));
+        break;
+    }
     // Tools.refine admits only the catalog's actions and browser commands.
     case "windows.fullscreen":
     case "windows.float": verb = args.action; break;
     case "browser": verb = args.command; break;
     case "harness.command": verb = "Run"; break;
     case "harness.files": {
-        const groups = [["write", args.write], ["move", args.move], ["remove", args.remove]].filter(([, files]) => files.length > 0);
+        const groups = [["write", args.write], ["move", args.move], ["delete", args.remove]].filter(([, files]) => files.length > 0);
         verb = groups.length === 1 ? groups[0][0] : "Change files";
         const actions = groups.map(([verb, files]) => verb + " " + files.map(name).join(", ")).join("; ");
         const targets = groups.map(([verb, files]) => verb + ": " + files.join(", ")).join("; ");
-        text = "Let the brain's program " + (actions || "change files") + "?\n" + targets + "\nChanges:\n" + args.diff;
+        text = "Let the AI app " + (actions || "change files") + "?\n" + targets + "\nChanges:\n" + args.diff;
         break;
     }
     // A screen task's card says what OpenAI sees; how Skydive works and the
@@ -100,7 +118,8 @@ function sentence(call, scope, grant, screen) {
         break;
     }
     return { verb: verb[0].toUpperCase() + verb.slice(1), details, text: scope === undefined ? text
-        : text + "\nAllow input in " + scope + " for this conversation. Jarvis can act as you there." };
+        : text + "\nYour yes also lets Jarvis click and type in " + scope.slice(scope.indexOf(":") + 1)
+            + " until this conversation ends, without asking again." };
 }
 
 /**

@@ -136,6 +136,7 @@ scene_jarvis-role() { # MODE
         want=role
         clock="$(env -u TZ date -d "$checked_at" +%H:%M)" || return 1
         label="jarvis-main: reachable · checked $clock"
+        ! tree_has shell/plugins/vgs.jarvis/SetupGate.js '": answers"' || label="jarvis-main: answers · checked $clock"
       elif "$stop"; then
         want="role session stop"
         shots_baseline_safety expect_poll "Jarvis main shows its running session" Running jarvis_status_text sessionStart

@@ -17,7 +17,7 @@
     {"command": "rclone", "packages": {"pacman": "rclone", "dnf": "rclone", "nix": "rclone"}, "optional": false, "purpose": "Copies files to and from Google Drive"},
     {"command": "flock", "packages": {"pacman": "util-linux", "apt": "util-linux", "dnf": "util-linux", "nix": "util-linux"}, "optional": false, "purpose": "Stops two syncs from running at once"},
     {"command": "systemctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": true, "purpose": "Starts the sync every hour"},
-    {"command": "loginctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": true, "purpose": "Waits with messages until you log in"},
+    {"command": "loginctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": true, "purpose": "Checks if you are logged in before it shows a message"},
     {"command": "secret-tool", "packages": {"pacman": "libsecret", "apt": "libsecret-tools", "dnf": "libsecret", "nix": "libsecret"}, "optional": false, "purpose": "Reads your Google Drive keys"},
     {"command": "notify-send", "packages": {"pacman": "libnotify", "apt": "libnotify-bin", "dnf": "libnotify", "nix": "libnotify"}, "optional": false, "purpose": "Tells you when something needs you"},
     {"command": "curl", "packages": {"pacman": "curl", "apt": "curl", "dnf": "curl", "nix": "curl"}, "optional": false, "purpose": "Reads the name of your Google account"},
@@ -36,7 +36,7 @@
   "settings": { "twoWaySync": true },
   "schema": {
     "twoWaySync": { "type": "boolean", "label": "Two-way sync", "group": "Sync",
-      "description": "On: a file you delete in one place is deleted in the other too. Off: it comes back.",
+      "description": "A file you delete on this computer is also deleted in Google Drive, and the other way round",
       "info": "You can bring deleted files back for up to 30 days: from the trash of Google Drive, or from Kept copies under the icon in the bar." }
   },
   "setupGuide": {"step": "cloudKeys", "title": "Google Drive needs keys from your own Google account", "text": "It is free and takes about 5 minutes in Google Cloud.", "link": "Open the step-by-step guide", "readme": "get-your-google-drive-keys"},

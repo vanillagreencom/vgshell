@@ -652,20 +652,23 @@ Item {
                 // The question runs past its first line, as a screen task's or a
                 // command's does.
                 readonly property bool hasMore: prompt !== null && prompt.question.indexOf("\n") !== -1
-                // What Always allow saves where the card does not say it, as any
-                // command in a folder, any text written to a file or a release's
-                // recipients: the key's line (D139). A delete's and a move's line
-                // repeat their title and path line (Policy.js `standing`).
                 // Why Confirm takes no answer now, which the user must see without
                 // a pointer on it: a refused spoken Yes on a physical request, or
                 // the reason Confirm is locked.
-                readonly property string note: box.hold === null ? "" : box.hold.pressNeeded === true ? "Use the button or shortcut to approve."
+                readonly property string note: box.hold === null ? "" : box.hold.pressNeeded === true ? "Answer with the button or the shortcut, not by voice."
                     : box.unavailableReason
+                // What Always allow saves where the card does not say it, as any
+                // command in a folder, any text written to a file or a release's
+                // recipients: the key's line (D139). A delete's and a move's line
+                // repeat their title and path line (Policy.js `standing`). Only a
+                // release's question, in VGS's own words (ChainedEngine.js
+                // releaseQuestion), stands in for the line it repeats: a model
+                // writes the words of an action.
                 readonly property bool pathSays: prompt !== null && prompt.filePrompt && box.hold !== null
                     && (box.hold.tool === "files.delete" || box.hold.tool === "files.move")
                 readonly property string scope: box.hold === null || prompt === null || pathSays
                     || typeof box.hold.label !== "string" || box.hold.label === ""
-                    || prompt.question.indexOf(box.hold.label) !== -1 ? "" : box.hold.label
+                    || box.hold.purpose === "release" && prompt.question.indexOf(box.hold.label) !== -1 ? "" : box.hold.label
                 // A screen task's whole text, which More opens under the
                 // question; the question alone is the consent text, so the
                 // details neither count toward nor gate the acknowledgement. A
@@ -889,7 +892,7 @@ Item {
                         }
                     }
                     PointerCursor {}
-                    // keyboard-path: the Always allow Jarvis shortcut answers Yes with the box checked
+                    // keyboard-path: the Always allow this to Jarvis shortcut answers Yes with the box checked
                     TapHandler {
                         acceptedButtons: Qt.LeftButton
                         onTapped: box.alwaysToggled(!alwaysRow.checked)

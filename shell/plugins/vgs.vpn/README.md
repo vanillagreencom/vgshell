@@ -38,7 +38,7 @@ Delay, in the Bar icon section, sets how long the icon in the bar can take to sh
 
 ## Address that websites see and leak check
 
-An open connected WireGuard VPN shows the IPv4 address that websites see, with its country and city, and a leak check. VGS checks once after you connect the VPN here, and again each time you press Check. It never checks on a timer. Other VPN types have no check: NetworkManager does not tell VGS which network their tunnel uses.
+An open connected WireGuard VPN shows the IPv4 address that websites see, with its country and city, and a leak check. VGS checks each time it connects the VPN, also when it connects automatically, and each time you press Check. It never checks on a timer. Other VPN types have no check: NetworkManager does not tell VGS which network their tunnel uses.
 
 The leak check starts with this computer's own settings.
 
@@ -46,7 +46,7 @@ The leak check starts with this computer's own settings.
 - **DNS:** where systemd-resolved sends name lookups and which networks reach any DNS servers that programs ask directly through `/etc/resolv.conf`. Lookups that stay in the VPN pass. A lookup that can go outside the VPN is a leak unless the kill switch blocks it. Tailscale's own names, its MagicDNS names and the reverse names of its addresses can go to Tailscale. Other domains sent to Tailscale's DNS server count as leaks. DNS reads Could not check if VGS cannot read the DNS settings or a listed server's route.
 - **Kill switch:** while it is on, how many times it refused traffic. When the VPN drops while the kill switch is on, Check on the dropped profile reads Holding with the count, and the count at the last check when it rose since then.
 
-VGS uses `api.nordvpn.com` as the source of this address for any connected WireGuard VPN. It asks through the VPN when the service's name lookup stays in the tunnel or the kill switch blocks lookups on other connections. The service sees the same public address as the sites you open. When VGS skips the request, the row reads Not checked and says why. When a request fails or the answer is unreadable, the row reads Could not check and says why.
+VGS uses `api.nordvpn.com`, a NordVPN server, as the source of this address for any connected WireGuard VPN. It asks through the VPN when the service's name lookup stays in the tunnel or the kill switch blocks lookups on other connections. The service sees the same public address as the sites you open. When VGS skips the request, the row reads Not checked and says why. When a request fails or the answer is unreadable, the row reads Could not check and says why.
 
 A reading VGS cannot take reads Could not check, never a pass. A connection that ends during a check stops its question to the service. A connection that ends after a check clears its result.
 

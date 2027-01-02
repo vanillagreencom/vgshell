@@ -769,7 +769,7 @@ for revision in ("older", "now"):
             assert.equal(h.status.values.ownerAsks.settling, false);
         }
         const unsent = service(serviceSource, { ownerAsks: null, ownerAskAnswer: { kind: "first-pending", home: "", request: reply, result: null } });
-        unsent.answer({ v: 1, requestId: reply.requestId, kind: "not-sent", state: null, cause: "Unlock your session first." });
+        unsent.answer({ v: 1, requestId: reply.requestId, kind: "not-sent", state: null, cause: "Unlock the screen first." });
         assert.equal(unsent.root.ownerTasks.settling, false, "no read follows an action that was not sent");
         await busy.c.owner.close();
         await Promise.all(busy.h.work);
@@ -1420,7 +1420,7 @@ for revision in ("older", "now"):
     held[1].resolve({ kind: "stopped", reason: "cancelled", stdout: "", stderr: "" });
     await second; await closing;
     assert.equal(stale.time.timers.size, 0);
-    // One name for the list in every text the owner reads: "Owner Tasks".
+    // One name for the list in every text the owner reads: "Your tasks".
     // The older names are gone from the plugin, and the files that draw the
     // list or speak of it say no "asks" either, a word the wire alone keeps.
     const plugin = path.join(tree, "shell/plugins/vgs.jarvis");
@@ -1435,6 +1435,6 @@ for revision in ("older", "now"):
         assert.deepEqual(oldNames(file, fs.readFileSync(path.join(plugin, file), "utf8"), listFiles.includes(file)), [], file);
     for (const [file, text] of [["Console.qml", 'label: "Needs you"'], ["Widget.qml", '+ " asks need you"'], ["OwnerTasks.qml", 'text: "Your asks are unavailable"']])
         assert.equal(oldNames(file, text, true).length, 1, "control: an older name is found: " + text);
-    assert.equal(manifest.status.ownerAsks.label, "Owner Tasks");
+    assert.equal(manifest.status.ownerAsks.label, "Your tasks");
     console.log("test-jarvis-owner-asks: ok");
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => fs.rmSync(root, { recursive: true, force: true }));

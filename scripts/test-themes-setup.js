@@ -35,7 +35,7 @@ const wiringReport = rows => JSON.stringify({ home: "/home/alice", setups: [], w
 // a hint of any words, whose copy review holds).
 const ROWS = [
     ["the writer installed", report("done"), 0, { tone: "ok", text: "Installed" }],
-    ["a browser without the writer", report("absent"), 0, { tone: "info", text: "Browser themes are not installed", action: true }],
+    ["a browser without the writer", report("absent"), 0, { tone: "info", text: "Off", action: true }],
     ["no browser", report("not-detected"), 0, { tone: "info", text: "No browser found that can use themes", available: false, hint: true }],
     ["a failed report", report("done"), 1, { tone: "info", text: "VGS could not check the themes for your browser.", available: false, hint: true }],
     ["a report that did not start", report("done"), null, { tone: "info", text: "VGS could not check the themes for your browser.", available: false, hint: true }],
@@ -399,7 +399,7 @@ for (const [label, text, code, want] of WIRING_ROWS) {
 
 // [label, needle, replacement]: each removes one rule from a copy.
 const CONTROLS = [
-    ["every state offers the install", 'text: "Browser themes are not installed", action: true }', 'text: "Browser themes are not installed" }'],
+    ["every state offers the install", 'text: "Off", action: true }', 'text: "Off" }'],
     ["the optional install reads info", '"absent": return { tone: "info"', '"absent": return { tone: "warning"'],
     ["an unread report reads info", 'return { tone: "info", text: UNKNOWN_TEXT, available', 'return { tone: "danger", text: UNKNOWN_TEXT, available'],
     ["an unread report waits on the user", 'text: UNKNOWN_TEXT, available: false, hint: RECHECK_HINT };', 'text: UNKNOWN_TEXT };'],

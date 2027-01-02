@@ -672,7 +672,7 @@ Item {
         const missing = ["sh", "xdg-open"].filter(command => shell.requirements.missing.indexOf(command) !== -1);
         if (missing.length > 0) {
             shell.requirements.offer(missing);
-            problem = "To open your browser, install the program that VGS asks for.";
+            problem = "To open the sign-in page, install xdg-utils.";
             finishAction();
             return "refused: login=missing-tool";
         }

@@ -20,7 +20,7 @@ Connect sends gliff's own standard output and error output to the system journal
 
 Both computers need gliff, and the computer you connect to needs SSH on. Open Settings → Plugins → Remote desktop. Under Remote access and Computers, Install adds each missing tool. Under Remote access, SSH on this computer starts the SSH server and keeps it on after a restart when Remote access is on.
 
-In System Settings → Remote desktop, select Set up sign-in beside a computer. The setup window asks before it prepares an SSH key and copies it to that computer. Type the other computer's password and any key passphrase there. VGS does not see or keep them.
+In System Settings → Remote desktop, select Set up sign-in beside a computer. The setup window asks before it prepares an SSH key and copies it to that computer. If you have no SSH key, VGS makes one without a password. Anyone who can use your account on this computer can then sign in to the other computer. Type the other computer's password and any key passphrase there. VGS does not see or keep them.
 
 Remote desktop cannot ask for a password or key passphrase when it connects. A key with a passphrase needs an SSH agent running in your session; Set up sign-in stops without changing anything if none runs. The setup also stops if only the public half of your default key exists, so it does not replace a key held by an agent or security device.
 

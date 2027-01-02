@@ -44,7 +44,7 @@ nl_notice() { # INDEX DIR
          '["default", "Open", "show", "Show"]' \
          "{\"x-vgs-icon\": <\"camera\">, \"x-vgs-tone\": <\"success\">, \"image-path\": <$(nl_q "$2/recording.png")>, \"resident\": <true>}" ;;
     5) nl_plugin Jarvis vgs.jarvis 1 info message-circle-plus '[]' "" "New conversation" \
-         "This conversation reached Jarvis's memory limit. Jarvis is still answering your new message. Earlier messages remain in the console's History." ;;
+         "The conversation became too long, so Jarvis started a new one. It still answers your last message. You can still read the earlier messages in History." ;;
     6) nl_plugin Jarvis vgs.jarvis 1 warning vgs-letter-j '["default", "Show problems"]' '"transient": <true>' "VGS restarted Jarvis" \
          "The reply from the AI model stopped too early. This is a new conversation, so say your request again." ;;
     7) nl_plugin "Agent Warden" vgs.agent-warden 1 "" "" '["default", "Open vsys"]' "" "An agent is near its memory limit" \

@@ -40,7 +40,7 @@ GroupList {
 
     SourceSwitch {
         label: "Set shadows here"
-        info: "When off, shadows follow your Hyprland config."
+        info: "These settings replace the shadows of your Hyprland config."
         visible: root.mode === "custom" || root.mode === "hyprland"
         onMode: "custom"
         offMode: "hyprland"

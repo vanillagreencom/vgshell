@@ -3465,7 +3465,7 @@ tones = {"present": "success", "absent": "warning", "locked": "info"}
 # value is plain text of what the keyring holds; Details draws the chip.
 steps = {
     "drawn": {"present": ["Saved", "Replace"], "absent": ["Add key"], "locked": ["Keyring locked", "Replace"]},
-    "details": {"present": ["Present", "Replace"], "absent": ["Add key"], "locked": ["Locked", "Replace"]},
+    "details": {"present": ["Found", "Replace"], "absent": ["Add key"], "locked": ["Locked", "Replace"]},
 }
 # A locked key's line adds a sentence under its hint on Settings, which
 # drawn_token_row reads as `<note>`.
@@ -3514,7 +3514,7 @@ press_remove_acme() {
 # one masked field on its line, and Enter hands what was typed to the core,
 # which runs `secret-tool store` with the account on its argv and the token
 # on stdin alone, whole and with no newline. The write's end probes again,
-# so the line reads Present and offers Replace, whose field stores
+# so the line reads Saved and offers Replace, whose field stores
 # another token over the first, and Remove, which runs `secret-tool
 # clear`, and the line reads Absent again. Details then draws no token
 # line. The controls: the manager refuses a clear the absent line does not

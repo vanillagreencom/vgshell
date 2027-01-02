@@ -70,7 +70,7 @@
     "options": {
       "page": "vgs.keyboard",
       "type": "string",
-      "label": "Modifier keys",
+      "label": "Key changes",
       "presets": [
         {
           "label": "Default",

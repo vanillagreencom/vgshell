@@ -750,7 +750,7 @@ Item {
             process("auto-outcome").finish(0, 0, JSON.stringify(daily), "");
             const notice = findChild(view, "updates-auto");
             const reboot = findChild(view, "updates-run");
-            const warning = "Run Update all before restarting VGS.";
+            const warning = "Choose Update all before you restart VGS.";
             verify(notice.visible && notice.text.includes(warning));
             verify(root.values.restartReading.owed && !reboot.visible, "the hold starts before the probe returns");
             process("engine-qt").finish(0, 0, "state mismatch\n", "");
@@ -894,7 +894,7 @@ Item {
             // Access not given yet is one step to do, with no Failed tag.
             const access = PluginLogic.statusRows(manifest, root.values).find(row => row.key === "autoAccess");
             compare([access.setup, access.action.offered], ["required", true]);
-            compare(attention(), [["autoAccess", "todo", "System packages wait for access. Developer tools can still update.", ["Set up access"]]]);
+            compare(attention(), [["autoAccess", "todo", "System packages wait for your permission. Developer tools can still update.", ["Allow"]]]);
             compare(underSwitch(), []);
             const press = PluginLogic.statusActionRequest(manifest, manifest.id, true, root.values, access.key);
             compare(press.kind, "handler");
@@ -906,11 +906,11 @@ Item {
             facade.autoUpdate.access = { pending: false, result: "failed", wanted: true };
             deliver();
             process("auto-status").finish(0, 0, "auto-access=inactive\n", "");
-            compare(attention(), [["autoAccess", "failed", "Access needed. The change did not finish. Try again.", ["Set up access"]]]);
+            compare(attention(), [["autoAccess", "failed", "Needs your permission. The change did not finish. Try again.", ["Allow"]]]);
             facade.autoUpdate.access = { pending: false, result: "repaired", wanted: true };
             deliver();
             process("auto-status").finish(0, 0, "auto-access=active\n", "");
-            compare([attention(), underSwitch(), root.values.accessState.text], [[], ["accessState"], "Access active"]);
+            compare([attention(), underSwitch(), root.values.accessState.text], [[], ["accessState"], "Allowed"]);
             const due = service.autoDue;
             control.click();
             compare([control.checked, time.visible], [true, true]);
@@ -962,7 +962,7 @@ Item {
                 verify(hidden.includes("aurCommand"));
                 verify(!hidden.includes("snapshot"));
                 compare(root.values.autoSupport.available, false);
-                compare(root.values.autoSupport.hint, "Your system installs these itself. VGS does not install them.");
+                compare(root.values.autoSupport.hint, "Auto update can install system packages only on Arch. On this computer, it updates only developer tools.");
                 compare(ProcessRegistry.processes.filter(row => row.running && row.command.includes("auto-status")).length, 0);
             }
             service.shell = Object.assign({}, service.shell, { autoUpdate: Object.assign({}, service.shell.autoUpdate, { systemUpgrade: false }) });
@@ -985,7 +985,7 @@ Item {
             }
             deliver(true);
             finish("active");
-            compare(root.values.accessState.text, "Access active");
+            compare(root.values.accessState.text, "Allowed");
             deliver(null);
             finish("active");
             compare([root.values.systemSchedule, root.values.autoAccess.action], ["absent", "remove"]);
@@ -1136,7 +1136,7 @@ Item {
                 verify(lines.includes(line), "the prompt shows " + line);
             // Each group's first package stands as far under its heading.
             const topOf = text => displayedTextItems(panel).find(item => displayedText(item) === text).mapToItem(panel, 0, 0).y;
-            const gaps = [["Ready", "one"], ["Flagged by the AI review", "two, two-docs"], ["Waiting", "three"]].map(pair => topOf(pair[1]) - topOf(pair[0]));
+            const gaps = [["Ready", "one"], ["The AI found a concern", "two, two-docs"], ["Waiting", "three"]].map(pair => topOf(pair[1]) - topOf(pair[0]));
             compare(gaps, [gaps[0], gaps[0], gaps[0]]);
             compare([button("Install") !== undefined, button("Update anyway") !== undefined, button("Leave it out") !== undefined], [true, true, true]);
             panel.initialFocus.forceActiveFocus(Qt.OtherFocusReason);
@@ -1327,7 +1327,7 @@ Item {
             bare.close();
             compare(service.shell.surfaces.summon("panel", data.payload), "ok");
             compare([panel.question, service.question, panel.problem], [data.shown, data.shown, ""]);
-            compare([button("Keep CachyOS notices") !== undefined, button("Install") !== undefined], [data.shown === "restart", data.shown === "prepared"]);
+            compare([button("CachyOS and VGS") !== undefined, button("Install") !== undefined], [data.shown === "restart", data.shown === "prepared"]);
             verify(panel.initialFocus !== null && panel.implicitHeight > 0, "the panel is not empty");
             compare(service.shell.surfaces.hide("panel"), "ok");
             wait(0);
@@ -1361,7 +1361,7 @@ Item {
             startPrompt(record({ open: data.open === "prepared", ready: [clean] }), data.open === "restart" ? needed : {});
             compare(service.question, data.open);
             compare(service.shell.surfaces.summon("panel", "{}"), "ok");
-            verify(button("Keep CachyOS notices") !== undefined, "the restart notices are drawn");
+            verify(button("CachyOS and VGS") !== undefined, "the restart notices are drawn");
             compare([service.question, button("Install"), panel.problem], ["restart", undefined, ""]);
             if (data.open === "restart") service.shell = promptShell({ system: needed.system });
             else compare(service.shell.surfaces.hide("panel"), "ok");

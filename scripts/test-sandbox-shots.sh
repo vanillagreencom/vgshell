@@ -3123,14 +3123,14 @@ ipc() {
   case "$*" in
     "shell summon "*|"smoke invokeInstance "*|"shell hide "*) echo ok ;;
     "smoke readInstance window vgs.settings shownPage") printf '"vgs.updates/Settings"\n' ;;
-    "smoke helpLabelRead window vgs.settings Reboot notice infoOpen") printf '%s\n' "$shown" ;;
-    "smoke helpParagraphGeometry window vgs.settings Reboot notice ") echo absent ;;
-    "smoke popupItemGeometry window vgs.settings Dialog Reboot notice Button Close")
+    "smoke helpLabelRead window vgs.settings Restart messages infoOpen") printf '%s\n' "$shown" ;;
+    "smoke helpParagraphGeometry window vgs.settings Restart messages ") echo absent ;;
+    "smoke popupItemGeometry window vgs.settings Dialog Restart messages Button Close")
       [[ $shown == true ]] && echo '[0,0,20,20]' ;;
     *) return 19 ;;
   esac
 }
-settings_press() { [[ $* == '--type SemanticLabel Reboot notice SettingField Reboot notice' ]] && shown=true; }
+settings_press() { [[ $* == '--type SemanticLabel Restart messages SettingField Restart messages' ]] && shown=true; }
 at_centre() { [[ $* == 'vgs:dialog [0,0,20,20]' ]] && echo '10 10'; }
 click() { [[ $* == '10 10' && $shown == true ]] && shown=false; }
 shown=false

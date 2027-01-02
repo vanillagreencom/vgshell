@@ -128,7 +128,7 @@ function answered(prompt, result) {
     case "prompt-unknown":
     case "prompt-expired":
     case "answered-already":
-        return line("The coding agent no longer waits for that answer.", ["desktop"], false);
+        return line("The coding agent does not wait for that answer any more.", ["desktop"], false);
     case "answer-invalid": return retry(prompt);
     case "session-locked":
     case "daemon-ending":

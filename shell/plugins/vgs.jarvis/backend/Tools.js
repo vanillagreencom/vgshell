@@ -77,12 +77,12 @@ const TABLE = {
     "memory.search": { sentence: "Search memory notes for {query}", effect: "read", executor: "memory", command: null, schema: { query: text, title: text, alias: text, since: date, until: date }, optional: ["title", "alias", "since", "until"], source: "home", labelled: true },
     "memory.read": { sentence: "Read memory notes {ids}", effect: "read", executor: "memory", command: null, schema: { ids: { type: "array", minItems: 1, maxItems: MEMORY_BATCH, items: notePath } }, source: "home", labelled: true },
     "memory.propose": { sentence: "Add memory note {id}", effect: "reversible", executor: "memory-write", command: null, schema: { id: notePath, text: memoryText }, origin: true },
-    "memory.replace": { sentence: "Replace memory note {id}", effect: "persistent", executor: "memory-write", command: null, schema: { id: notePath, text: memoryText, hash: sha256 }, origin: true },
+    "memory.replace": { sentence: "Replace the note {id}", effect: "persistent", executor: "memory-write", command: null, schema: { id: notePath, text: memoryText, hash: sha256 }, origin: true },
     // The Jarvis session runs the user's agent fleet and reads the home's
     // mailbox, where the home's kendex mail tool appends the request. once:
     // the router admits one a turn. A request starts work elsewhere, as a
     // task does.
-    "fleet.request": { sentence: "Put this request in the mailbox of your Jarvis session:\n{text}", effect: "exec", executor: "guidance", command: null, once: "outcome", schema: { text: text } },
+    "fleet.request": { sentence: "Send this to Jarvis in the terminal:\n{text}", effect: "exec", executor: "guidance", command: null, once: "outcome", schema: { text: text } },
     // On a satellite, a machine whose Main Jarvis host names the main, the
     // package's forward route hands the request to the main Jarvis
     // (Satellite.js). forward: the router reads the package's consent mode
@@ -90,7 +90,7 @@ const TABLE = {
     // grant that only Session's confirmation can establish (D134).
     // purpose: a remember, whose note main's memory writer alone writes;
     // the forwarded record omits it.
-    "fleet.forward": { sentence: "Forward this request to Jarvis main?\n{text}", effect: "external", executor: "satellite", command: null, once: "outcome", forward: true, schema: { text: text, scope: oneOf(["session"]), purpose: oneOf(["remember"]) }, optional: ["scope", "purpose"] },
+    "fleet.forward": { sentence: "Send this to Jarvis on your main computer?\n{text}", effect: "external", executor: "satellite", command: null, once: "outcome", forward: true, schema: { text: text, scope: oneOf(["session"]), purpose: oneOf(["remember"]) }, optional: ["scope", "purpose"] },
     // cleanup: the start goes through Audit.cleanup with this kind, so an
     // unwritable audit store cannot block revoking a sending grant.
     "fleet.forward.stop": { sentence: "Stop forwarding from this conversation", effect: "reversible", executor: "satellite-stop", command: null, cleanup: "stop", schema: {}, heard: [[["stop forwarding", "stop forwarding this session"], {}]] },
@@ -115,7 +115,7 @@ const TABLE = {
     "apps.terminal": { sentence: "Open a terminal", effect: "reversible", executor: "apps", command: "hyprctl", schema: {}, heard: [[["open the terminal", "open a terminal", "open terminal", "open a new terminal"], {}]] },
     "apps.open": { sentence: "Open {path}", effect: "reversible", executor: "apps", command: "gio", schema: { path: absolute }, paths: [["path", "read"]] },
     "apps.url": { sentence: "Open {url}", effect: "reversible", executor: "apps", command: "gio", schema: { url: url } },
-    "input.text": { sentence: "Type this exact text:\n{text}", effect: "input", executor: "typing", command: "wtype", schema: { text: text }, input: "text" },
+    "input.text": { sentence: "Type this?\n{text}", effect: "input", executor: "typing", command: "wtype", schema: { text: text }, input: "text" },
     "input.key": { sentence: "Press {chord}", effect: "input", executor: "input", command: "wtype", schema: { chord: text }, input: "key",
         heard: [[["next tab"], { chord: "CTRL+Tab" }, "spoken"],
             [["previous tab"], { chord: "CTRL+SHIFT+Tab" }, "spoken"],
@@ -154,7 +154,7 @@ const TABLE = {
     // the freefall client (ScreenTask.js). Its answer is labelled screen only
     // where it carries Skydive's own words. The applications in daily use
     // publish no password field as they start (VGS-3001), so the card says so.
-    "screen.task": { sentence: "{name}?\nOpenAI sees this screen while Skydive works.\nJarvis can’t tell if Skydive types in a password field.", effect: "external", executor: "screen-task", command: null, schema: { task: screenTask, name: screenTaskName }, source: "desktop", labelled: true },
+    "screen.task": { sentence: "{name}?\nSkydive, an AI of OpenAI, sees this display and clicks and types on it until it is done or you stop it.\nJarvis can’t tell if Skydive types in a password field.", effect: "external", executor: "screen-task", command: null, schema: { task: screenTask, name: screenTaskName }, source: "desktop", labelled: true },
     "screen.show": { sentence: "Show {name}?\nOpenAI sees this screen. Nothing is clicked or typed.\n{task}", effect: "external", executor: "screen-task", command: null, source: "desktop", labelled: true, once: "admission",
         schema: {
             task: { ...screenTask, description: "Use this alone when the user asks where something is on the screen or asks you to point it out. Give their question in their words on one line. Say nothing before the card. Jarvis speaks the answer." },
@@ -166,8 +166,8 @@ const TABLE = {
     // Proposed by a harness brain's own program through its approval
     // requests, never offered as a tool. The program performs the action
     // after the gate admits it, so a command it runs is outside Sandbox.js.
-    "harness.files": { sentence: "Let the brain's program change files. Write {write}, move {move}, remove {remove}:\n{diff}", effect: "persistent", executor: "harness", command: null, proposer: "harness", schema: { write: absolutes, move: absolutes, remove: absolutes, diff: anyText }, paths: [["write", "write"], ["move", "move"], ["remove", "remove"]] },
-    "harness.command": { sentence: "Let the brain's program run outside the sandbox: {command}\nin {cwd}", effect: "exec", executor: "harness", command: null, proposer: "harness", unconfined: true, schema: { command: text, cwd: absolute }, paths: [["cwd", "workspace"]] }
+    "harness.files": { sentence: "Let the AI app change files. Write {write}, move {move}, delete {remove}:\n{diff}", effect: "persistent", executor: "harness", command: null, proposer: "harness", schema: { write: absolutes, move: absolutes, remove: absolutes, diff: anyText }, paths: [["write", "write"], ["move", "move"], ["remove", "remove"]] },
+    "harness.command": { sentence: "Let the AI app run this command without protection?\n{command}\nin {cwd}\nIt can change or delete any of your files.", effect: "exec", executor: "harness", command: null, proposer: "harness", unconfined: true, schema: { command: text, cwd: absolute }, paths: [["cwd", "workspace"]] }
 };
 
 // No raw vendor flags or arbitrary arguments cross this boundary. The browser

@@ -18,7 +18,7 @@ var TOOL_SECTIONS = [
     { key: "tools", title: "Command-line tools", description: "", icon: "terminal" },
     { key: "envs", title: "Languages", description: "", icon: "code" },
     { key: "editors", title: "Editors", description: "", icon: "file-code" },
-    { key: "databases", title: "Databases", description: "They run only on this computer, not for others", icon: "database" },
+    { key: "databases", title: "Databases", description: "Only this computer can reach them", icon: "database" },
     { key: "terminals", title: "Terminals", description: "", icon: "square-terminal" },
     { key: "other", title: "Other tools", description: "", icon: "package" }
 ];
@@ -429,7 +429,7 @@ function stateChip(row, catalog) {
     if (row.installed === null) return { text: "Could not check", tone: "warning" };
     if (row.origin === "foreign" || row.origin === "managedBy") return { text: "Installed outside VGS", tone: "warning" };
     if (row.installed) {
-        if (row.pinned === true) return { text: "Stays", tone: "warning" };
+        if (row.pinned === true) return { text: "Version kept", tone: "warning" };
         if (latestFor(row, catalog) !== null && latestFor(row, catalog) !== row.version) return { text: "Update available", tone: "warning" };
         return { text: "Installed", tone: "success" };
     }
@@ -475,7 +475,7 @@ function toolRow(section, row, write, catalog) {
         if (row.origin === "managedBy") out.secondary += " · From the package " + row.package;
         out.chips.push(stateChip(row, catalog));
     } else {
-        out.secondary = row.actions.length === 0 ? "Not installed · Not for this system" : "Not installed";
+        out.secondary = row.actions.length === 0 ? "Not installed · Not available for this computer" : "Not installed";
         out.chips.push(stateChip(row, catalog));
     }
     if (write && row.launcher === "foreign") out.lines.push("Another program owns this command.");
@@ -681,7 +681,7 @@ function filteredSections(sections, query, filter) {
         var next = Object.assign({}, section);
         next.rows = section.rows.filter(function (row) {
             var state = row.chips.length > 0 ? row.chips[0].text : "";
-            var matchesFilter = filter === "All" || (filter === "Installed" && (state === "Installed" || state === "Stays" || state === "Installed outside VGS"))
+            var matchesFilter = filter === "All" || (filter === "Installed" && (state === "Installed" || state === "Version kept" || state === "Installed outside VGS"))
                 || (filter === "Updates" && state === "Update available")
                 || (filter === "Not installed" && state === "Not installed");
             if (!matchesFilter) return false;

@@ -200,9 +200,9 @@ Item {
                         BarItem { iconName: "vgs-letter-j"; label: "Ready" }
                         BarItem { iconName: "vgs-letter-j"; stateDot: "success"; label: "Listening" }
                         BarItem { iconName: "vgs-letter-j"; stateDot: "info"; stateDotForm: "arc"; stateDotMotion: "turning"; label: "Running a task" }
-                        BarItem { iconName: "vgs-letter-j"; stateDot: "warning"; stateDotMotion: "beating"; count: "1"; label: "Waiting for confirmation, 1 Owner Task" }
+                        BarItem { iconName: "vgs-letter-j"; stateDot: "warning"; stateDotMotion: "beating"; count: "1"; label: "Waiting for confirmation, 1 task for you" }
                         BarItem { iconName: "vgs-letter-j"; stateDot: "danger"; stateDotForm: "ring"; label: "Offline" }
-                        BarItem { iconName: "vgs-letter-j"; stateDot: "warning"; stateDotForm: "line"; count: "13"; label: "Microphone muted, 13 Owner Tasks" }
+                        BarItem { iconName: "vgs-letter-j"; stateDot: "warning"; stateDotForm: "line"; count: "13"; label: "Microphone muted, 13 tasks for you" }
                     }
                 }
                 Column {

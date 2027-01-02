@@ -76,7 +76,7 @@ const STEP_PLACES = {
     "vgs.google-drive": { cloudKeys: "Attention", connection: "Google account", firstPair: "Attention", pairList: "Attention", initialization: "Attention", schedule: "Attention" },
     "vgs.greeter": { greeter: "Attention", unattendedRestart: "Extras", restartRecovery: "Extras" },
     "vgs.jarvis": { jarvisMain: "Home", clonedVoiceSetup: "clonedVoice", instructions: "home", sessionStart: "startAtBoot", browser: "Extras", screenSetup: "skydive",
-        input: "Extras", setupHome: "Attention", setupPackage: "home", startText: "home", localModel: "AI model", setupModel: "Attention", setupVoice: "Attention", setupFleet: "Extras" },
+        input: "Extras", setupHome: "Attention", setupPackage: "home", localModel: "AI model", setupModel: "Attention", setupVoice: "Attention", setupFleet: "Extras" },
     "vgs.polkit": { agent: "Attention" },
     "vgs.power": { powerKey: "Attention", lidSwitch: "lidAction", diskSleep: "Extras", wakeSources: "Attention" },
     "vgs.printers": { printing: "Attention" },
@@ -165,7 +165,7 @@ const ENTRY_LINES = [
     ["vgs.jarvis", "fallbacks", { brains: [{ value: "acct-1", label: "OpenAI, Work" }] }, { brain: "acct-1", model: "gpt-fast" }, "OpenAI, Work", "gpt-fast"],
     ["vgs.jarvis", "fallbacks", { brains: [{ value: "acct-1", label: "OpenAI, Work" }] }, { brain: "acct-1" }, "OpenAI, Work", "Jarvis default"],
     ["vgs.jarvis", "fallbacks", { brains: [] }, { brain: "acct-1" }, "Saved choice", "Jarvis default"],
-    ["vgs.jarvis", "fallbacks", { brains: [] }, {}, "No provider", "Jarvis default"]
+    ["vgs.jarvis", "fallbacks", { brains: [] }, {}, "None", "Jarvis default"]
 ];
 function verifyEntries(logic, producer) {
     const several = [];
@@ -232,6 +232,16 @@ function verify(logic, producer, readiness = setup) {
     const problems = (values, missing, plugin, failure) => readiness.setupProblems(rows(values), Array.isArray(missing) && missing.every(name => typeof name === "string") ? requirements(missing) : missing, plugin, failure);
     const offered = row => row.buttons.map(button => [button.kind, button.label].concat(button.commands === undefined ? [] : [button.commands]));
     same(producer.statusError(status, ["status", "tui"], tui, undefined) + producer.pagePlacementError(status, { feature: {} }, true, []), "", "the fixture is a status PluginLogic admits");
+
+    // An action names a row by its label, and by its label and secondary line
+    // together where the row says so, so two rows of one act stay apart.
+    const allowed = folder => ({ id: folder, label: "Run any command", secondary: "In " + folder, namedBySecondary: true, actions: ["remove"] });
+    const named = logic.rowsView(rows({ pairs: [allowed("/home/u/a"), allowed("/home/u/b"), { id: "p", label: "Delete", secondary: "/home/U/p", namedBySecondary: true, actions: ["remove"] }, { id: "w", label: "Work", secondary: "In /home/u/w", actions: ["check", "remove"] }] })
+        .find(row => row.key === "pairs"), on).rows;
+    same(named.map(row => [row.text].concat(row.actions.concat([row.remove]).map(action => action.name))), [
+        ["Run any command", "Remove Run any command in /home/u/a"], ["Run any command", "Remove Run any command in /home/u/b"],
+        ["Delete", "Remove Delete /home/U/p"], ["Work", "Check Work", "Remove Work"]],
+        "rows: each action names its whole row");
 
     // Needs attention: [name, values, missing tools, the plugin, each row as
     // [key, kind, what it offers], the count].
@@ -579,7 +589,7 @@ verify(loadSteps(file), load(producerFile));
 const controls = [
     ["More settings leaves Settings", 'place === "Settings" ? tui.settings', 'place === "Settings" ? false', "settings screens stay in More settings"],
     ["a locked key's note ends with a full stop", 'return "Saving may ask you to unlock your keyring";', 'return "Saving may ask you to unlock your keyring.";', "Settings: a key's note alone keeps the one-sentence hint rule"],
-    ["the Turn on sentence ends with a full stop", '" to load " + entry.label };', '" to load " + entry.label + "." };', "Settings: a key list's own sentences keep the one-sentence hint rule"],
+    ["the Turn on sentence ends with a full stop", '" to see " + entry.label };', '" to see " + entry.label + "." };', "Settings: a key list's own sentences keep the one-sentence hint rule"],
     ["an off plugin's Settings keys are drawn", 'if (!plugin.enabled) return { items: [], note: "Turn on "', 'if (false) return { items: [], note: "Turn on "', "Settings: an off plugin's key list draws no key and says why"],
     ["a Settings key reads no hint of its list", 'hint: item.hint !== "" ? item.hint : entry.hint', 'hint: item.hint', "Settings: each key reads its own hint, else its list's"],
     ["a screen that is off names no reason", 'reason: plugin.enabled ? "" : offReason(plugin.name)', 'reason: ""', "off: Settings screens take no press and name why"],

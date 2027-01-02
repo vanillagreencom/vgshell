@@ -171,7 +171,7 @@ function verify(logic) {
   same(logic.checkState(clean, true, now, 6, ""), { tone: "info", text: "Checking" });
   clean.checkedAt = now - 13;
   const staleState = logic.checkState(clean, false, now, 6, "");
-  same([staleState.tone, staleState.text], ["warning", "Check is old"]);
+  same([staleState.tone, staleState.text], ["warning", "Last check is old"]);
   assert.equal(typeof staleState.hint, "string");
   assert.ok(staleState.hint.length > 0);
   clean.error = "exit=1";
@@ -294,7 +294,7 @@ function verify(logic) {
       assert.equal(support.setting, "autoUpdate");
       assert.equal(support.action, null);
       const view = steps.stepView(support, String, { enabled: true, startState: "running" }, []);
-      same([view.label, view.hint, view.text, view.tone], ["System updates", "Your system installs these itself. VGS does not install them.", "", ""]);
+      same([view.label, view.hint, view.text, view.tone], ["System updates", "Auto update can install system packages only on Arch. On this computer, it updates only developer tools.", "", ""]);
       assert.equal(values.autoAccess.action, undefined);
     }
   }
@@ -516,7 +516,7 @@ function verify(logic) {
   same(logic.runNotice(repair, held), asIs(repair, "danger"), "an attended repair remains visible");
   same(logic.runNotice(null, { ...held, unread: true }), onlyUnread, "the unread restart check remains visible");
   const dailyHold = { status: "failed", cause: "Quickshell needs attention.", restartHeld: true, logRun: "7-1" };
-  const warning = "Run Update all before restarting VGS.";
+  const warning = "Choose Update all before you restart VGS.";
   assert.ok(logic.autoNotice(dailyHold, 20, Timestamp.text, held).text.includes(warning));
   const history = logic.autoNotice(dailyHold, 20, Timestamp.text, { ...held, held: false });
   same([history.text, history.logRun], [dailyHold.cause, dailyHold.logRun], "proof releases only the warning");
@@ -638,7 +638,7 @@ function verifySelf(logic) {
     assert.equal(Object.hasOwn(row, "secondary"), false, name);
     assert.equal(row.detail !== "", note?.kind === "installHelper" || note?.kind === "reason" || count === null, name + ": row-specific information has its detail");
     assert.equal(row.lines.length, count !== null && status.behind === true ? 1 : 0, name);
-    const snapshotText = "This update takes a snapshot first if Snapper or Timeshift is set up.";
+    const snapshotText = "Makes a snapshot first if Snapper or Timeshift is set up.";
     const auto = logic.windowRows(values, "auto").find(r => r.source === "vgs");
     const off = logic.windowRows(values, "off").find(r => r.source === "vgs");
     assert.equal(auto.detail.includes(snapshotText), want.updatable && status.package === "vgshell-git", name + ": Automatic explains when the update takes a snapshot");
@@ -652,7 +652,7 @@ function verifySelf(logic) {
   assert.notEqual(setup.actionText, update.actionText, "helper setup names its own action");
   same(logic.tuiRequest("source", setup.source), { name: "update-source", args: ["vgs"] }, "helper setup uses the existing floating TUI");
   same([setup.values.pending, logic.widgetView(setup.values, true).hidden], [1, false], "helper setup counts as an available update");
-  assert.equal(setup.detail, "VGS needs an AUR helper to update. The update window asks for your password if needed.",
+  assert.equal(setup.detail, "To update, VGS needs paru or yay. The update window asks for your password if needed.",
     "helper setup explains its own requirements");
   const unreached = seen["a compare GitHub cannot answer"];
   // The `aurCommand` setting is read when the service publishes, not in the
@@ -674,7 +674,7 @@ function verifySelf(logic) {
   }
   // A release package reads behind from GitHub's latest release, which its
   // package manager may not offer yet: the text promises no time.
-  assert.equal(seen["the release package updates with the system"].detail, "Your package manager may not offer it yet. Update all installs it when it does.");
+  assert.equal(seen["the release package updates with the system"].detail, "Your package manager may not have it yet. Update all installs it as soon as it does.");
   assert.equal(unreached.detail, logic.errorText(unanswered.error, true), "a compare GitHub cannot answer names its cause");
   // A behind tree no step here installs names the new version in the
   // summary, though it counts none; up to date is the control.
@@ -883,9 +883,9 @@ function verifyView(logic) {
   same(logic.windowRows({ sources: [{ source: "pacman", count: 150, packages: [], checkedAt: today, error: null, more: 0 }] })[0].badge, "99+",
     "a source's count past the badge reads 99+");
   for (const [source, pkg, line] of [
-    ["aur", { name: "kendex-git", old: "1:r1621.bf9bed514-1", new: "latest-commit" }, "kendex-git 1:r1621.bf9bed514-1 → latest commit"],
-    ["vgs", { name: "vgshell-git", old: "abc123", new: "def456" }, "vgshell-git abc123 → latest commit"],
-    ["pacman", { name: "another-git", old: null, new: "r10.abc-1" }, "another-git → latest commit"],
+    ["aur", { name: "kendex-git", old: "1:r1621.bf9bed514-1", new: "latest-commit" }, "kendex-git 1:r1621.bf9bed514-1 → newest version"],
+    ["vgs", { name: "vgshell-git", old: "abc123", new: "def456" }, "vgshell-git abc123 → newest version"],
+    ["pacman", { name: "another-git", old: null, new: "r10.abc-1" }, "another-git → newest version"],
     ["aur", { name: "release", old: "1", new: "2" }, "release 1 → 2"],
     ["aur", { name: "tool-git-extra", old: "1", new: "2" }, "tool-git-extra 1 → 2"],
     ["aur", { name: "unknown-git", old: "1", new: null }, "unknown-git"]
@@ -983,7 +983,7 @@ function verifyView(logic) {
     [{ tone: "info", text: "CachyOS and VGS", action: "vgsOnly" }, [both, vgsOnly]],
     [{ tone: "ok", text: "VGS only", action: "both" }, [vgsOnly, both]],
     [{ hidden: true }, []],
-    [{ tone: "warning", text: "Set by another file" }, []],
+    [{ tone: "warning", text: "Not set by VGS" }, []],
     [null, []]
   ];
   for (const [value, want] of choiceRows) same(logic.rebootNoticeChoices(value), want, "reboot notice choices: " + JSON.stringify(value));
@@ -994,7 +994,7 @@ function verifyView(logic) {
     ["both", { tone: "info", text: "CachyOS and VGS", action: "vgsOnly" }, false],
     ["vgsOnly", { tone: "ok", text: "VGS only", action: "both" }, false],
     ["", { tone: "info", text: "CachyOS and VGS", action: "vgsOnly" }, false],
-    ["vgsOnly", { tone: "warning", text: "Set by another file" }, false],
+    ["vgsOnly", { tone: "warning", text: "Not set by VGS" }, false],
     ["vgsOnly", { hidden: true }, false],
     ["vgsOnly", undefined, false]
   ];
@@ -1059,11 +1059,11 @@ const controls = [
   ["Auto update bounds a long list", "Math.min(5, packages.length)", "packages.length"],
   ["access not given yet is no failure", 'row.tone = failed ? "danger" : "warning";', 'row.tone = "danger";'],
   ["the access stands in one place", 'return { step: row, reading: { hidden: true } };', 'return { step: row, reading: row };'],
-  ["Auto update left off asks for nothing", 'if (matches && !failed && !enabled) return quiet({ hidden: true });', 'if (matches && !failed && !enabled) return { step: { tone: "warning", text: "Access off" }, reading: { hidden: true } };'],
+  ["Auto update left off asks for nothing", 'if (matches && !failed && !enabled) return quiet({ hidden: true });', 'if (matches && !failed && !enabled) return { step: { tone: "warning", text: "Not allowed" }, reading: { hidden: true } };'],
   ["mise failure keeps its reason", 'var cause = step.cause.replace(/\\s+/g, " ").trim().slice(0, 200);', 'var cause = "";'],
   ["a failed mise exit cannot read as success", 'step.status === "finished" && step.exit === 0', 'step.status === "finished"'],
   ["the scheduled minute is already past at activation", "slot.getTime() <= now", "slot.getTime() < now"],
-  ["git update rows show the commit target", 'pkg.new !== null && /-git$/.test(pkg.name) ? "latest commit" : pkg.new', 'pkg.new'],
+  ["git update rows show the commit target", 'pkg.new !== null && /-git$/.test(pkg.name) ? "newest version" : pkg.new', 'pkg.new'],
   ["a missing launcher needs installation repair", 'if (/reason=launcher-missing/.test(reply))', 'if (false)'],
     ["diagnostics stay out of display text", 'function errorText(reason, causeOnly) {', 'function errorText(reason, causeOnly) { return String(reason);'],
   ["package rows count", "total += snapshot.sources[i].count;", "total += 0;"],
@@ -1081,7 +1081,7 @@ const controls = [
   ["published package text is bounded", "return text.length > PUBLISHED_PACKAGE_TEXT_MAX ? text.slice(0, PUBLISHED_PACKAGE_TEXT_MAX) : text;", "return text;"],
   ["source errors set warning", "if (source !== null) return { tone: \"warning\", text: ((source.label || source.source) + \" failed\").slice(0, 200), hint: errorText(source.error) };", "if (false) return { tone: \"warning\", text: \"\" };"] ,
   ["a failed source names what to do", "text: ((source.label || source.source) + \" failed\").slice(0, 200), hint: errorText(source.error) };", "text: ((source.label || source.source) + \" failed\").slice(0, 200) };"],
-  ["a stale check names what to do", "text: \"Check is old\", hint:", "text: \"Check is old\", oldHint:"],
+  ["a stale check names what to do", "text: \"Last check is old\", hint:", "text: \"Last check is old\", oldHint:"],
   ["the attention summary reads the short cause", "return check.hint !== undefined ? checkHintRow(check.hint)[2] : String(check.text);", "return String(check.text);"],
   ["stale after twice the interval", "now - snapshot.checkedAt >= 2 * intervalMs", "now - snapshot.checkedAt > 3 * intervalMs"],
   ["a stale snapshot sets no stale timer", "return delay > 0 ? delay : null;", "return Math.max(0, delay);"],

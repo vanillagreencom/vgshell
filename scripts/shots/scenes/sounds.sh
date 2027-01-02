@@ -24,7 +24,8 @@ sounds_row() { ipc smoke readMatchingDescendant window vgs.sounds FormRow label 
 sounds_picker_open() { ipc smoke readMatchingDescendant window vgs.sounds Select currentText "$1" listOpen; }
 
 scene_sounds() { # MODE
-  local user="$home/.config/vgshell/shell.json" saved="$sandbox/shell-before-sounds-shot.json" id box px py voice_found enabled
+  local user="$home/.config/vgshell/shell.json" saved="$sandbox/shell-before-sounds-shot.json" id box px py voice_found enabled jarvis_sound="Feedback sounds"
+  ! tree_has shell/plugins/vgs.jarvis/manifest.json '"feedback": { "label": "Sounds"' || jarvis_sound=Sounds
   voice_found="$(plugin_enabled vgs.voice)" || voice_found=unread
   cp -- "$user" "$saved"
   for id in vgs.system vgs.motion vgs.windows vgs.glass vgs.ui vgs.fonts vgs.sounds; do
@@ -56,7 +57,7 @@ scene_sounds() { # MODE
   close_notices
   expect "System → Sounds summons" ok ipc shell summon window vgs.system '{"pane":"vgs.sounds"}'
   expect_poll "System → Sounds is shown" '["vgs.sounds"]' window_panes
-  expect_poll "the section lists Jarvis's own sound" 1 sounds_row "Feedback sounds" chosen
+  expect_poll "the section lists Jarvis's own sound" 1 sounds_row "$jarvis_sound" chosen
   expect_poll "the section lists the notification sound, off" 0 sounds_row "New notification" chosen
   expect_poll "the section lists voxtype's dictation tones" 1 sounds_row "Dictation sounds" chosen
   expect "the System window's root takes the focus for the Sounds list" focused ipc smoke invokeInstance window vgs.system focusInstance ""
@@ -83,7 +84,7 @@ with open(path + ".tmp", "w") as out:
 os.replace(path + ".tmp", path)
 PY
   expect "the configuration reloads with Jarvis's tones off" ok ipc shell reloadConfig
-  expect_poll "the Feedback sounds row shows Off" 0 sounds_row "Feedback sounds" chosen
+  expect_poll "the $jarvis_sound row shows Off" 0 sounds_row "$jarvis_sound" chosen
   expect_poll "the New notification row shows Chime" 1 sounds_row "New notification" chosen
   expect "the System window's root takes the focus for the off event" focused ipc smoke invokeInstance window vgs.system focusInstance ""
   take "sounds-$1-off"

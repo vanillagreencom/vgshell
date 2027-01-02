@@ -28,11 +28,11 @@ esac
 # The recording's length, inside setup-local's bounds of 5 to 15 s.
 seconds=10
 declined() {
-  vgs_tui_cancelled "Nothing was downloaded or stored."
+  vgs_tui_cancelled "Nothing was downloaded or saved."
   exit 130
 }
-vgs_tui_header "Set up cloned voice" \
-  "Jarvis will speak in a voice recorded on this computer, with Chatterbox Turbo by Resemble AI. The model and the recording stay on this computer." \
+vgs_tui_header "Record a voice" \
+  "Jarvis then speaks in it, with Chatterbox Turbo by Resemble AI. The recording never leaves this computer." \
   "Resemble AI's model card says:" \
   "\"Don't use this model to do bad things. Prompts are sourced from freely available data on the internet.\""
 vgs_tui_confirm "Have you read Resemble AI's text above?" || declined
@@ -41,8 +41,8 @@ vgs_tui_confirm "Is the voice you will record your own, or do you have the speak
 # alone: below the logo and the consent text they would overflow the window
 # and scroll part of the logo off its top.
 vgs_tui_clear
-vgs_tui_header "Set up cloned voice"
-vgs_tui_step "Downloading the model"
+vgs_tui_header "Record a voice"
+vgs_tui_step "Downloading what it needs"
 if ! vgs_tui_split "$log" jarvis-setup python3 -I "$VGS_PLUGIN_DIR/setup-local" clone install; then
   details
   exit 1
@@ -56,9 +56,9 @@ capture() {
   # timeout answers 124 when the bound ends the recording, as it should.
   [[ $status == 0 || $status == 124 ]]
 }
-vgs_tui_step "Recording now: read the text aloud. Recording stops after $seconds seconds."
+vgs_tui_step "Recording. Read the text aloud, for $seconds seconds."
 if ! capture | vgs_tui_split "$log" jarvis-setup python3 -I "$VGS_PLUGIN_DIR/setup-local" clone record; then
   details
   exit 1
 fi
-vgs_tui_success "The cloned voice is ready. Turn on Cloned voice under Local voice on the Jarvis page."
+vgs_tui_success "Your voice is ready. Turn on Own voice in the settings of Jarvis."

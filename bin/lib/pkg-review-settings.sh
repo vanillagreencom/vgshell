@@ -18,7 +18,7 @@ or writes its verdict, unless your options allow or deny that.
 VGS does not limit a command that has no sandbox.'
     local heading='Set agent review before a package installs or updates'
     local purpose='Choose whether to review packages, which AI agent to use, and an optional command.'
-    local rules='Review with an agent uses the agent and command below without asking again.
+    local rules='Review uses the agent and command below without asking again.
 Automatic asks before AUR installs and updates.
 Install without review also skips the paru review questions.
 A custom AUR command that cannot run the review asks before continuing.'
@@ -31,7 +31,7 @@ A custom AUR command that cannot run the review asks before continuing.'
         summary="$(node -e '
             const s=JSON.parse(process.argv[1]),[state,shown]=process.argv[3].split("\t");
             const agents=new Map(process.argv[2].split("\n").filter(Boolean).map(line=>{const [id,label,state]=line.split("\t");return [id,{label,state}];}));
-            const first=Object.hasOwn(s,"enabled")?(s.enabled?"Review with an agent":"Install without review"):"Automatic (review when an agent is available)";
+            const first=Object.hasOwn(s,"enabled")?(s.enabled?"Review":"Install without review"):"Automatic (review when an agent is available)";
             const agent=agents.get(s.agent);
             const named=!s.agent?"Automatic (use the first available agent)":agent?agent.label+(agent.state==="found"?"":" (not installed)"):s.agent;
             const account=state==="chosen"?shown:state==="missing"?shown+" (not found)":"Automatic (the agent\u0027s own account)";
@@ -44,10 +44,10 @@ A custom AUR command that cannot run the review asks before continuing.'
         row="$(vgs_pkg_review_choose 'Change package review choices' -- 'Before installing' 'AI agent' 'Account' 'Review command' 'Save' 'Cancel')" || return 130
         case $row in
             'Before installing')
-                value="$(vgs_pkg_review_choose 'Before installing or updating a package' -- 'Automatic (review when an agent is available)' 'Review with an agent' 'Install without review' 'Back')" || continue
+                value="$(vgs_pkg_review_choose 'Before installing or updating a package' -- 'Automatic (review when an agent is available)' 'Review' 'Install without review' 'Back')" || continue
                 [[ $value != Back ]] || continue
                 case $value in
-                    'Review with an agent') value=true ;;
+                    'Review') value=true ;;
                     'Install without review') value=false ;;
                     *) value=null ;;
                 esac
@@ -96,7 +96,7 @@ A custom AUR command that cannot run the review asks before continuing.'
                     vgs_pkg_review_command 'Review command' "${words[@]}"
                 fi
                 if failure="$("$owner" review-settings-write "$snapshot" "$choices" 2>&1 >/dev/null)"; then
-                    vgs_tui_success 'Package review settings saved.' >&2
+                    vgs_tui_success 'AI review settings saved.' >&2
                     return 0
                 fi
                 vgs_tui_error 'VGS could not save the settings. Your choices are still open.'
@@ -106,7 +106,7 @@ A custom AUR command that cannot run the review asks before continuing.'
                 if [[ $failure == 'vgshell: refused: '*$'\n'* ]]; then
                     vgs_tui_text "${failure#*$'\n'}" >&2
                 fi
-                vgs_pkg_review_choose 'Keep your choices' -- 'Return to editor' >/dev/null || return 130
+                vgs_pkg_review_choose 'You keep your choices.' -- 'Back' >/dev/null || return 130
                 ;;
             *) return 130 ;;
         esac

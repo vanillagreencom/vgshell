@@ -54,7 +54,7 @@ import "Steps.js" as Steps
 // through its `surfaces` capability once the prompt is answered. A close
 // through Hyprland asks nothing: the window is gone, and its edits with it.
 //
-// Remove my line on a Keys row asks first, over a scrim: the confirmation
+// Remove the Hyprland shortcut on a Keys row asks first, over a scrim: the confirmation
 // says which line of which file goes, that Hyprland reloads and that Undo
 // puts it back. Remove line runs it; Cancel, Escape and a press on the
 // scrim keep the line. Either answer returns the keyboard to the row.
@@ -660,7 +660,7 @@ FocusScope {
         visible: root.pending !== null || root.removal !== null || root.question !== null
         availableHeight: root.height
         title: removing ? "Remove your Hyprland shortcut?" : asking ? root.question.title : "Save your changes?"
-        message: removing && asked !== null ? "VGS deletes line " + asked.row.line + " of " + asked.row.place + " and reloads Hyprland, so " + asked.field.bind.key + " runs only " + asked.field.label + ". Undo puts the line back."
+        message: removing && asked !== null ? "VGS deletes line " + asked.row.line + " of " + asked.row.place + ". After that, " + asked.field.bind.key + " only does this: " + asked.field.label + ". You can undo this until you leave the page."
             : asking ? root.question.message
             : root.current === null ? "" : root.current.name + " has unsaved changes."
         actions: removing ? [

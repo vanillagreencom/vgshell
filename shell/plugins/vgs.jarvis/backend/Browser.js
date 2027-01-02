@@ -81,7 +81,7 @@ function roots(environment) {
 function status(environment) {
     let installed;
     try { installed = version(environment); }
-    catch (error) { return { tone: "warning", text: error.message.includes("version-floor") ? "Browser tools need an update" : "Browser tools unavailable", action: true }; }
+    catch (error) { return { tone: "warning", text: error.message.includes("version-floor") ? "The browser of Jarvis needs an update" : "Browser tools unavailable", action: true }; }
     return installedStatus(environment, installed);
 }
 function installedStatus(environment, installed) {
@@ -90,9 +90,9 @@ function installedStatus(environment, installed) {
         if (bytes.length > 1024) throw new Error("marker-size");
         const marker = JSON.parse(bytes);
         if (marker.version !== installed) throw new Error("marker-version");
-        return { tone: "ok", text: "Private browser ready", action: false };
+        return { tone: "ok", text: "Ready", action: false };
     } catch (error) {
-        return { tone: "warning", text: "Browser needs setup", action: true };
+        return { tone: "warning", text: "Not set up", action: true };
     }
 }
 

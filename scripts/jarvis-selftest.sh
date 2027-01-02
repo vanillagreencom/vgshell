@@ -1382,7 +1382,7 @@ import json,sys
 a=json.load(sys.stdin)["status"]["detail"]["state"]["approval"]
 if a["kind"] == "held" and a["purpose"] == "release" and a["shownAt"] is not None:
     print(a["text"])')" || stopped approval-unread
-  [[ $question == "Send screen content to Claude Code?" ]] || stopped unexpected-question
+  [[ $question == "Let Claude Code get screen content until this conversation ends?" ]] || stopped unexpected-question
   printf '%s. %s\n' "$repair" "$question"
   if [[ $repair == fault ]]; then
     # A held approval reopens capture for the answer (Session.captureWanted).

@@ -41,7 +41,7 @@ Column {
         return keyed;
     }
     readonly property string emptyText: query.trim() !== "" ? "Nothing matches your search"
-        : ({ all: "Nothing in history yet", conversation: "No conversations yet", task: "No coding tasks", problem: "No recent failures" })[kind]
+        : ({ all: "Nothing in history yet", conversation: "No conversations yet", task: "No coding tasks", problem: "No problems" })[kind]
 
     function when(at) {
         return Timestamp.text(at, Time.now.getTime());
@@ -49,7 +49,7 @@ Column {
 
     function taskState(row) {
         const words = { starting: "Starting", working: "Working", waiting: "Waiting for you",
-            "reported-ok": "Done as reported", failed: "Failed", "reported-failed": "Failed",
+            "reported-ok": "Done", failed: "Failed", "reported-failed": "Failed",
             stopped: "Stopped", lost: "Lost", exited: "Stopped", noisy: "Task record unreadable" };
         return words[row.state];
     }
@@ -68,7 +68,7 @@ Column {
         const waits = ready ? "" : "Wait for Jarvis to be ready.";
         const actions = [];
         if (row.endedAt === null)
-            actions.push({ id: "open", label: "Open", disabledReason: waits || (row.state === "starting" ? "Wait for the task's terminal to start." : "") });
+            actions.push({ id: "open", label: "Open", disabledReason: waits || (row.state === "starting" ? "The task is still starting." : "") });
         if (["starting", "working", "waiting"].includes(row.state)) actions.push({ id: "stop", label: "Stop", disabledReason: waits });
         return actions;
     }

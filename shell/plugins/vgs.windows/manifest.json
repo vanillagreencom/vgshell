@@ -32,7 +32,7 @@
       {"value": "hyprland", "label": "My Hyprland config"},
       {"value": "custom", "label": "Custom"}
     ]},
-    "shadowEnabled": {"type": "boolean", "label": "Enable shadows", "group": "Shadows", "page": "vgs.windows", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowEnabled": {"type": "boolean", "label": "Shadows", "group": "Shadows", "page": "vgs.windows", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
     "shadowTiled": {"type": "boolean", "label": "Tiled windows", "group": "Shadows", "page": "vgs.windows", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
     "shadowFloating": {"type": "boolean", "label": "Floating windows", "group": "Shadows", "page": "vgs.windows", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
     "shadowRange": {"type": "number", "label": "Size (px)", "group": "Shadows", "page": "vgs.windows", "min": 0, "max": 100, "step": 1, "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},

@@ -901,7 +901,7 @@ cp -- "$usage_dir/Panel.qml.original" "$usage_panel_qml"
 # for the gateway's credits, so each check sends it the stored key, which
 # the endpoint logs as a hash. With no key, Settings draws the key's line with
 # Add key, whose masked field stores what was typed; the stored key's line
-# reads Present with Replace, whose field stores another key over the
+# reads Found with Replace, whose field stores another key over the
 # first, and Remove, which clears it. Details draws no key line, and
 # neither typed key enters an argv, a status record, a manager row, a reply
 # or the log.
@@ -948,7 +948,7 @@ import json, re, sys
 entry = json.load(open(sys.argv[1]))["status"]["gatewayKey"]
 hint = re.search(r'^var GATEWAY_KEY_HINT = "([^"]*)";$', open(sys.argv[2]).read(), re.M).group(1)
 if sys.argv[4] == "details":
-    steps = {"absent": ["Add key"], "present": ["Present", "Replace"]}
+    steps = {"absent": ["Add key"], "present": ["Found", "Replace"]}
     print(json.dumps([entry["label"], entry["hint"], "AI Gateway"] + steps[sys.argv[3]] + [hint]))
 else:
     steps = {"absent": ["Add key"], "present": ["Saved", "Replace"]}

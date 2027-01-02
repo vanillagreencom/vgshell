@@ -629,7 +629,7 @@ FocusScope {
     ConfirmFlow {
         action: root.confirmAction
         subject: root.confirmAction === "remove" ? "Remove " + root.confirmName + "?" : "Clear history for " + root.confirmName + "?"
-        message: root.confirmAction === "remove" ? "Its saved output is deleted too." : "All finished runs and their output are deleted. A run that is going on stays."
+        message: root.confirmAction === "remove" ? "Its history and saved output are deleted too. You cannot undo this." : "All finished runs and their output are deleted. You cannot undo this. A run that has not finished stays."
         onRejected: root.confirmAction = ""
         onAccepted: root.acceptConfirm()
     }

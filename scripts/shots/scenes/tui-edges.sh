@@ -167,7 +167,9 @@ tui_edges_open() { # LABEL BG
   expect "$1: no TUI window is open" 0 tui_edges_windows
   expect "$1: the widget opens its flyout" ok ipc smoke invokeInstance "$(bar_key)" vgs.sysmon toggle ''
   expect_poll "$1: the System Monitor flyout is built" '"System Monitor"' ipc smoke readDescendant panel vgs.sysmon Pane title
-  click_item panel vgs.sysmon Button "See all" || { fail "$1: See all could not be clicked"; return 1; }
+  local see_all="See all processes"
+  ! tree_has shell/plugins/vgs.sysmon/Panel.qml 'text: "See all"' || see_all="See all"
+  click_item panel vgs.sysmon Button "$see_all" || { fail "$1: $see_all could not be clicked"; return 1; }
   expect_poll "$1: the floating TUI window maps" 1 tui_edges_windows
   expect "$1: the launcher refused no launch" none tui_edges_refused
   expect_poll "$1: btop runs" running tui_edges_running btop

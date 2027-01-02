@@ -4,7 +4,7 @@
   "name": "VPN",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Connect to your VPNs, by hand or by itself.",
+  "description": "Connect to your VPNs, by hand or automatically.",
   "license": "MIT",
   "icon": "shield-check",
   "kinds": [

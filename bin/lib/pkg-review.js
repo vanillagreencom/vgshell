@@ -1275,7 +1275,7 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
             const flagged = [...concerns.keys()];
             answer = await ui("flagged", flagged.join(", "), [...concerns.values()].map(sentences => sentences.join(" ")).join("\n"));
             if (answer.cancelled) return cancelled(run, answer.status);
-            if (answer.value === "Stop") return outcome(run, { kind: "skipped", sentence: STOPPED });
+            if (answer.value === "Install no AUR packages") return outcome(run, { kind: "skipped", sentence: STOPPED });
             if (answer.value === "Skip " + flagged.join(", ")) {
                 const dependents = skipDependents(bases, flagged);
                 skipped = skipNeeded(bases, dependents, namedPackages(run));

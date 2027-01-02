@@ -17,8 +17,8 @@ if ! log="$(vgshell log --tail 20000)"; then
 fi
 lines="$(grep -a -F 'jarvis' <<<"$log" | tail -n 200)" || lines=""
 if [[ -z $lines ]]; then
-  vgs_tui_text "Jarvis wrote no lines to the VGS log."
+  vgs_tui_text "There is nothing from Jarvis in the log."
   exit 0
 fi
-vgs_tui_text "Recent Jarvis log entries"
+vgs_tui_text "The newest lines of Jarvis"
 printf '%s\n' "$lines"

@@ -26,7 +26,7 @@ if [[ ${#missing[@]} -gt 0 ]]; then
     "Install the missing tools on the Jarvis page, then try again." || exit
 fi
 unreadable() {
-  vgs_tui_header "Set up local voice" "No microphone, speaker or system settings are opened."
+  vgs_tui_header "Set up the voice" "Jarvis does not listen during this."
   vgs_tui_refuse "$log" 1 "jarvis-setup: $1" "Jarvis could not read the local voice models for this computer." \
     "Close this window and try again." || exit
 }
@@ -47,12 +47,12 @@ fi
 # its size as the page's Local voice list does.
 plan="$(vgs_tui_logged "$log" python3 -I "$VGS_PLUGIN_DIR/setup-local" plan ${tier:+"$tier"})" || unreadable plan=failed
 { IFS= read -r download; IFS= read -r question || question=""; } <<<"$plan"
-vgs_tui_header "Set up local voice" "$download" "No microphone, speaker or system settings are opened."
+vgs_tui_header "Set up the voice" "$download" "Jarvis does not listen during this."
 if [[ -n $question ]] && ! vgs_tui_confirm "$question"; then
   printf 'Nothing was downloaded.\n'
   exit 130
 fi
-vgs_tui_step "Setting up local voice"
+vgs_tui_step "Setting up the voice"
 # The split takes setup-local's stderr too: its keyed lines go to the log,
 # and its plain lines, curl's progress among them, reach the screen. Each
 # failure printed its own plain line; the window adds the log.

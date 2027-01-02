@@ -83,7 +83,7 @@ Item {
                 return root.shell.tui.run("model");
             });
             if (actions !== "ok") console.error("voice: " + actions);
-            shell.shortcut.register("talk", "Dictate while held", () => {
+            shell.shortcut.register("talk", "Hold a key to dictate", () => {
                 const answer = root.start();
                 root.talkRecording = answer === "ok";
                 return answer;

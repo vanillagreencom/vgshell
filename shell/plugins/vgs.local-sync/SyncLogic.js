@@ -729,7 +729,7 @@ var STATE_TEXT = {
 };
 
 function unavailableText(engine) {
-    return engine === "unison" ? "Two-way copy is not available on this computer" : "Copying is not available on this computer";
+    return engine === "unison" ? "To run this job, install Unison" : "To run this job, install rsync";
 }
 
 // The sentence that says a continuous job cannot confirm a copy's end.
@@ -793,8 +793,8 @@ function details(job, facts, copying, seen, now, when) {
         { label: "Job name in systemd", value: job.unit, tone: "neutral" },
         { label: "Description", value: job.description, tone: "neutral" },
         { label: "Copies with", value: job.engine + " · " + how, tone: "neutral" },
-        { label: "From", value: job.from === "" ? "Not readable from the job" : job.from, tone: "neutral" },
-        { label: "To", value: job.to === "" ? "Not readable from the job" : job.to, tone: "neutral" },
+        { label: "From", value: job.from === "" ? "Folder not known" : job.from, tone: "neutral" },
+        { label: "To", value: job.to === "" ? "Folder not known" : job.to, tone: "neutral" },
         { label: "State", value: c.stateText, tone: c.tone },
         { label: "Last attempt", value: c.tried > 0 ? when(c.tried, now) : "Not known", tone: "neutral" },
         { label: "Last sync", value: c.good > 0 ? when(c.good, now) : "Not known", tone: "neutral" },
@@ -882,8 +882,8 @@ function agentFacts(job, facts) {
 function removal(job) {
     return {
         title: "Remove " + job.name + "?",
-        text: "It stops and does not start again. Your folders and its settings file stay.",
-        action: "Stop and turn off"
+        text: "The job stops now and does not start again. Your folders and the settings file of the job stay.",
+        action: "Remove"
     };
 }
 

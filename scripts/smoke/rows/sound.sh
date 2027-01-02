@@ -36,7 +36,7 @@
 # - XF86AudioMicMute and SUPER+M each muting and unmuting the same default
 #   source, with a service copy that misroutes SUPER+M to output mute
 #   failing that same microphone check;
-# - the Settings Keys row offering Use my binding for XF86AudioMicMute,
+# - the Settings Keys row offering Keep the Hyprland shortcut for XF86AudioMicMute,
 #   which a user bind holds, and its click unbinding the shortcut so the
 #   user's bind takes the key;
 # - with the filter chain as the default, System's Sound deep link, once
@@ -58,7 +58,7 @@
 # of the plugin whose widget's middle click runs wpctl, whose service runs
 # no pactl after an output choice, whose Audio resolves no DSP sink, caps
 # a step at 100%, builds its app rows once per snapshot, and whose display
-# ignores the focused output; a Settings copy whose Use my binding sends
+# ignores the focused output; a Settings copy whose Keep the Hyprland shortcut sends
 # the key in effect; and a tree copy whose runner leaves out the PipeWire
 # reconnect variable.
 #
@@ -102,8 +102,8 @@ snd_audio() { devices_audio | py_reply 'import json,sys; d=json.load(sys.stdin);
 snd_volume() { devices_audio | py_reply 'import json,sys; n=json.load(sys.stdin)["nodes"].get(sys.argv[1]); print(round(n[0] * 100) if n else "absent")' "$1"; }
 snd_muted() { snd_audio "[\"nodes\"][\"$1\"][1]"; }
 snd_widget() { ipc smoke readInstance "$(bar_key)" vgs.sound "$1"; }
-# The Settings page's actions that draw Use my binding.
-snd_use_mine() { ipc smoke itemTexts window vgs.settings RowAction | py_reply 'import json,sys; print(sum("Use my binding" in texts for texts in json.load(sys.stdin)))'; }
+# The Settings page's actions that draw Keep the Hyprland shortcut.
+snd_use_mine() { ipc smoke itemTexts window vgs.settings RowAction | py_reply 'import json,sys; print(sum("Keep the Hyprland shortcut" in texts for texts in json.load(sys.stdin)))'; }
 snd_status() { ipc smoke statusValues vgs.sound | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin).get("streams"), sort_keys=True))'; }
 snd_binds() { hypr -j binds | py_reply 'import json,sys; print(json.dumps(sorted([b["key"], b["description"]] for b in json.load(sys.stdin) if b["description"].startswith("vgs.sound:") and b.get("submap", "") in ("", "default"))))'; }
 # Stream-move controls exclude metadata-owner calls. The offset counts all calls.
@@ -758,12 +758,12 @@ snd_row_set volumeStep -
 expect "the configuration reloads with the 5% step" ok ipc shell reloadConfig
 expect_poll "the service reads the 5% step again" 5 ipc smoke readInstance service vgs.sound step
 
-# Use my binding: the user's own bind holds XF86AudioMicMute.
+# Keep the Hyprland shortcut: the user's own bind holds XF86AudioMicMute.
 settings_page_open vgs.sound
 expect_poll "the microphone mute key names the user's bind" "$snd_user_hint" key_field vgs.sound mic-mute conflict
-expect "only the key a user bind holds offers Use my binding" 1 snd_use_mine
-settings_press --type RowAction "Use my binding" || fail "the click on Use my binding failed"
-expect_poll "Use my binding unbinds the microphone mute shortcut" null snd_key mic-mute
+expect "only the key a user bind holds offers Keep the Hyprland shortcut" 1 snd_use_mine
+settings_press --type RowAction "Keep the Hyprland shortcut" || fail "the click on Keep the Hyprland shortcut failed"
+expect_poll "Keep the Hyprland shortcut unbinds the microphone mute shortcut" null snd_key mic-mute
 expect_poll "the Hyprland layer no longer binds XF86AudioMicMute" \
   '[["M", "vgs.sound:mic-mute-alt"], ["XF86AUDIOLOWERVOLUME", "vgs.sound:volume-down"], ["XF86AUDIOMUTE", "vgs.sound:mute"], ["XF86AUDIORAISEVOLUME", "vgs.sound:volume-up"]]' snd_binds
 rm -f -- "$sandbox/sound-user-mic"
@@ -772,7 +772,7 @@ expect_poll "the user's bind takes XF86AudioMicMute" 1 snd_marker "$sandbox/soun
 expect "the microphone stays unmuted" false snd_muted vgs-smoke-microphone
 settings_page_close vgs.sound
 
-# Control: a Settings copy whose Use my binding sends the key in effect
+# Control: a Settings copy whose Keep the Hyprland shortcut sends the key in effect
 # leaves the shortcut bound. Its write lands in the user file, so the
 # reading follows the press.
 snd_row_set keys -
@@ -784,13 +784,13 @@ expected_errors+=('plugins: hidden by a higher-precedence plugin with the same i
 rescan "rescan picks the Settings copy"
 settings_page_open vgs.sound
 expect_poll "control: the copy's microphone mute key names the user's bind" "$snd_user_hint" key_field vgs.sound mic-mute conflict
-expect_poll "control: the copy offers Use my binding too" 1 snd_use_mine
+expect_poll "control: the copy offers Keep the Hyprland shortcut too" 1 snd_use_mine
 # The window mapped where the last press was, so the pointer moves before
 # it presses.
 rest_pointer || fail "control: resting the pointer failed"
-settings_press --type RowAction "Use my binding" || fail "control: the click on the copy's Use my binding failed"
-expect_poll "control: the copy's Use my binding writes the key in effect" '"XF86AUDIOMICMUTE"' snd_key mic-mute
-expect_poll "control: a Use my binding that sends the key in effect leaves the shortcut bound" stayed snd_stays "$snd_all_binds" snd_binds
+settings_press --type RowAction "Keep the Hyprland shortcut" || fail "control: the click on the copy's Keep the Hyprland shortcut failed"
+expect_poll "control: the copy's Keep the Hyprland shortcut writes the key in effect" '"XF86AUDIOMICMUTE"' snd_key mic-mute
+expect_poll "control: a Keep the Hyprland shortcut that sends the key in effect leaves the shortcut bound" stayed snd_stays "$snd_all_binds" snd_binds
 settings_page_close vgs.sound
 snd_release_settings_control
 rescan "rescan drops the Settings copy"

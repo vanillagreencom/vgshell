@@ -1411,7 +1411,7 @@ function checkStale(check, rows, action) {
 // install }: its value, the error line for a leak or a reading that
 // failed, and for a command not installed a hint whose LINK words offer
 // INSTALL (Field `hintLink`).
-var PUBLIC_INFO = "VGS asks " + INSIGHTS_HOST + " which address websites see. It asks only when you connect here or choose Check.";
+var PUBLIC_INFO = "VGS asks " + INSIGHTS_HOST + ", a NordVPN server, which address websites see. It asks each time VGS connects a VPN, and when you choose Check.";
 var CHECK_REASONS = {
     link: "VGS could not read the VPN's network interface",
     inactive: "The VPN is not connected",

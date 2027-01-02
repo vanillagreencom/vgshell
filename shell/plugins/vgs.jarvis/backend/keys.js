@@ -1,6 +1,6 @@
 // Only add-key, remove-key and presence are public CLI verbs. A key never
 // reaches stdout. add-key new|replace PROVIDER ACCOUNT reads the key from
-// its stdin, the pipe the Providers and keys editor's save writes
+// its stdin, the pipe the Accounts and keys editor's save writes
 // (KeyEditor.qml), to its end, with one trailing line feed dropped: `new`
 // for an Add, which refuses a key the list holds, and `replace` for an
 // Edit (Secrets.addKey); remove-key PROVIDER ACCOUNT

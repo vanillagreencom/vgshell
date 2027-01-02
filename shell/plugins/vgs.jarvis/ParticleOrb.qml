@@ -8,7 +8,7 @@ import "Appearance.js" as Appearance
 // surface, screen, phase and style.
 //
 // A style is one shader, shaders/<style>.frag, and one option of the
-// manifest's Orb style setting, whose value names that shader; every style
+// manifest's Orb shape setting, whose value names that shader; every style
 // takes the same uniforms (shaders/orb.glsl), so a new style needs no
 // change here. A changed style draws from the next frame.
 //
@@ -28,7 +28,7 @@ Item {
 
     // A key of the look's `state` group.
     property string phase: "idle"
-    // An option of the manifest's Orb style setting, the name of its
+    // An option of the manifest's Orb shape setting, the name of its
     // shader; an orb handed none draws nothing.
     required property string style
     property real capture: 0

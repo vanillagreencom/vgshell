@@ -9,14 +9,15 @@ scene_package-review-failed_ships() { [[ -f $tree/bin/lib/pkg-review.sh ]]; }
 #   accounts    a review that failed, with other signed-in Claude accounts
 #   signed-out  Codex signed out, with no other account signed in
 scene_package-review-failed() { # MODE
-  local mode="$1" world="$sandbox/package-review-failed-$1" gum_bin view
+  local mode="$1" world="$sandbox/package-review-failed-$1" gum_bin view offer='Should an AI check them first?'
+  ! tree_has bin/lib/pkg-review.sh 'Review before installation?' || offer='Review before installation?'
   gum_bin="$(command -v gum)" || { fail "package-review-failed: gum is missing"; return 1; }
   terminal_world_style "$world" || { fail "the package review terminal colours could not be rendered"; return 1; }
   # Answers the review offer. The next question is the one the shot waits for.
-  cat >"$world/gum" <<'REVIEWGUM' || return 1
-#!/usr/bin/env bash
+  printf '#!/usr/bin/env bash\noffer=%q\n' "$offer" >"$world/gum" || return 1
+  cat >>"$world/gum" <<'REVIEWGUM' || return 1
 if [[ ${1:-} == choose ]]; then
-  if [[ $* == *'Review before installation?'* ]]; then echo Review; exit 0; fi
+  if [[ $* == *"$offer"* ]]; then echo Review; exit 0; fi
   : >"$TERMINAL_SHOT_READY"
 fi
 exec "$REVIEW_GUM" "$@"

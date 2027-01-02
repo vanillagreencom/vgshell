@@ -59,7 +59,7 @@ Item {
         { text: "Area", icon: "scan", action: "record" },
         { text: "Window", icon: "app-window", action: "record-window" },
         { text: "Display", icon: "monitor", action: "record-display" },
-        { text: "Picker", icon: "screen-share", action: "record-portal" }
+        { text: "Ask me", icon: "screen-share", action: "record-portal" }
     ]
     readonly property var currentTargets: mode === "Screenshot" ? screenshotTargets : mode === "Record" ? recordTargets : []
     readonly property int currentTargetIndex: mode === "Record" ? recordTargetIndex : screenshotTargetIndex

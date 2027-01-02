@@ -27,7 +27,7 @@ function literal(source, pattern, label) {
 const gate = lib(path.join(repo, "shell/plugins/vgs.jarvis/SetupGate.js"));
 const session = lib(path.join(repo, "shell/plugins/vgs.jarvis/Session.js"));
 const service = fs.readFileSync(path.join(repo, "shell/plugins/vgs.jarvis/Service.qml"), "utf8");
-const readyText = literal(service, /publish\("info", message\.daemon === "locked" \? "Jarvis is locked; microphone is off" : "([^"]+)"\)/, "ready literal");
+const readyText = literal(service, /publish\("info", message\.daemon === "locked" \? "[^"]+" : "([^"]+)"\)/, "ready literal");
 const audioReady = literal(service, /StatusPublication\.write\(shell\.status, "audio", \{ tone: "ok", text: "([^"]+)" \}\)/, "audio literal");
 const rows = [["audio", { tone: "ok", text: audioReady }]];
 function detail(gate) {

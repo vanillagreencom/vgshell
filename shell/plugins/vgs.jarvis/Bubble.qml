@@ -9,7 +9,7 @@ import "AccountProviders.js" as Providers
 
 // Jarvis's overlay on the focused screen: the orb in the style the Orb
 // style setting names and the look of the Session's phase, at the place
-// the Orb place setting names, bottom middle or top middle, and one card
+// the Orb position setting names, bottom middle or top middle, and one card
 // of text on the orb's free side, above it at the bottom and below it at
 // the top. The orb's centre follows only the layer's size, the setting and
 // the open's move. A screen.show mark can use the other place to clear
@@ -46,10 +46,10 @@ Item {
     property var service: null
     readonly property var look: Theme.appearance(Appearance.TOKENS, Appearance.LIGHT, { surface: "jarvis", clear: Appearance.CLEAR })
     readonly property var host: QsWindow.window
-    // The Orb style setting, the name of the orb's shader; "" before the
+    // The Orb shape setting, the name of the orb's shader; "" before the
     // service has a shell, when the overlay is not shown.
     readonly property string orbStyle: service === null || service.shell === null ? "" : service.shell.settings.orbStyle
-    // The Orb place setting: the top middle, or the bottom middle, the
+    // The Orb position setting: the top middle, or the bottom middle, the
     // manifest's default. A close keeps the place it drew in.
     readonly property bool configuredTop: service !== null && service.shell !== null && service.shell.settings.orbPlace === "top"
     readonly property bool atTop: retainedPlacement !== null ? retainedPlacement.top

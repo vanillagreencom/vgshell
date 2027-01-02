@@ -4,7 +4,7 @@
 // Keys.qml, KeyEditor.qml and their tests.
 
 /**
- * The search's own row on the Apps and local models list, or null for a
+ * The search's own row on the AI apps and models on this computer list, or null for a
  * whole search: OUTCOME { kind: "found", partial } with partial "",
  * "entry-limit", "parent-unreadable" or "account-limit", or { kind:
  * "failed", reason }, reason the reader's safe failure key
@@ -13,14 +13,14 @@
  * failed check. No row counts what the search found.
  */
 function searchRow(outcome) {
-    var row = function (tone, text, secondary) { return { id: "search", label: text, secondary: secondary, state: { tone: tone, text: tone === "danger" ? "Not checked" : "Some may be missing" } }; };
+    var row = function (tone, text, secondary) { return { id: "search", label: text, secondary: secondary, state: { tone: tone, text: tone === "danger" ? "Not checked" : "This list may not be complete" } }; };
     if (outcome.kind === "found") {
         if (outcome.partial === "") return null;
-        if (outcome.partial === "entry-limit") return row("warning", "Search stopped at 10,000 folder entries",
-            "Jarvis reads at most 10,000 entries in a folder, so large folders do not slow the search. Add a missed folder with Find apps and local models.");
-        if (outcome.partial === "parent-unreadable") return row("warning", "Some of your folders could not be read", "Add a missed folder with Find apps and local models.");
-        if (outcome.partial === "account-limit") return row("warning", "Jarvis shows up to 32 apps, keys and local models",
-            "The limit keeps the lists easy to use. Remove one you do not use before you add another.");
+        if (outcome.partial === "entry-limit") return row("warning", "Not every folder was searched",
+            "Jarvis looks at 10,000 files and folders. If an app is missing, add it with Find more.");
+        if (outcome.partial === "parent-unreadable") return row("warning", "Some of your folders could not be read", "Add a missed folder with Find more.");
+        if (outcome.partial === "account-limit") return row("warning", "There are more than 32, so some are not shown",
+            "Remove one that you do not use.");
     }
     var match = outcome.kind === "failed" ? /^jarvis-accounts: ([a-z-]+)=/.exec(outcome.reason) : null;
     var field = match === null ? "" : match[1];
@@ -31,7 +31,7 @@ function searchRow(outcome) {
 }
 
 /**
- * The Apps and local models list (the manifest's `apps`) for APPS, the
+ * The AI apps and models on this computer list (the manifest's `apps`) for APPS, the
  * account reader's signed-in apps, local servers and environment keys,
  * each { id, label, value, state, source, plan, ... } as Accounts.status
  * gives them, then the search's own row (searchRow) for OUTCOME.
@@ -41,7 +41,7 @@ function appRows(apps, outcome) {
         var tone = app.value === "present" ? "ok" : app.value === "signed-out" ? "warning" : app.value === "locked" ? "warning" : "danger";
         var text = app.value === "signed-out" ? "Signed out" : stateLabel(app.state, app.source);
         var secondary = app.update === true ? "Needs Pi 1.1.0 or later"
-            : app.mismatch === true ? "The email does not match the folder name"
+            : app.mismatch === true ? "This folder has the name of another account"
             : app.plan !== "" ? app.plan + " plan" : "";
         var row = { id: app.id, label: app.label, state: { tone: tone, text: text } };
         if (secondary !== "") row.secondary = secondary;
@@ -81,13 +81,13 @@ function checkDate(at) {
 
 /**
  * The status of KEY, one of Accounts.status's `keys`, on its row of
- * Providers and keys: the keyring's state first, then CHECKING, true while
+ * Accounts and keys: the keyring's state first, then CHECKING, true while
  * the user's Check of it runs, then its last Check. Presence is never
  * validity, so a stored key no Check answered reads Not checked yet.
  */
 function keyStatus(key, checking) {
     if (key.presence === "locked") return { tone: "warning", text: "Keyring locked" };
-    if (key.presence === "absent") return { tone: "danger", text: "Missing from the keyring" };
+    if (key.presence === "absent") return { tone: "danger", text: "Not in your keyring any more" };
     if (key.presence === "unsupported") return { tone: "warning", text: "Jarvis cannot use this provider" };
     if (key.presence !== "present") return { tone: "warning", text: "Could not read the keyring" };
     if (checking) return { tone: "info", text: "Checking" };
@@ -104,7 +104,7 @@ function keyStatus(key, checking) {
  * The features that use the key whose account id is ID under SETTINGS,
  * the Jarvis settings: the AI model, each backup model by its place, and
  * the voice while a cloud voice (VOICE, AccountProviders.cloudVoice of the
- * Voice provider, null for Local) names it.
+ * Voice service, null for This computer) names it.
  */
 function usedBy(id, settings, voice) {
     var features = [];
@@ -126,7 +126,7 @@ function featureList(features) {
 }
 
 /**
- * The Providers and keys list (the manifest's `providerKeys`) for KEYS,
+ * The Accounts and keys list (the manifest's `providerKeys`) for KEYS,
  * Accounts.status's stored keys, CHECKING the account id whose Check runs,
  * "" for none, SETTINGS the Jarvis settings and VOICE the cloud voice they
  * name (usedBy). A row reads its name, its provider where the name does
@@ -150,13 +150,13 @@ function keyRows(keys, checking, settings, voice) {
             actions.push("check");
             confirm.check = "Jarvis asks " + company + " for its model list, then sends one short request. It can cost a small amount.";
         }
-        var after = features.length === 0 ? "" : " " + featureList(features) + " then need" + (features.length === 1 ? "s" : "") + " another key.";
+        var after = features.length === 0 ? "" : " After this, " + featureList(features) + " need" + (features.length === 1 ? "s" : "") + " another key.";
         if (key.own && idle) {
             actions.push("remove");
-            confirm.remove = "The key is deleted from your keyring." + after;
+            confirm.remove = "The key is deleted from your keyring. You cannot undo this." + after;
         } else if (idle) {
             actions.push("forget");
-            confirm.forget = "The key stays in the keyring entry another app saved." + after;
+            confirm.forget = "Your keyring keeps it, because another app saved it." + after;
         }
         var row = { id: key.id, label: key.label, secondary: (named ? "" : company + " · ") + uses,
             state: keyStatus(key, checking === key.id), actions: actions, confirm: confirm };
@@ -201,7 +201,7 @@ function stateLabel(state, source) {
     case "found": return source === "cli" ? "Not signed in" : source === "local" ? "Running on this computer" : "Key found";
     case "unchecked": return source === "cli" ? "Found; Verify checks sign-in" : "Could not check";
     case "verifying": return "Checking that it answers";
-    case "verified": return "Answered a test request";
+    case "verified": return "It answers";
     case "locked": return "Keyring locked";
     default: return "Could not check";
     }
@@ -215,9 +215,9 @@ function stateLabel(state, source) {
  * sentence of a longer one ends with one (docs/architecture/design-system.md § Copy).
  */
 function accountHint(account) {
-    var mismatch = account.mismatch === true ? "The email does not match the folder name" : "";
+    var mismatch = account.mismatch === true ? "This folder has the name of another account" : "";
     if (account.value === "signed-out") return mismatch;
-    if (account.update === true) return "Jarvis needs Pi 1.1.0 or later: [update Pi](page:vgs.jarvis/Settings/tool:pi) to use this account";
+    if (account.update === true) return "Your Pi is too old. [Update it](page:vgs.jarvis/Settings/tool:pi).";
     var text = stateLabel(account.state, account.source);
     if (account.state === "signed-in")
         text += account.plan !== "" ? ", " + account.plan + " plan" : "";

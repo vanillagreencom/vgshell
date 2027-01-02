@@ -366,20 +366,20 @@ def plan(value, offers, tier):
     replacement ask, naming the size; the ready tier itself asks nothing."""
     target = tier or offers["pick"]
     if target not in value["tiers"]:
-        return ["Downloads the local voice model you chose and the tools it needs.", ""]
+        return ["Downloads the voice you chose and what it needs.", ""]
     row = value["tiers"][target]
-    named = f"{row['name']} local voice, {size(row['downloadBytes'])}"
+    named = f"{row['name']} voice, {size(row['downloadBytes'])}"
     ready = offers["ready"]
     if ready is not None and ready != target:
-        question = f"{value['tiers'][ready]['name']} is ready. Replace it with {row['name']}, {size(row['downloadBytes'])}?"
+        question = f"{value['tiers'][ready]['name']} is here. Replace it with {row['name']}, {size(row['downloadBytes'])}?"
     elif ready != target:
         question = f"Download the {named}?"
     else:
         question = ""
-    return [f"Downloads the {named}, and the tools it needs.", question]
+    return [f"Downloads the {named}, and what it needs.", question]
 
 
-STOPPING = "Jarvis stops the local voice while it sets up the new model."
+STOPPING = "Jarvis has no voice during the setup."
 
 
 def release(vgshell, ready):
@@ -749,14 +749,14 @@ def install(judge, state, data, tier, reading, progress, update=False):
         value = judge.manifest(HERE / "artifacts.json")
         if tier not in value["tiers"]:
             raise ValueError(f"tier=unknown tier={tier}\n"
-                             "This model is no longer offered. Under Local voice on the Jarvis page, choose another model.")
+                             "This model is no longer offered. Under Local voice model on the Jarvis page, choose another model.")
         artifacts, provider = selected(value, tier)
         # The ready marker proves the tier passed its probe on this machine,
         # and the update probes it again, so an unread GPU stops no update.
         if not update and not runnable(provider, reading):
             raise ValueError(f"gpu=unavailable tier={tier}\n"
                              "This model needs an NVIDIA graphics card, which this computer does not have. "
-                             "Under Local voice on the Jarvis page, choose a model that runs on any computer.")
+                             "Under Local voice model on the Jarvis page, choose a model that runs on any computer.")
         shared_lock = HERE / "requirements-local.lock"
         requirements = HERE / "requirements-local-cpu.lock" if provider == "cpu" else shared_lock
         locks = lock_hashes(judge)
@@ -782,7 +782,7 @@ def install(judge, state, data, tier, reading, progress, update=False):
         # 2.26 GB download measured 4.2 GB on disk after setup. The runtime
         # and models this attempt replaces free their bytes first.
         room(data, 2 * value["tiers"][tier]["downloadBytes"] - stored(*(data / name for name in RUNTIME)),
-             "Free some space, or choose a smaller model under Local voice on the Jarvis page.")
+             "Free some space, or choose a smaller model under Local voice model on the Jarvis page.")
         marker = state / "local-ready.json"
         if update:
             # A killed process cannot report its cause after changing files.
@@ -799,7 +799,7 @@ def install(judge, state, data, tier, reading, progress, update=False):
             python = data / "venv/bin/python"
             progress["stage"] = "runtime"
             print("jarvis-setup: step=runtime", flush=True)
-            print("Preparing the tools for local voice", flush=True)
+            print("Preparing the tools for the voice", flush=True)
             if not update:
                 verified = reuse(judge, value, models, artifacts)
                 remove_runtime(data, ("venv", "requirements-cuda.lock"))
@@ -831,7 +831,7 @@ def install(judge, state, data, tier, reading, progress, update=False):
             ready = identity(judge, tier, data, locks)
             progress["stage"] = "probe"
             print("jarvis-setup: step=probe", flush=True)
-            print("Checking local voice on this computer", flush=True)
+            print("Checking the voice on this computer", flush=True)
             # The owner reads the plain line; the engine's own lines go to the log.
             with log.open("a") as output, tempfile.TemporaryFile(mode="w+") as reading:
                 try:
@@ -839,7 +839,7 @@ def install(judge, state, data, tier, reading, progress, update=False):
                              "probe", tier], data, offline=True, stderr=output, stdout=reading)
                 except ChildFailed:
                     # Only a CUDA tier has a tier that runs on any computer to fall back to.
-                    advice = (" Under Local voice on the Jarvis page, choose a model that runs on any computer."
+                    advice = (" Under Local voice model on the Jarvis page, choose a model that runs on any computer."
                               if provider == "cuda" else "")
                     print(f"jarvis-setup: failed=probe log={log}\n"
                           f"Local voice did not pass its test on this computer. The details are in {shown(log)}." + advice,
@@ -858,8 +858,8 @@ def install(judge, state, data, tier, reading, progress, update=False):
                 remove_runtime(data)
                 kept = stored(data)
                 print(f"jarvis-setup: kept={data} bytes={kept}", file=sys.stderr)
-                print("Removed the local voice models and tools."
-                      + (f" Kept {size(kept)} of downloaded files in {shown(data)}, which the next setup reuses." if kept else ""),
+                print("The voice is deleted."
+                      + (f" {size(kept)} of downloads stay in {shown(data)} for the next setup." if kept else ""),
                       file=sys.stderr)
             raise
         (state / (UPDATE_FAILED if update else FAILED)).unlink(missing_ok=True)
@@ -1016,7 +1016,7 @@ def status(judge, state, data):
         except (ValueError, KeyError, TypeError, OSError, judge.Unavailable):
             if update_failure is not None:
                 return report
-            return {"tone": "warning", "text": "Setup needs verification", "action": True}
+            return {"tone": "warning", "text": "Choose Set up to check it again", "action": True}
 
 
 def ready_tier(judge, state, data):
@@ -1049,8 +1049,8 @@ def require_clone_tier(judge, value, state, data):
     """Refuse clone setup until the verified Local voice tier can host it."""
     if not clone_tier(judge, value, state, data):
         raise Unmet("clone=needs-large-tier\n"
-                         "The cloned voice runs beside the Large local voice model on an NVIDIA graphics card. "
-                         "Set up Large under Local voice on the Jarvis page first.")
+                         "Own voice runs beside the Large local voice model on an NVIDIA graphics card. "
+                         "Set up Large under Local voice model on the Jarvis page first.")
 
 
 def clone_check(judge, state, data):
@@ -1129,14 +1129,14 @@ def clone_install(judge, state, data):
         # The model has no archive to hold twice; the environment and
         # uv's cache take about as much again.
         room(root, 2 * row["downloadBytes"] - stored(*(root / name for name in CLONE_RUNTIME)),
-             "Free some space, then set up the cloned voice again.")
+             "Free some space, then set up Own voice again.")
         (state / CLONE_MARKER).unlink(missing_ok=True)
         try:
             remove_runtime(root, ("venv", "requirements-clone.lock"))
             models = root / "models"
             models.mkdir(mode=0o700, exist_ok=True)
             print("jarvis-setup: step=runtime", flush=True)
-            print("Installing the runtime for the cloned voice.", flush=True)
+            print("Installing the runtime for Own voice.", flush=True)
             command(["uv", "--no-config", "venv", "--managed-python", "--python",
                      value["runtimes"]["sherpa-onnx"]["cudaWheel"]["python"], str(root / "venv")], data)
             command(["uv", "--no-config", "pip", "sync", "--python", str(root / "venv/bin/python"),
@@ -1155,7 +1155,7 @@ def clone_install(judge, state, data):
         except BaseException:
             remove_runtime(root, CLONE_RUNTIME)
             print("jarvis-setup: removed=clone\n"
-                  "Removed the cloned voice's downloads and runtime.", file=sys.stderr)
+                  "Removed the downloads and runtime of Own voice.", file=sys.stderr)
             raise
     print("jarvis-setup: clone=installed", flush=True)
     print("The model is on this computer.", flush=True)
@@ -1170,13 +1170,13 @@ def clone_record(judge, state, data, source):
     if len(pcm) % 2 or not REFERENCE_SECONDS[0] <= seconds <= REFERENCE_SECONDS[1]:
         raise ValueError(f"recording=length seconds={seconds:.2f}\n"
                          f"The recording must last {REFERENCE_SECONDS[0]} to {REFERENCE_SECONDS[1]} seconds. "
-                         "Set up the cloned voice again.")
+                         "Set up Own voice again.")
     samples = array("h", pcm)
     if sys.byteorder != "little":
         samples.byteswap()
     if max(map(abs, samples)) < REFERENCE_PEAK:
         raise ValueError("recording=silent\n"
-                         "The recording holds no sound. Check the microphone, then set up the cloned voice again.")
+                         "The recording holds no sound. Check the microphone, then set up Own voice again.")
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     with exclusive(state / CLONE_LOCK):
         value = judge.manifest(HERE / "artifacts.json")
@@ -1199,7 +1199,7 @@ def clone_record(judge, state, data, source):
                     temporary.unlink(missing_ok=True)
             ready = clone_identity(judge, value, data, reference)
             print("jarvis-setup: step=probe", flush=True)
-            print("Testing the cloned voice on this computer.", flush=True)
+            print("Testing Own voice on this computer.", flush=True)
             log = state / "clone-setup.log"
             python = data / CLONE / "venv/bin/python"
             with log.open("w") as errors, tempfile.TemporaryFile(mode="w+") as reading:
@@ -1208,7 +1208,7 @@ def clone_record(judge, state, data, source):
                             data, offline=True, stderr=errors, stdout=reading)
                 except ChildFailed:
                     print(f"jarvis-setup: failed=clone-probe log={log}\n"
-                          f"The cloned voice did not pass its test on this computer. The details are in {log}.",
+                          f"Own voice did not pass its test on this computer. The details are in {log}.",
                           file=sys.stderr)
                     raise
                 reading.seek(0)
@@ -1279,9 +1279,9 @@ def clone_status(judge, state, data, tier):
             if converted:
                 publish(marker, dict(current, memory=saved["memory"]))
         except (ValueError, KeyError, TypeError, OSError, judge.Unavailable):
-            return report("warning", "Setup needs verification")
+            return report("warning", "Choose Record to check it again")
         if not tier:
-            return report("warning", "Needs the Large model")
+            return report("warning", "Needs the Large voice")
         return report("ok", "Ready")
 
 
@@ -1295,8 +1295,8 @@ def screen_ready(judge, row, target):
 def screen_plan(judge, row, root):
     """The setup window's header line and question; an installed client asks nothing."""
     ready = screen_ready(judge, row, root / row["version"])
-    return ["Skydive, an OpenAI model, can click and type for you while OpenAI sees your screen. Jarvis asks you before each task.",
-            "" if ready else f"Download freefall {row['version']}, the program that connects to Skydive, {size(row['bytes'])}?"]
+    return ["Skydive is an AI of OpenAI that clicks and types for you. OpenAI sees your screen meanwhile. Jarvis asks you before each task.",
+            "" if ready else f"Download the program for Skydive, {size(row['bytes'])}?"]
 
 
 def screen_status(judge, row, state, root):
@@ -1580,8 +1580,8 @@ def model_choices(judge, value, state, data):
         if not any(row["need"] <= room for row in value["localModels"]["models"]):
             raise Unmet("model=no-fit\nNo tested model fits in the available graphics memory.")
         raise Unmet("model=card-busy\nThe graphics card is busy. Close a game or another AI app and try again.")
-    reading = f"{size(free)} free now. Ollama can release {size(held)} more." if held else f"{size(free)} free now."
-    limit = f"Up to {size(room * 2**20)} for a model after other uses and a {size(MODEL_SPARE * 2**20)} reserve."
+    reading = f"{size(free)} of graphics memory is free now. Ollama can free {size(held)} more." if held else f"{size(free)} of graphics memory is free now."
+    limit = f"A model can use up to {size(room * 2**20)}. The rest is for dictation, the voice of Jarvis and your desktop, with {size(MODEL_SPARE * 2**20)} to spare."
     return [reading, limit, *options]
 
 
@@ -1770,23 +1770,23 @@ def model_plan(judge, value, state, data, vgshell, selected):
         action = "restart-loaded"
     facts = [f"{row['name']} runs on this computer."]
     if row["right"] != row["requests"]:
-        facts.append("This model can get a request wrong.")
+        facts.append("It got some test requests wrong, so it can get yours wrong too.")
     memory = f"It needs {size(row['need'] * 2**20)} of graphics memory."
     packages = value["localModels"]["packages"]
     extra = packages["installedBytes"] if action.startswith("install") else 0
     if copy in names or names.get(row["tag"]) == row["version"]:
-        question = f"{row['name']} is already downloaded. Test it now?"
+        question = f"{row['name']} is here already. Test it now?"
         facts.append(memory)
     else:
         question = f"Download {row['name']}?"
         model_room(row, model_folder(owner), extra)
-        facts.append(f"The download is {size(row['bytes'])}. {memory}")
+        facts.append(f"You download {size(row['bytes'])}. {memory}")
     facts.append(f"License: {row['license']}")
     if extra:
-        facts.append(f"Ollama, which runs the model, is also needed: {size(packages['downloadBytes'])} to download, "
+        facts.append(f"It also needs Ollama: {size(packages['downloadBytes'])} to download, "
                      f"{size(extra)} on the disk.")
     cloud = backup_choices(vgshell, state)
-    return [action, question + " Changing the model ends your conversation.", cloud, *facts]
+    return [action, question + " Your conversation with Jarvis ends when the model changes.", cloud, *facts]
 
 
 def owned(state):
@@ -2084,20 +2084,20 @@ def model_removal(state, selected, vgshell):
     copies = model_copies(state)
     if selected not in copies:
         raise Unmet("model=none\nThis model is no longer available. Check again.")
-    question = f"Remove {selected}? This frees up to {size(copies[selected])}."
+    question = f"Delete {selected}? This frees up to {size(copies[selected])}."
     choices = model_settings(vgshell, state)
     active = choices["active"]
     if active and active["ollama"] and active["model"] == selected:
         next_model = next((item for item in choices["backups"]
                            if item["brain"] and not (item["ollama"] and item["model"] == selected)), None)
         if next_model is None:
-            question += " Choose a model under AI model after removal."
+            question += " Jarvis then has no AI model until you choose one under AI model."
         else:
             if not next_model["known"]:
-                question += f" Jarvis Voice will try {next_model['text']}. This account may use the cloud."
+                question += f" Jarvis then tries {next_model['text']}, which may send your requests over the internet."
             else:
-                place = "on this computer" if next_model["local"] else "in the cloud"
-                question += f" Jarvis Voice will use {next_model['text']} {place}."
+                place = "which runs on this computer" if next_model["local"] else "which gets your requests over the internet"
+                question += f" Jarvis then uses {next_model['text']}, {place}."
     return question
 
 
@@ -2132,7 +2132,7 @@ def model_remove(state, selected):
             time.sleep(0.2)
         freed = max(0, shutil.disk_usage(folder).free - before)
     print(f"jarvis-setup: model=removed copies=1 freed={freed}", flush=True)
-    print(f"The local model is removed. This freed {size(freed)}.", flush=True)
+    print(f"The model is deleted. This freed {size(freed)}.", flush=True)
     try:
         empty = not models("/api/tags")
     except (OSError, ValueError, KeyError, TypeError):
@@ -2216,7 +2216,7 @@ def read_model_status(judge, value, state, data):
             return dict(report("warning", "The saved model needs more graphics memory. Choose a smaller model.", "setup"), aside=True)
         if held:
             pending = next((item["name"] for item in rows if copy_name(item) in held or item["tag"] in held), "The local model")
-            return dict(report("warning", f"{pending} is downloaded but still needs a test", "setup"), aside=True)
+            return dict(report("warning", f"{pending} is downloaded, but not tested yet", "setup"), aside=True)
         row = fitting[0]
     except Exposed:
         return report("warning", "Other computers can reach Ollama. Limit access to this computer before setup.")
@@ -2255,7 +2255,7 @@ def main():
         elif args.tier == "remove":
             clone_remove(state)
         elif args.tier == "status":
-            # The Local voice row verifies the tier; this row reads its marker.
+            # The Voice of this computer row verifies the tier; this row reads its marker.
             tier = marked_tier(judge.manifest(HERE / "artifacts.json"), state)
             print(json.dumps(clone_status(judge, state, data, tier)))
         else:

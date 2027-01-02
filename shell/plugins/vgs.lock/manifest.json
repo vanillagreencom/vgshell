@@ -63,7 +63,7 @@
     "allowDelegateUnlock": {
       "type": "boolean",
       "label": "Temporary unlock",
-      "info": "Any app can open the lock without your password, and keep it open for as long as it asks. VGS cannot check that it is Jarvis. If VGS crashes meanwhile, the screen stays open until VGS starts again.",
+      "info": "Any app that you run can unlock the screen without your password, for as long as it keeps asking. If VGS crashes meanwhile, the screen stays unlocked until VGS starts again.",
       "group": "Lock"
     }
   },
@@ -83,7 +83,7 @@
     },
     "temporaryAccess": {
       "type": "state",
-      "label": "Temporary access",
+      "label": "Temporary unlock",
       "info": "The lock key ends it at once. If no app asks again, the screen locks within 60 seconds."
     }
   },
@@ -98,7 +98,7 @@
       {
         "shortcut": "lock",
         "key": "SUPER+DELETE",
-        "info": "Also ends temporary access."
+        "info": "Also ends a temporary unlock."
       }
     ]
   }

@@ -3,7 +3,7 @@
 # The Jarvis page of the entry-lists scenes (entry-lists.sh, whose helpers
 # take its frames): the page at its top, Backup models at two widths and, on
 # a tree whose lists open their entries, with one open, then Providers and
-# keys, Always allowed and Replies. The fixtures are the jarvis-setup scene's.
+# keys, Always allowed and Writing style. The fixtures are the jarvis-setup scene's.
 # The page is longer than any window here, and its frames alternate between
 # its two ends, so no two that follow each other are the same picture.
 
@@ -24,7 +24,7 @@ print(next(c["label"] for c in row["settingChoices"]["fallbacks"][0]["brain"] if
 
 # `answered` once the Jarvis service has published for this opening of its
 # page: it asks the daemon to judge the home again, whose answer writes the
-# Replies over the planted marker, and reads the sign-ins and the chosen
+# Writing style over the planted marker, and reads the sign-ins and the chosen
 # one's models, whose end can write the settings and with them Providers
 # and keys and Always allowed.
 entry_lists_jarvis_answered() {
@@ -93,11 +93,11 @@ entry_lists_jarvis() { # MODE
       entry_lists_publish vgs.jarvis alwaysAllow '[{"id":"stand-in-lights","label":"Turn the desk light on or off","actions":["remove"]},{"id":"stand-in-music","label":"Start or stop the music","actions":["remove"]}]'
       entry_lists_publish vgs.jarvis replyChoices '[{"id":"technical","label":"Technical","state":{"tone":"info","text":"Off"},"actions":["on"]},{"id":"style","label":"Style","state":{"tone":"info","text":"Friendly"},"actions":["concise","fun"]}]'
       entry_lists_top "$shots-wide-jarvis-top" vgs.jarvis
-      entry_lists_shot "$shots-wide-jarvis-keys" vgs.jarvis "Providers and keys" providerKeys 4
+      entry_lists_shot "$shots-wide-jarvis-keys" vgs.jarvis "$(jarvis_status_label providerKeys)" providerKeys 4
       entry_lists_shot "$shots-wide-jarvis-backups" vgs.jarvis "Backup models" fallbacks 2
       entry_lists_shot "$shots-wide-jarvis-allowed" vgs.jarvis "Always allowed" alwaysAllow 2
       entry_lists_open_shot "$shots-wide-jarvis-backups-open"
-      entry_lists_shot "$shots-wide-jarvis-replies" vgs.jarvis Replies replyChoices 2
+      entry_lists_shot "$shots-wide-jarvis-replies" vgs.jarvis "$(jarvis_status_label replyChoices)" replyChoices 2
       settings_close
     fi
     entry_lists_finish "$1" "${ids[@]}"

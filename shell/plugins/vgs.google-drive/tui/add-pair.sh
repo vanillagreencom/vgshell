@@ -52,7 +52,7 @@ if answer="$(vgs_tui_logged "$log" "$runner" pair-add --definition "$definition"
     vgs_tui_failed "$log" "VGS could not set up the hourly sync. Select Set up again beside Hourly sync on the Google Drive page in Settings."
     exit 1
   fi
-  vgs_tui_success "Added $label. With Two-way sync on, choose Set up two-way sync on the Google Drive page. Otherwise the next sync copies the files."
+  vgs_tui_success "Added $label. With Two-way sync on, choose Set up two-way sync on the Google Drive page. Otherwise the next sync copies files both ways. If a file is in both folders, the newer one replaces the older one."
   exit 0
 fi
 # The refusal this run logged, not an earlier run's.

@@ -44,11 +44,11 @@ Column {
     function reason() {
         if (tasks.busyReason !== "") return tasks.busyReason;
         if (row === null) return listWhole ? "This task is no longer in your list." : "This task cannot be shown at the moment.";
-        if (replying) return replyField.text.trim() === "" ? "Write your reply first."
-            : /[\x00-\x09\x0b-\x1f\x7f]/.test(replyField.text) ? "Remove control characters from your reply."
-            : replyField.text.length > 4096 ? "Use up to 4,096 characters in your reply." : "";
+        if (replying) return replyField.text.trim() === "" ? "Write something first."
+            : /[\x00-\x09\x0b-\x1f\x7f]/.test(replyField.text) ? "Your text has hidden signs in it. Type it again."
+            : replyField.text.length > 4096 ? "Your answer can have up to 4,096 characters." : "";
         const until = laterInstant();
-        return until === null ? "Set a return date." : Date.parse(until) <= Date.now() ? "Set a time in the future." : "";
+        return until === null ? "Choose a date." : Date.parse(until) <= Date.now() ? "Choose a later time." : "";
     }
 
     // What the page must say before its editor: the task moved on under the

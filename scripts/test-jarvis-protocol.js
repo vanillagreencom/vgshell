@@ -28,7 +28,7 @@ const saved = [{ grant: allow.grant, label: allow.label }];
 // A forward's saved row also keeps the Yes that saved it, which the Jarvis
 // package compares with each standing record (D148).
 const forwardConfirmation = { ref: "vgs-audit:2026-10-01T00:00:00.000Z#1:2", at: "2026-10-01T00:00:00.000Z", method: "voice" };
-const forwardAllow = { ...allow, grant: "fleet.forward:" + "a".repeat(64), label: "Forward any request to Jarvis main at cachy:/home/u/Jarvis",
+const forwardAllow = { ...allow, grant: "fleet.forward:" + "a".repeat(64), label: "Send any request to your main computer, cachy:/home/u/Jarvis",
     confirmation: forwardConfirmation };
 const forwardSaved = { grant: forwardAllow.grant, label: forwardAllow.label, confirmation: forwardConfirmation };
 const shown = { v: 1, type: "shown", gen: 0, revision: hello.revision, id };
@@ -93,7 +93,7 @@ assert.equal(Object.hasOwn(manifest.schema, "mode"), false);
 assert.deepEqual(manifest.schema.taskTerminal.options.map(option => option.value), ["auto", "tmux", "floating"]);
 assert.deepEqual(manifest.tui.task, { script: "tui/task.sh", title: "Jarvis coding task", presentation: "plain", requires: ["python3", "node"] });
 assert.deepEqual(manifest.status.tasks.type, "count");
-assert.deepEqual(manifest.hyprland.binds.filter(bind => bind.info !== undefined).map(bind => bind.shortcut), ["talk", "voice-mute", "stop", "close", "console"]);
+assert.deepEqual(manifest.hyprland.binds.filter(bind => bind.info !== undefined).map(bind => bind.shortcut), ["talk", "voice-mute", "stop", "close"]);
 assert.deepEqual(manifest.hyprland.binds.map(({ info, ...bind }) => bind), [
     { shortcut: "talk", key: "SUPER+code:44", hold: true },
     { shortcut: "voice-mute", key: "SUPER+CTRL+M" },
@@ -113,14 +113,11 @@ const echoCancel = { v: 1, type: "echo-cancel", gen: 0, revision: hello.revision
 const homes = { v: 1, type: "homes", gen: 0, revision: hello.revision,
     homes: [{ id: "h012345abcdef", label: "~/Jarvis", value: "~/Jarvis" }], current: "~/Jarvis" };
 const voices = { v: 1, type: "voices", gen: 0, revision: hello.revision, voices: [{ label: "Heart, American English, female", value: "af_heart" }] };
-const instructions = { v: 1, type: "instructions", gen: 0, revision: hello.revision, instructions: { kind: "set", overBudget: false } };
+const instructions = { v: 1, type: "instructions", gen: 0, revision: hello.revision, instructions: { kind: "set", bytes: 128, limit: 8192, voiceRules: "" } };
 const homeDrift = { v: 1, type: "home-drift", gen: 0, revision: hello.revision, home: "~/Jarvis", drift: { kind: "behind" } };
 const replies = { v: 1, type: "replies", gen: 0, revision: hello.revision, home: "~/Jarvis", replies: { kind: "read", technical: "off", style: "concise" } };
 // The start text's estimate: two home layers of the five, as an empty home
 // sends them.
-const startText = { v: 1, type: "start-text", gen: 0, revision: hello.revision,
-    size: { kind: "read", tokens: 1430, layers: [{ layer: "home/skills", tokens: 20 }, { layer: "home/state", tokens: 60 }] } };
-const startLayers = layers => changed(startText, { size: { ...startText.size, layers } });
 const level = { v: 1, type: "level", gen: 0, revision: hello.revision, level: { capture: 0.5, playback: 0 } };
 const audioFault = { v: 1, type: "audio-fault", gen: 0, revision: hello.revision, reason: "discovery-exit" };
 const request = { v: 1, type: "request", gen: 0, revision: hello.revision, id: 1, kind: "compositor.moveWindow", args: ["0xa1", -10, 20] };
@@ -342,8 +339,9 @@ const cases = [
     ["instructions-kind", changed(instructions, { instructions: { kind: "granted" } }), "daemon", "instructions-kind"],
     // An AGENTS.md of any size shows: no kind says it is too long.
     ["instructions-too-large", changed(instructions, { instructions: { kind: "too-large" } }), "daemon", "instructions-kind"],
-    ["instructions-lines", changed(instructions, { instructions: { kind: "set", overBudget: false, lines: ["Fixture text."] } }), "daemon", "shape-instructions"],
-    ["instructions-budget", changed(instructions, { instructions: { kind: "set", overBudget: "yes" } }), "daemon", "instructions-budget"],
+    ["instructions-lines", changed(instructions, { instructions: { kind: "set", bytes: 128, limit: 8192, voiceRules: "", lines: ["Fixture text."] } }), "daemon", "shape-instructions"],
+    ["instructions-rules", changed(instructions, { instructions: { ...instructions.instructions, voiceRules: "skills/voice/references/../rules.md" } }), "daemon", "instructions-rules"],
+    ["instructions-budget", changed(instructions, { instructions: { kind: "set", bytes: -1, limit: 8192, voiceRules: "" } }), "daemon", "instructions-budget"],
     ["voice-separator", changed(voices, { voices: [{ label: "Calm.\u2028Brief.", value: "fixture" }] }), "daemon", "voice"],
     ["voice-c1", changed(voices, { voices: [{ label: "Calm.\u0085", value: "fixture" }] }), "daemon", "voice"],
     // The package drift reading of one home, by kind alone.
@@ -362,20 +360,6 @@ const cases = [
     ["replies-kind", changed(replies, { replies: { kind: "failed" } }), "daemon", "replies"],
     ["replies-field", changed(replies, { cause: "exit=1" }), "daemon", "shape-replies"],
     ["home-drift-intent-field", changed(intent, { intent: "home-drift", home: "~/Jarvis" }), "shell", "shape-intent"],
-    ["start-text-direction", JSON.stringify(startText), "shell", "direction-start-text"],
-    ["start-text-shape", changed(startText, { bytes: 5720 }), "daemon", "shape-start-text"],
-    ["start-text-size-shape", changed(startText, { size: { ...startText.size, bytes: 5720 } }), "daemon", "shape-start-text"],
-    ["start-text-unreadable-shape", changed(startText, { size: { kind: "unreadable", tokens: 0 } }), "daemon", "shape-start-text"],
-    ["start-text-kind", changed(startText, { size: { kind: "none" } }), "daemon", "start-text-kind"],
-    ["start-text-size", changed(startText, { size: null }), "daemon", "start-text"],
-    ["start-text-total", changed(startText, { size: { ...startText.size, tokens: -10 } }), "daemon", "start-text-tokens"],
-    ["start-text-fraction", changed(startText, { size: { ...startText.size, tokens: 1.5 } }), "daemon", "start-text-tokens"],
-    ["start-text-layers", changed(startText, { size: { ...startText.size, layers: {} } }), "daemon", "start-text-tokens"],
-    ["start-text-layer-name", startLayers([{ layer: "home/other", tokens: 20 }]), "daemon", "start-text-tokens"],
-    ["start-text-layer-order", startLayers([{ layer: "home/state", tokens: 60 }, { layer: "home/skills", tokens: 20 }]), "daemon", "start-text-tokens"],
-    ["start-text-layer-twice", startLayers([{ layer: "home/state", tokens: 60 }, { layer: "home/state", tokens: 60 }]), "daemon", "start-text-tokens"],
-    ["start-text-layer-tokens", startLayers([{ layer: "home/state", tokens: -1 }]), "daemon", "start-text-tokens"],
-    ["start-text-layer-shape", startLayers([{ layer: "home/state", tokens: 60, bytes: 240 }]), "daemon", "start-text-tokens"],
     ["voices-separator", changed(voices, { voices: [{ label: "Heart\u2029", value: "af_heart" }] }), "daemon", "voice"],
     ["homes-current-path", changed(homes, { current: "/user/One" }), "daemon", "home-current"],
     ["homes-id", changed(homes, { homes: [{ ...homes.homes[0], id: "../../outside" }] }), "daemon", "home-id"],
@@ -437,7 +421,7 @@ const cases = [
     ["always-id", changed(always, { id: "made-up" }), "shell", "approval-id"],
     ["always-source", changed(always, { source: "key" }), "shell", "shape-always"],
     ["allow-shell", changed(allow, {}), "shell", "direction-allow"],
-    ["allow-label-long", changed(allow, { label: "a".repeat(61) }), "daemon", "allow"],
+    ["allow-label-long", changed(allow, { label: "a".repeat(201) }), "daemon", "allow"],
     ["allow-grant-control", changed(allow, { grant: "a\nb" }), "daemon", "allow"],
     ["allow-label-separator", changed(allow, { label: "a\u2028b" }), "daemon", "allow"],
     ["allow-grant-c1", changed(allow, { grant: "a\u0085b" }), "daemon", "allow"],
@@ -715,7 +699,7 @@ assert.equal(JSON.stringify(Protocol.accept(JSON.stringify(say), "shell")), JSON
 const multilineSay = changed(say, { text: "first line\nsecond line" });
 assert.equal(JSON.stringify(Protocol.accept(multilineSay, "shell")), multilineSay);
 for (const shown of [
-    ...["set", "empty"].flatMap(kind => [false, true].map(overBudget => ({ ...instructions, instructions: { kind, overBudget } }))),
+    ...["set", "empty"].flatMap(kind => [0, 8300].map(bytes => ({ ...instructions, instructions: { kind, bytes, limit: 8192, voiceRules: "skills/voice/references/rules.md" } }))),
     ...["none", "missing", "unreadable"].map(kind => ({ ...instructions, instructions: { kind } })),
     voices, { ...voices, voices: [] },
     ...["none", "checking", "current", "behind", "drift", "pending", "unknown", "kendex-missing", "malformed", "timeout", "failed"].map(kind => ({ ...homeDrift, drift: { kind } })),
@@ -724,9 +708,7 @@ for (const shown of [
     ...["off", "on"].flatMap(technical => ["concise", "friendly", "fun"].map(style => ({ ...replies, replies: { kind: "read", technical, style } }))),
     // A home whose ~/ form is longer than a status line, as Home.resolve
     // admits and homes.current carries.
-    { ...homeDrift, home: "~/" + "h".repeat(240) + "/Jarvis\u2028home" },
-    startText, { ...startText, size: { kind: "unreadable" } }, { ...startText, size: { kind: "read", tokens: 1350, layers: [] } },
-    { ...startText, size: { kind: "read", tokens: 9000, layers: ["home/persona", "home/AGENTS.md", "home/skills", "home/MEMORY.md", "home/state"].map(layer => ({ layer, tokens: 100 })) } }])
+    { ...homeDrift, home: "~/" + "h".repeat(240) + "/Jarvis\u2028home" }])
     assert.equal(JSON.stringify(Protocol.accept(JSON.stringify(shown), "daemon")), JSON.stringify(shown));
 // Opening Settings requests the home's package drift without a separate field.
 assert.equal(Protocol.accept(changed(intent, { intent: "home-drift" }), "shell").intent, "home-drift");
@@ -739,7 +721,7 @@ assert.equal(Protocol.accept(changed(intent, { intent: "main-host-read" }), "she
     assert.equal(Protocol.ROW_ID_UNPRINTABLE.source, TuiArguments.CONTROL_CHARACTER.source, "a grant key meets the row id judge");
 }
 for (const [message, direction] of [
-    [allow, "daemon"], [forwardAllow, "daemon"],
+    [allow, "daemon"], [{ ...allow, label: "a".repeat(200) }, "daemon"], [forwardAllow, "daemon"],
     [taskOpen, "shell"], [{ ...taskOpen, task: "a".repeat(64) }, "shell"],
     [taskOpened, "daemon"], [{ ...taskOpened, task: "a".repeat(64), answer: "a".repeat(40) }, "daemon"],
     [{ ...taskList, rows: [] }, "daemon"], [{ ...auditFailures, rows: [] }, "daemon"],
@@ -1062,7 +1044,8 @@ try {
         ["voices-duplicate", 'if (Object.prototype.hasOwnProperty.call(voiced, voice.value)) fail("voice-duplicate");', ';', "voices-duplicate"],
         ["instructions-direction", 'if (direction !== "daemon") fail("direction-instructions");', ';', "instructions-direction"],
         ["instructions-kind", 'fail("instructions-kind");', ';', "instructions-kind"],
-        ["instructions-lines", 'keys(shown, ["kind", "overBudget"], "instructions");', ';', "instructions-lines"],
+        ["instructions-lines", 'keys(shown, ["kind", "bytes", "limit", "voiceRules"], "instructions");', ';', "instructions-lines"],
+        ["instructions-rules", 'fail("instructions-rules");', ';', "instructions-rules"],
         ["instructions-budget", 'fail("instructions-budget");', ';', "instructions-budget"],
         ["status-separators", "\\u007f-\\u009f\\u2028\\u2029]/;", "\\u007f]/;", "voice-separator"],
         ["status-c1", "\\u007f-\\u009f\\u2028\\u2029]/;", "\\u007f\\u2028\\u2029]/;", "voice-c1"],
@@ -1168,15 +1151,6 @@ try {
         ["dictation-text-max", "message.data.text.length > TEXT_MAX", "message.data.text.length > TEXT_MAX + 1", "dictation-text-long"],
         ["dictation-text-shape", 'keys(message.data, ["text"], "dictation-text");', "", "dictation-text-extra"],
         ["dictation-text-nul", 'message.data.text.indexOf("\\u0000") !== -1) fail("dictation-text");', 'false) fail("dictation-text");', "dictation-text-nul"],
-        ["start-text-direction", 'if (direction !== "daemon") fail("direction-start-text");', "", "start-text-direction"],
-        ["start-text-shape", 'keys(message, ["v", "type", "gen", "revision", "size"], "start-text");', "", "start-text-shape"],
-        ["start-text-size-shape", 'keys(size, ["kind", "tokens", "layers"], "start-text");', "", "start-text-size-shape"],
-        ["start-text-kind", 'if (size.kind !== "unreadable") fail("start-text-kind");', "", "start-text-kind"],
-        ["start-text-total", "size.tokens < 0 || ", "", "start-text-total"],
-        ["start-text-layer-order", "if (at <= last || ", "if (at < last || ", "start-text-layer-twice"],
-        ["start-text-layer-name", "if (at <= last || ", "if (", "start-text-layer-name"],
-        ["start-text-layer-tokens", " || layers[i].tokens < 0) return false;", ") return false;", "start-text-layer-tokens"],
-        ["start-text-layer-shape", '|| Object.keys(layers[i]).sort().join(",") !== "layer,tokens"', "", "start-text-layer-shape"],
         ["replies-direction", 'if (direction !== "daemon") fail("direction-replies");', ";", "replies-direction"],
         ["replies-technical", "REPLY_TECHNICAL.indexOf(value.technical) !== -1 && ", "", "replies-technical"],
         ["replies-style", " && REPLY_STYLES.indexOf(value.style) !== -1", "", "replies-style"],

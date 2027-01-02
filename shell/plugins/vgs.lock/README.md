@@ -19,11 +19,11 @@ Lock protects your session with your password. The lock screen uses your theme a
 | --- | --- |
 | Lock after | Time without input before the screen locks. Never turns it off. Immediately, offered while the screensaver starts after inactivity, sets the screensaver's start time. The Screensaver page and System Settings → Power edit the same time. |
 | Lock before sleep | Whether the computer waits for the lock before it sleeps. |
-| Temporary unlock | Any app can open the lock for a short time without your password. Off by default. |
+| Temporary unlock | Any app that you run can unlock the screen without your password, for as long as it keeps asking. Off by default. |
 
 The key is under Keys on the plugin's Settings page.
 
-To let Jarvis open the lock for a task, open Settings → Plugins → Lock → Settings and turn on Temporary unlock. VGS cannot tell whether Jarvis sent a request or whether you approved its step. Other applications running as you can use the same permission and can change your VGS settings. Turning the permission off ends active temporary access and requests a lock.
+To let Jarvis open the lock for a task, open Settings → Plugins → Lock → Settings and turn on Temporary unlock. VGS cannot tell whether Jarvis sent a request or whether you approved its step. Other applications running as you can use the same permission and can change your VGS settings. Turning the permission off ends an active temporary unlock and requests a lock.
 
 An app can keep the screen open for as long as it asks again in time. Each request sets a new limit of 1 to 60 seconds. The first unlock shows a notification. The Details tab shows whether access is off, allowed or active.
 

@@ -11,7 +11,7 @@ tree="${lib%/bin/lib/tui.sh}"
 [[ $# == 0 && $tree != "$lib" && -n ${VGS_PLUGIN_ID:-} && -n ${VGS_PLUGIN_DIR:-} ]] ||
   vgs_tui_refuse "$log" 2 "jarvis: home-repair=arguments" \
     "Open Repair from the Home folder step in Jarvis Settings." || exit
-vgs_tui_header "Jarvis home packages" "kendex updates and restores the packages in your Jarvis home."
+vgs_tui_header "Repair Jarvis" "Missing files come back."
 settings="$(vgs_tui_logged "$log" "$tree/bin/vgshell" plugin settings "$VGS_PLUGIN_ID")" ||
   vgs_tui_refuse "$log" 1 "jarvis: home-repair=settings-unreadable" "VGS could not read the Jarvis settings." || exit
 setting="$(vgs_tui_logged "$log" node -e '

@@ -61,8 +61,7 @@ world(() => {
     ];
     // Every confirm names the key Always allow saves, the tool, its effect,
     // its input target and each judged path by its field, or an
-    // application's scope, with the line its card shows (fitted to a row
-    // label by grantLine, whose table is below).
+    // application's scope, with the line its card shows.
     const keys = { input: "input.text:input:application=org.example.Editor", persistent: "files.write:persistent:path=" + newFile,
         exec: "shell.line:exec:cwd=" + project, external: "browser:external:site=https%3A//example.test",
         destructive: "files.delete:destructive:path=" + existing };
@@ -72,9 +71,24 @@ world(() => {
         if (rule === "allow") return { kind: "allow", effect };
         const result = { kind: "confirm", effect, physical: rule === "physical" };
         if (rule === "scope") Object.assign(result, { scope: "application:org.example.Editor", grant: "application:org.example.Editor",
-            line: "Any input anywhere in org.example.Editor" });
-        else Object.assign(result, { grant: keys[effect], line: Policy.grantLine(lines[effect]) });
+            line: "Click and type anything in org.example.Editor" });
+        else Object.assign(result, { grant: keys[effect], line: lines[effect] });
         return result;
+    }
+    // Whether LINE, a card's own, says FULL: FULL itself, or where a deep
+    // scratch folder takes it past the line's 200 units, FULL with one gap
+    // inside its path, whose start and last part stay.
+    function says(line, full) {
+        if (typeof line !== "string") return false;
+        if (full.length <= 200) return line === full;
+        const [head, tail, ...more] = line.split("…");
+        return line.length <= 200 && tail !== undefined && more.length === 0 && full.startsWith(head)
+            && head.includes("/") && full.endsWith(tail) && tail.endsWith(full.slice(full.lastIndexOf("/")));
+    }
+    function decided(got, want, message) {
+        if (want.line === undefined) return assert.deepEqual(got, want, message);
+        assert.ok(says(got.line, want.line), message + ": " + got.line);
+        assert.deepEqual({ ...got, line: want.line }, want, message);
     }
     // A decision without its key, for a row about something else.
     function bare(decision) {
@@ -83,8 +97,11 @@ world(() => {
     }
     function checkCell(logic, profile, effect, rule) {
         const current = { ...context, profile, input: effect === "external" ? site : input };
-        assert.deepEqual(logic.decide(effects[effect], current), expected(effect, rule), profile + " " + effect);
+        decided(logic.decide(effects[effect], current), expected(effect, rule), profile + " " + effect);
     }
+    // Who receives it stands at a release line's end, after every source.
+    const sent = "Send clipboard text, file text and web page text to GitHub Copilot and ElevenLabs";
+    assert.equal(Policy.grantLine(sent), sent, "always allow: a line names every source and every receiver");
     for (const [profile, rules] of profiles)
         Object.keys(effects).forEach((effect, index) => checkCell(Policy, profile, effect, rules[index]));
 
@@ -101,11 +118,11 @@ world(() => {
     const task = (agent, account) => call("task.start", { goal: "fix", cwd: project, ...(agent ? { agent } : {}), ...(account ? { account } : {}) });
     // A harness program's proposal; harnessCases below judges each entry.
     const harnessFiles = (write, move = [], remove = []) => call("harness.files", { write, move, remove, diff: "" });
-    const asks = (effect, physical, grant, line, extra = {}) => ({ kind: "confirm", effect, physical, ...extra, grant, line: Policy.grantLine(line) });
+    const asks = (effect, physical, grant, line, extra = {}) => ({ kind: "confirm", effect, physical, ...extra, grant, line });
     const netKey = "shell.line:external:cwd=" + project;
     const taskKey = "task.start:exec:cwd=" + project + ":agent=codex:account=work";
     const editor = "application:org.example.Editor";
-    const editorLine = "Any input anywhere in org.example.Editor";
+    const editorLine = "Click and type anything in org.example.Editor";
     const other = { ...input, target: { kind: "application", id: "org.example.Other" } };
     const typedTerminal = { target: { kind: "terminal", id: "org.example.Terminal" }, text: true };
     const writeExisting = "harness.files:destructive:write=" + existing;
@@ -120,7 +137,7 @@ world(() => {
     const writeBoth = "harness.files:persistent:write=" + shortNew + ":write=" + second;
     const scope = { home: "/home/u/Jarvis", main: "cachy:/home/u/Jarvis" };
     const forwardKey = "fleet.forward:9c8b4f01145e5f412c570153a3ef9c7ca69991cbda6cf4a325dcc4df30a1ca87";
-    const forwardLine = "Forward any request to Jarvis main at cachy:/home/u/Jarvis";
+    const forwardLine = "Send any request to your main computer, cachy:/home/u/Jarvis";
     const forwardOn = { forwardMode: "on", forwardScope: scope };
     const grantRows = [
         ["exec asks with its key", effects.exec, [], {}, asks("exec", false, keys.exec, lines.exec)],
@@ -132,7 +149,7 @@ world(() => {
         ["another application's key covers none", effects.input, ["application:org.example.Other"], {},
             asks("input", false, editor, editorLine, { scope: editor })],
         ["another application's card names that application", effects.input, [editor], { input: other },
-            asks("input", false, "application:org.example.Other", "Any input anywhere in org.example.Other",
+            asks("input", false, "application:org.example.Other", "Click and type anything in org.example.Other",
                 { scope: "application:org.example.Other" })],
         ["a tainted turn's input card names the application its key covers", effects.input, [], { taint: { kind: "tainted" } },
             asks("input", false, editor, editorLine)],
@@ -142,7 +159,7 @@ world(() => {
         ["a terminal's typing names any text there", effects.input, [], { profile: "trusted", input: typedTerminal },
             asks("destructive", true, "input.text:destructive:terminal=org.example.Terminal", "Type any text in org.example.Terminal")],
         ["a mailbox request names any request", call("fleet.request", { text: "status" }), [], {},
-            asks("exec", false, "fleet.request:exec", "Put any request in your Jarvis session mailbox")],
+            asks("exec", false, "fleet.request:exec", "Send any request to Jarvis in the terminal")],
         ["a networked run asks with its own key", networked, [keys.exec], {}, asks("external", false, netKey, "Run any online command in " + project)],
         ["a networked run under its key is allowed", networked, [netKey], {}, { kind: "allow", effect: "external", grant: netKey }],
         ["a destructive step asks with its key", effects.destructive, [], {}, asks("destructive", true, keys.destructive, lines.destructive)],
@@ -151,11 +168,11 @@ world(() => {
         ["a tainted turn under the key is allowed", effects.exec, [keys.exec], { taint: { kind: "tainted" } }, { kind: "allow", effect: "exec", grant: keys.exec }],
         ["a task's key names its agent and account", task("codex", "work"), [taskKey], {}, { kind: "allow", effect: "exec", grant: taskKey }],
         ["another agent asks again", task("claude", "work"), [taskKey], {},
-            asks("exec", false, "task.start:exec:cwd=" + project + ":agent=claude:account=work", "Start any claude task with account work in " + project)],
+            asks("exec", false, "task.start:exec:cwd=" + project + ":agent=claude:account=work", "Start any Claude Code task with account work in " + project)],
         ["another account asks again", task("codex", "home"), [taskKey], {},
-            asks("exec", false, "task.start:exec:cwd=" + project + ":agent=codex:account=home", "Start any codex task with account home in " + project)],
+            asks("exec", false, "task.start:exec:cwd=" + project + ":agent=codex:account=home", "Start any Codex task with account home in " + project)],
         ["a saved overwrite still asks for a remove of that file", harnessFiles([], [], [existing]), [writeExisting], {},
-            asks("destructive", true, "harness.files:destructive:remove=" + existing, "Remove files: " + existing)],
+            asks("destructive", true, "harness.files:destructive:remove=" + existing, "Delete files: " + existing)],
         ["a split across fields is not one list", harnessFiles([shortNew], [second]), [writeBoth], { ...literal, profile: "cautious" },
             asks("persistent", false, "harness.files:persistent:write=" + shortNew + ":move=" + second,
                 "Move and write any text to files: " + second + "; " + shortNew)],
@@ -169,7 +186,7 @@ world(() => {
             { kind: "allow", effect: "external", grant: forwardKey }],
         ["another main asks again", forward, [forwardKey], { ...forwardOn, forwardScope: { ...scope, main: "other:/home/u/Jarvis" } },
             asks("external", false, "fleet.forward:eb5d9d1477bfd97499e815c8d0745bafd8c3edb6a40ccaf123a64d30fbd3c932",
-                "Forward any request to Jarvis main at other:/home/u/Jarvis")],
+                "Send any request to your main computer, other:/home/u/Jarvis")],
         ["another home asks again", forward, [forwardKey], { ...forwardOn, forwardScope: { ...scope, home: "/home/u/Elsewhere" } },
             asks("external", false, "fleet.forward:af36e28641c7f05b6ef6bda7320bb6d9e1ebc2dc76f9bb6df6f9c778684735b5", forwardLine)],
         ["a package that takes no standing record gives no key", forward, [forwardKey], { ...forwardOn, forwardScope: null },
@@ -181,16 +198,8 @@ world(() => {
             { kind: "refuse", reason: "turn-taint" }]
     ];
     assert.deepEqual(Policy.decide(harnessFiles([existing]), context).grant, writeExisting, "always allow: an overwrite's key names its role");
-    // A line's cut shortens path text alone: every role and wildcard word
-    // comes before the first path. Two paths overrun the 60-unit line.
-    const cut = Policy.decide(harnessFiles([shortNew], [], [shortExisting]), literal).line;
-    assert.deepEqual([cut.startsWith("Remove and write any text to files: "), cut.length <= 60, cut.endsWith("…")], [true, true, true],
-        "always allow: a cut line still names every role");
-    const moveCut = Policy.decide(call("files.move", { from: shortExisting, to: shortNew }), { ...literal, profile: "cautious" }).line;
-    assert.deepEqual([moveCut.startsWith("Move a file, from and to: "), moveCut.length <= 60], [true, true],
-        "always allow: a cut move line still names both roles");
     for (const [name, action, allowed, extra, want] of grantRows)
-        assert.deepEqual(Policy.decide(action, { ...context, ...extra, allowed }), want, "always allow: " + name);
+        decided(Policy.decide(action, { ...context, ...extra, allowed }), want, "always allow: " + name);
 
     const forwardAllow = { kind: "allow", effect: "external" };
     const forwardConfirm = { kind: "confirm", effect: "external", physical: false };
@@ -244,14 +253,52 @@ world(() => {
     }
     assert.deepEqual(["shell.line:exec:cwd=/x", "application:a", "site:https%3A//a", "release:screen:recipient=p|a|https%3A//o", forwardKey].map(Policy.grantKind),
         ["shell.line:exec", "application", "site", "release:screen", "fleet.forward"], "an audit names a key's kind alone");
-    // A key's line is one the status rows judge takes as a label: one line
-    // of at most 60 UTF-16 units, cut before a whole character.
-    for (const [name, text, line] of [
+    // A key's line names the whole permission: what, and who receives it,
+    // in one printable line of at most 200 UTF-16 units. Its words stand
+    // whole; only a path or a name that has no room loses its middle.
+    for (const [name, parts, line] of [
         ["a short line is kept", "Run commands in /home/u/proj", "Run commands in /home/u/proj"],
-        ["a line separator becomes a space", "Run commands in /home/u/a b", "Run commands in /home/u/a b"],
-        ["a long line is cut to 60", "a".repeat(70), "a".repeat(59) + "…"],
-        ["a cut never splits a character or passes 60 units", "a".repeat(58) + "\u{1F600}bbb", "a".repeat(58) + "…"]])
-        assert.equal(Policy.grantLine(text), line, "always allow: " + name);
+        ["a line separator becomes a space", "Run commands in /home/u/a\u2028b", "Run commands in /home/u/a b"],
+        ["200 units are kept whole", ["Delete ", { value: "/" + "a".repeat(192) }], "Delete /" + "a".repeat(192)],
+        ["a path past that loses its middle", ["Delete ", { value: "/home/u/" + "a".repeat(200) + "/Invoices 2026" }],
+            "Delete /home/u/" + "a".repeat(170) + "…/Invoices 2026"],
+        ["a folder that ends in a slash keeps its name", ["Delete ", { value: "/home/u/" + "a".repeat(200) + "/Invoices/" }],
+            "Delete /home/u/" + "a".repeat(174) + "…/Invoices/"],
+        ["each path gives way by itself, a short one never", ["Move a file, from and to: ", { value: "/a/" + "b".repeat(200) + "/old" }, " → ", { value: "/c/new" }],
+            "Move a file, from and to: /a/" + "b".repeat(157) + "…/old → /c/new"],
+        ["a name beside a long path stays whole", ["Start any task with account ", { value: "work" }, " in ", { value: "/home/" + "a".repeat(200) + "/p" }],
+            "Start any task with account work in /home/" + "a".repeat(155) + "…/p"],
+        ["a last part with no room keeps its own end", ["Delete ", { value: "/home/" + "a".repeat(100) + "b".repeat(144) }],
+            "Delete /home/" + "a".repeat(42) + "…" + "b".repeat(144)],
+        ["a character is never split", ["Delete ", { value: "/" + "\u{1F600}".repeat(120) + "/x" }],
+            "Delete /" + "\u{1F600}".repeat(94) + "…/x"],
+        ["nor in a last part with no room", ["Delete ", { value: "/home/" + "\u{1F600}".repeat(120) + "x" }],
+            "Delete /home/" + "\u{1F600}".repeat(21) + "…" + "\u{1F600}".repeat(71) + "x"]])
+        assert.equal(Policy.grantLine(parts), line, "always allow: " + name);
+    // Every line with a path or a name of the longest key a card can save:
+    // the act, each path's start and each path's last part stay.
+    const deep = role => "/home/u/" + "nested-folder/".repeat(20).slice(0, 75) + "/" + role + ".txt";
+    const longest = role => "/home/u/" + "nested-folder/".repeat(20).slice(0, 190) + "/" + role;
+    for (const [action, extra, starts, ends] of [
+        [call("files.delete", { path: longest("one") }), {}, ["Delete /home/u/"], ["/one"]],
+        [call("files.write", { path: longest("one"), text: "" }), {}, ["Write any text to /home/u/"], ["/one"]],
+        [call("files.mkdir", { path: longest("one") }), {}, ["Create a folder at /home/u/"], ["/one"]],
+        [call("shell.line", { line: "date", cwd: longest("one"), network: true }), {}, ["Run any online command in /home/u/"], ["/one"]],
+        [call("task.start", { goal: "fix", cwd: longest("one"), agent: "claude" }), {}, ["Start any Claude Code task in /home/u/"], ["/one"]],
+        [call("files.move", { from: deep("old"), to: deep("new") }), {}, ["Move a file, from and to: /home/u/", " → /home/u/"], ["/old.txt", "/new.txt"]],
+        [harnessFiles([deep("new")], [], [deep("old")]), {}, ["Delete and write any text to files: /home/u/", "; /home/u/"], ["/old.txt", "/new.txt"]],
+        [forward, { forwardMode: "on", forwardScope: { home: scope.home, main: "workstation.example.test:" + longest("one") + longest("one") } },
+            ["Send any request to your main computer, workstation.example.test:/home/u/"], ["/one"]],
+        [effects.input, { input: { ...input, target: { kind: "application", id: "org." + "long.".repeat(40) + "Editor" } } },
+            ["Type any text in org.long."], [".Editor"]]
+    ]) {
+        const { grant, line } = Policy.decide(action, { ...literal, denied: { inspectPaths: pairs => ({ kind: "paths",
+            paths: pairs.map(([file, role]) => ({ kind: "path", path: file, exists: role === "remove", execution: false })) }) }, profile: "cautious", ...extra });
+        assert.ok(typeof grant === "string", action.id + ": a key the card can save");
+        assert.ok(line.length <= 200, action.id + ": " + line.length);
+        for (const part of [...starts, ...ends]) assert.ok(line.includes(part), action.id + " keeps " + part + ": " + line);
+        assert.ok(line.startsWith(starts[0]) && line.endsWith(ends.at(-1)), action.id + ": " + line);
+    }
     assert.deepEqual(Policy.decide(effects.exec, { ...context, allowed: "shell.line" }), { kind: "refuse", reason: "allowed-grants" });
 
     const refuse = (logic, action, current, reason) => {
@@ -268,14 +315,14 @@ world(() => {
                 input: taintEffect === "external" ? site : input, grants: ["application:org.example.Editor"] };
             // A tainted turn's confirm names the same key a clean one does.
             const applicationScope = taintEffect === "input" && profile === "standard";
-            assert.deepEqual(Policy.decide(effects[taintEffect], current), asks(taintEffect, false,
-                applicationScope ? editor : keys[taintEffect], applicationScope ? editorLine : lines[taintEffect]));
+            decided(Policy.decide(effects[taintEffect], current), asks(taintEffect, false,
+                applicationScope ? editor : keys[taintEffect], applicationScope ? editorLine : lines[taintEffect]), "tainted " + taintEffect);
         }
         assert.deepEqual(Policy.decide(memoryWrite, { ...context, profile, taint: { kind: "tainted" } }),
             { kind: "allow", effect: "persistent" }, "tainted memory writes reach Memory.js quarantine");
         for (const effect of ["read", "reversible", "destructive"])
-            assert.deepEqual(Policy.decide(effects[effect], { ...context, profile, taint: { kind: "tainted" } }),
-                expected(effect, effect === "destructive" ? "physical" : "allow"));
+            decided(Policy.decide(effects[effect], { ...context, profile, taint: { kind: "tainted" } }),
+                expected(effect, effect === "destructive" ? "physical" : "allow"), "tainted " + effect);
         for (const target of ["vgs", "lock", "polkit"])
             for (const [action, , key] of inputRoutes)
                 refuse(Policy, action, { ...context, profile, input: { target: { kind: target, id: "protected" }, key } }, "protected-target");

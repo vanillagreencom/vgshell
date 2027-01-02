@@ -10,10 +10,10 @@ System Monitor shows CPU, memory and graphics card use in the bar. Its flyout sh
 - Add CPU and graphics card temperatures.
 - Show memory as a percentage or used GB.
 - Open the flyout for memory, swap and graphics memory details.
-- Open See all for the process list in btop.
+- Open See all processes for the process list in btop.
 
 ## Setup
 
 Open Plugins > System Monitor to choose the bar readings, layout, speed and temperature unit. Under GPU, Graphics card selects the card when the computer has more than one.
 
-If See all is missing, select Install beside `btop` under Extras on the same page. btop shows the process list.
+If See all processes is missing, select Install beside `btop` under Extras on the same page. btop shows the process list.

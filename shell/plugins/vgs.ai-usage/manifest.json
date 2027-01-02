@@ -24,8 +24,8 @@
   "schema": {
     "refreshMinutes": {"type": "number", "label": "Usage check", "min": 5, "max": 120, "step": 5, "unit": "minutes"},
     "view": {"type": "enum", "label": "View", "options": [{"value": "compact", "label": "Compact"}, {"value": "full", "label": "Full"}]},
-    "sort": {"type": "string", "label": "Sort accounts", "presets": [{"value": "provider", "label": "Provider"}, {"value": "email", "label": "Email"}, {"value": "most-left", "label": "Most room first"}]},
-    "barNumber": {"type": "string", "label": "Bar number", "group": "Bar", "presets": [{"value": "average", "label": "Average"}, {"value": "most-left", "label": "Most left"}, {"value": "most-used", "label": "Most used"}]},
+    "sort": {"type": "string", "label": "Sort accounts", "presets": [{"value": "provider", "label": "Provider"}, {"value": "email", "label": "Email"}, {"value": "most-left", "label": "Most left first"}]},
+    "barNumber": {"type": "string", "label": "Number in the bar", "group": "Bar", "presets": [{"value": "average", "label": "Average"}, {"value": "most-left", "label": "Most left"}, {"value": "most-used", "label": "Most used"}]},
     "barShows": {"type": "string", "label": "Bar shows", "group": "Bar", "presets": [{"value": "used", "label": "Used"}, {"value": "left", "label": "Left"}]},
     "colourByUsage": {"type": "boolean", "label": "Warn with colour", "group": "Bar", "description": "From 80 % used"},
     "showClaude": {"type": "boolean", "label": "Claude Code", "group": "Providers"},

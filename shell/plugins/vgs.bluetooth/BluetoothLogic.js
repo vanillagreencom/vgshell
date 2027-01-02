@@ -469,7 +469,7 @@ var PROMPTS = {
     "authorize": {
         field: "", accept: "true", dismiss: false, cancels: true,
         title: function (who, entry) { return entry.service !== "" ? "Allow " + who + " to connect?" : "Pair with " + who + "?"; },
-        message: function (who, entry) { return entry.service !== "" ? "It wants to use: " + entry.service + "." : "Another device asks to pair with this computer."; },
+        message: function (who, entry) { return entry.service !== "" ? "Allow it only if you know this device." : "Another device asks to pair with this computer."; },
         actions: [{ label: "Decline", role: "cancel" }, { label: "Allow", role: "accept" }]
     },
     "cancel": {

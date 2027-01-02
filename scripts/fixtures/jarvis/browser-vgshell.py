@@ -13,7 +13,7 @@ with (root / 'vgshell-calls.jsonl').open('a') as log:
 if args == ['plugin', 'requirements', '--json', 'vgs.jarvis']:
     print(json.dumps([{
         'name': 'agent-browser', 'bus': None, 'packages': {'aur': 'agent-browser-bin', 'mise': 'npm:agent-browser'},
-        'optional': True, 'purpose': 'Drives a private Jarvis browser; requires version 0.38.1 or later',
+        'optional': True, 'purpose': 'Controls the browser of Jarvis',
         'state': 'missing', 'package': mode.get('driverPackage', {'manager': 'aur', 'name': 'agent-browser-bin'})}]))
     sys.exit(0)
 if args[:3] == ['pkg', 'run', 'install']:

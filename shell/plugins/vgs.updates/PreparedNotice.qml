@@ -42,7 +42,7 @@ Item {
             ContentRow {
                 required property var modelData
                 // The general notice stands for every package when none was reviewed.
-                readonly property var unreviewed: root.prepared.reviewed && modelData.reviewed === false ? ["No AI review checked this package."] : []
+                readonly property var unreviewed: root.prepared.reviewed && modelData.reviewed === false ? ["No AI checked this package."] : []
                 readonly property var extra: modelData.brings?.length > 0 ? ["Also installs " + modelData.brings.join(", ") + "."] : []
                 width: group.width
                 leftPadding: 0
@@ -65,7 +65,7 @@ Item {
         container: "panel"
         fitToContent: true
         maximumHeight: Theme.size.panel.maxHeight
-        title: root.prepared.ready.length > 0 ? "Updates ready to install" : "Updates need your decision"
+        title: root.prepared.ready.length > 0 ? "Updates ready to install" : "Updates wait for your decision"
 
         Callout {
             width: layout.contentWidth
@@ -78,10 +78,10 @@ Item {
             width: layout.contentWidth
             visible: !root.prepared.reviewed
             tone: "warning"
-            text: "The AI review was off, so nothing reviewed these packages."
+            text: "AI review was off, so no AI checked these packages."
         }
         Group { title: "Ready"; packages: root.prepared.ready }
-        Group { title: "Flagged by the AI review"; packages: root.prepared.flagged }
+        Group { title: "The AI found a concern"; packages: root.prepared.flagged }
         Group { title: "Waiting"; packages: root.prepared.waiting }
 
         footer: [

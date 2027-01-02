@@ -8,12 +8,12 @@ import "SetupGate.js" as Gate
 // (backend/session-control.js). At shell start, or when the user enables
 // Jarvis, this instance reads the session; once SetupGate.role reads the
 // package's role, its build makes the one automatic call: on Jarvis main,
-// while Start Jarvis at boot is on, the package starts the session for a
+// while Start with the computer is on, the package starts the session for a
 // boot it has not handled, and answers the session as it is for any
-// other; with Resume the last session, a record the package saved before
+// other; with Go on with the last conversation, a record the package saved before
 // a machine restart is resumed instead. A satellite, or a computer whose
 // role is unknown, starts no session by itself, offers no Start and makes
-// no retry. The Start and Retry actions ask for a start, Stop asks for a
+// no retry. The Start and Try again actions ask for a start, Stop asks for a
 // plain stop, a changed home replaces a session that lives on Jarvis
 // main, and each opening of the Jarvis page reads the session again. Account, Model and Effort are Jarvis Voice's:
 // a change of them reaches no session, and turning Jarvis off leaves the
@@ -81,7 +81,7 @@ Item {
         const settings = shell.settings;
         const read = JSON.stringify({ home: settings.home });
         if (judged === "") {
-            // The TUI steps behind the row's Start, Retry and Stop
+            // The TUI steps behind the row's Start, Try again and Stop
             // (tui/start-session.sh, tui/stop-session.sh). Start's text is
             // the app account its screen asked for in a home with no
             // record, "" otherwise.
@@ -181,7 +181,7 @@ Item {
         const wanted = shell.settings.startAtBoot;
         const reach = reachFor(shell.settings.home);
         const role = Gate.role(reach);
-        // Start Jarvis at boot shows while this computer is Jarvis main
+        // Start with the computer shows while this computer is Jarvis main
         // (the manifest's shownWhen); its stored value stays.
         const starts = shell.status.set("startsSession", role === "main" ? "present" : "absent");
         const modes = shell.status.set("sessionModes", Gate.sessionModes(wanted, role));

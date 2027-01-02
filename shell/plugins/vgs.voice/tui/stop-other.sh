@@ -64,16 +64,18 @@ fi
 # remove; any other path is a package's or an administrator's.
 own=false
 [[ ${fragment%/*} == "$user_units" ]] && own=true
+question="Stop the other dictation program?"
 if [[ $own == true ]]; then
+  question="Stop the other dictation program and delete its file?"
   vgs_tui_step "Found in $fragment"
-  printf '%s\n' "It is your own, so VGS turns it off and removes its file."
+  printf '%s\n' "You added this service yourself. VGS stops it, turns it off and deletes this file. You cannot undo this."
 else
   vgs_tui_step "Found in $fragment"
-  printf '%s\n' "It came with a package. VGS turns it off and keeps the file."
+  printf '%s\n' "It came with a package. VGS stops it, and it does not start again when you log in. The file stays."
 fi
 
 status=0
-vgs_tui_confirm "Stop the other dictation program?" || status=$?
+vgs_tui_confirm "$question" || status=$?
 case "$status" in
   0) ;;
   1) exit 0 ;;

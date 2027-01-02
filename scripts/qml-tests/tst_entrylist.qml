@@ -83,7 +83,7 @@ Item {
                     }
                     onAsked: question => root.asked = root.asked.concat([question])
                     onActed: (key, action) => root.acts = root.acts.concat([[key, action.key]])
-                    onAdded: several.rows = several.rows.concat([{ key: "new", text: "No provider", remove: root.removal("this backup model", false) }])
+                    onAdded: several.rows = several.rows.concat([{ key: "new", text: "None", remove: root.removal("this backup model", false) }])
                 }
                 EntryList {
                     id: plain

@@ -83,7 +83,7 @@
     {"command": "gum", "packages": {"pacman": "gum", "apt": "gum", "dnf": "gum", "nix": "gum"}, "optional": true, "setting": "slackPhotos", "purpose": "Shows the Slack photo setup steps"}
   ],
   "sounds": {
-    "notification": { "label": "New notification", "description": "Do Not Disturb and Sound off also silence the sounds of other apps. After a notification, a call or music of the same app can be silent for up to 15 seconds.", "default": "" }
+    "notification": { "label": "New notification", "description": "While Do Not Disturb is on or the sound is muted, the notification sounds of other apps are silent too. After a notification, a call or music of the same app can be silent for up to 15 seconds.", "default": "" }
   },
   "appearance": "Appearance.js",
   "glassMaterial": true,

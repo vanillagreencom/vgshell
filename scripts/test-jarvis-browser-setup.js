@@ -108,8 +108,8 @@ world(async () => {
             controls++;
         } finally { fs.rmSync(copy, { recursive: true, force: true }); }
     }
-    scriptControl("download-consent", 'vgs_tui_confirm "Download a private Chrome browser for Jarvis?" || exit 130',
-        'true "Download a private Chrome browser for Jarvis?" || exit 130', cases.find(row => row[0] === "declined"));
+    scriptControl("download-consent", 'vgs_tui_confirm "Download a browser for Jarvis?" || exit 130',
+        'true "Download a browser for Jarvis?" || exit 130', cases.find(row => row[0] === "declined"));
     scriptControl("verify-after-download", '    browser verify || {', '    true verify || {', cases.find(row => row[0] === "download"));
     scriptControl("download-error", '    browser download ||', '    browser download || true ||', cases.find(row => row[0] === "install-failed"));
     scriptControl("cause-on-screen", 'browser() { vgs_tui_logged "$log" node "$program" "$@"; }', 'browser() { node "$program" "$@"; }',

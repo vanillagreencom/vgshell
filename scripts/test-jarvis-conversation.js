@@ -162,10 +162,10 @@ function operationContract(history) {
     const cases = [
         ["files.read", "read", "file", "Reading a file was refused."],
         ["shell.argv", "exec", "command", "Running a command was refused."],
-        ["shell.argv", "external", "network", "Running a command with network access was refused."],
+        ["shell.argv", "external", "internet", "Running a command that uses the internet was refused."],
         ["browser", "read", "page", "Reading a web page was refused."],
-        ["browser", "input", "interacting", "Interacting with a web page was refused."],
-        ["browser", "external", "form", "Submitting a web form was refused."]
+        ["browser", "input", "using", "Using a web page was refused."],
+        ["browser", "external", "form", "Sending a web form was refused."]
     ];
     for (const [tool, effect, query, title] of cases) {
         const rows = history.problems([{ ...refusal, tool, effect }], query);

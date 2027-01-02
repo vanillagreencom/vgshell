@@ -737,6 +737,8 @@ for scene in "${scenes[@]}"; do scene_hook "$scene" prelaunch; done
 source "$checkout/scripts/smoke/harness.sh"
 shots_baseline_start || exit 1
 source "$checkout/scripts/smoke/jarvis-console.sh"
+# shellcheck disable=SC2034 # jarvis-console.sh, sourced above, reads it
+! tree_has shell/plugins/vgs.jarvis/Console.qml 'label: "Owner Tasks"' || jarvis_tasks_label="Owner Tasks"
 for scene in "${scenes[@]}"; do scene_hook "$scene" start; done
 source "$checkout/scripts/smoke/power-fakes.sh"
 for scene in "${scenes[@]}"; do scene_hook "$scene" launch; done
@@ -1226,9 +1228,10 @@ jarvis_started() { ipc smoke jarvisProcess | py_reply 'import json,sys; d=json.l
 
 # Whether the Jarvis page's Status rows draw its readiness row as ready.
 jarvis_page_ready() {
-  local label
+  local label ready="Ready. The microphone is off"
+  ! tree_has shell/plugins/vgs.jarvis/Service.qml "Jarvis is ready; microphone is off" || ready="Jarvis is ready; microphone is off"
   label="$(jarvis_status_label daemon)" || return 1
-  ipc smoke itemTexts "$settings_kind" vgs.settings StatusRow | py_reply 'import json,sys; print(any(sys.argv[1] in r and "Jarvis is ready; microphone is off" in r for r in json.load(sys.stdin)))' "$label"
+  ipc smoke itemTexts "$settings_kind" vgs.settings StatusRow | py_reply 'import json,sys; print(any(sys.argv[1] in r and sys.argv[2] in r for r in json.load(sys.stdin)))' "$label" "$ready"
 }
 
 jarvis_setup_requirements() {

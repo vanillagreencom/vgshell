@@ -415,7 +415,7 @@ function printingView(reading, cupsMissing, step) {
     case "nixos": return { tone: "warning", text: "Printing is off.", action: true };
     case "denied": return { tone: "warning", text: "Turned off", available: false,
         hint: "An administrator turned printing off on this computer. It stays off until they turn it back on." };
-    case "absent": return { tone: "warning", text: "Printing is off.", available: false, hint: "VGS found no printing service on this computer that it can turn on." };
+    case "absent": return { tone: "warning", text: "Printing is off.", available: false, hint: "VGS found no printing service on this computer." };
     }
     return { tone: "warning", text: reading.state === "down" ? "Printing is off." : "VGS could not check printing.", available: false, hint: "Turn Printers off and on to check again." };
 }
@@ -428,7 +428,7 @@ function printerState(p, unreached) {
     if (p.state === "stopped" && p.message !== "" && p.message !== "Paused") return { text: "Stopped: " + p.message, tone: "danger", resume: true };
     if (p.state === "stopped" || !p.accepting) return { text: "Paused", tone: "warning", resume: true };
     if (unreached.indexOf(p.uri) !== -1 || p.reasons.indexOf("offline-report") !== -1) return { text: "Offline", tone: "warning", resume: false };
-    return { text: p.state === "printing" ? "Printing" : p.reasons.indexOf("hold-new-jobs") !== -1 ? "Holding new jobs" : "Ready", tone: "", resume: false };
+    return { text: p.state === "printing" ? "Printing" : p.reasons.indexOf("hold-new-jobs") !== -1 ? "Not printing new jobs" : "Ready", tone: "", resume: false };
 }
 function jobCount(n) { return n === 1 ? "1 job" : n + " jobs"; }
 // The line after the listed jobs for N more, "" for none.

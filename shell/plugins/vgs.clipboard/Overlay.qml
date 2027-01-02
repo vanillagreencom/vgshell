@@ -30,7 +30,7 @@ FocusScope {
     property string imagesDir: ""
     // The index in `rows` that holds the selection.
     property int current: 0
-    // Whether the Clear all question shows.
+    // Whether the Clear history question shows.
     property bool confirming: false
     readonly property string filter: search.text
     readonly property var selected: current >= 0 && current < rows.length ? rows[current] : null
@@ -206,7 +206,7 @@ FocusScope {
             variant: "secondary"
             size: "sm"
             iconName: "trash"
-            text: "Clear all"
+            text: "Clear history"
             onClicked: root.requestClear()
         }
 
@@ -215,7 +215,7 @@ FocusScope {
             x: card.pad
             y: search.y + search.height + card.gap
             width: card.width - 2 * card.pad
-            // Hiding the overlay also hides Clear all. Keep its space as
+            // Hiding the overlay also hides Clear history. Keep its space as
             // long as the history has entries, including during teardown.
             height: (root.total > 0 ? clearHistory.y - card.gap : card.height - card.pad) - y
 
@@ -369,7 +369,7 @@ FocusScope {
         visible: root.confirming
         anchors.centerIn: parent
         title: "Clear the clipboard history?"
-        message: "Pinned entries stay."
+        message: "All entries that are not pinned are deleted. You cannot undo this."
         actions: [
             { label: "Cancel", role: "cancel" },
             { label: "Clear", role: "accept", variant: "danger" }

@@ -266,7 +266,7 @@ Item {
             width: layout.contentWidth
             role: "hint"
             wrapMode: Text.Wrap
-            text: "Without UDP, the system and other users: these stand under Other traffic."
+            text: "Other traffic is what VGS cannot match to one of your apps: UDP, the system and other users."
         }
         footer: [
             Column {
@@ -274,8 +274,8 @@ Item {
                 visible: root.footShown
                 height: visible ? implicitHeight : 0
                 spacing: Theme.stack.inline
-                Label { width: parent.width; visible: !!root.capture.action; text: "See all needs your permission"; role: "hint" }
-                Button { width: parent.width; text: root.capture.action ? "Allow" : "See all"; enabled: root.capture.action || root.capture.tone === "ok"; variant: "tertiary"; iconName: root.capture.action ? "shield-check" : "external-link"; onClicked: root.seeAll() }
+                Label { width: parent.width; visible: !!root.capture.action; text: "To show the traffic of every app, VGS needs your permission. Every user of this computer can then read the network traffic."; role: "hint"; wrapMode: Text.Wrap }
+                Button { width: parent.width; text: root.capture.action ? "Allow" : "See all network traffic"; enabled: root.capture.action || root.capture.tone === "ok"; variant: "tertiary"; iconName: root.capture.action ? "shield-check" : "external-link"; onClicked: root.seeAll() }
             }
         ]
     }
@@ -341,7 +341,7 @@ Item {
                 title: pop.app.name
                 message: (pop.app.pids.length === 1 ? "1 process" : pop.app.pids.length + " processes") + ", "
                     + (pop.app.connectionCount === 1 ? "1 connection" : pop.app.connectionCount + " connections")
-                cancelText: "Close"
+                cancelText: "Done"
                 onCancelled: pop.close()
                 onKilled: {
                     pop.request.next = "kill";

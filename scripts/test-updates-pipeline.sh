@@ -281,7 +281,7 @@ printf '%s\n' "$repo/bin/vgshell-pkg" >"$tree/bin/review-owner"
 stub "$stubs" gum 'case "$1" in
   confirm)
     for q; do :; done
-    case "$q" in "Start the update?"*) f=start ;; *Reboot*) f=reboot ;; Skip*) f=skip ;; Continue*) f=continue ;; *) f=other ;; esac
+    case "$q" in "Start the update?"*) f=start ;; *Restart*) f=reboot ;; Skip*) f=skip ;; Continue*) f=continue ;; *) f=other ;; esac
     if [ "$f" = reboot ]; then
       d="$(cat "$FIX/current-run")"
       [ ! -e "$d/ended" ] || : >"$FIX/ended-at-reboot"
@@ -645,7 +645,7 @@ row_full() {
   assert "the log keeps the plan box" grep -qF "Update all" "$log"
   assert "a full run lists each source installed" result_has "System installed."
   assert "a full run lists each plugin installed" result_has "Plugin acme.one installed."
-  assert "nothing core upgraded asks no reboot" no_call "gum confirm --affirmative=Reboot"
+  assert "nothing core upgraded asks no reboot" no_call "gum confirm --affirmative=Restart"
   touch "$fix/decline-acme.one"
   pipeline update.sh
   assert "a declined plugin update leaves the exit 0" test "$status" == 0
@@ -664,7 +664,7 @@ row_qt_changed() {
   printf '6.12.1\n' >"$fix/qt-after-system"
   touch "$fix/owner" "$fix/owner-changes" "$fix/running"
   PIPE_COLUMNS=160 pipeline update-source.sh pacman -y
-  assert "the system update plans to check Quickshell" out_has "Quickshell engine: check compatibility after package updates"
+  assert "the system update plans to check Quickshell" out_has "Quickshell, the program VGS runs on: check after the updates"
   assert "a Qt mismatch rebuilds after the system update" before "vgshell pkg run upgrade --manager pacman" "vgshell pkg run engine-rebuild"
   assert "the engine is checked again after the rebuild" before "vgshell pkg run engine-rebuild" "quickshell --private-check-compat"
   assert "the rebuild settles before restart" before "vgshell pkg run engine-rebuild" "vgshell restart"
@@ -705,13 +705,13 @@ row_engine_rebuild() {
     PIPE_COLUMNS=160 pipeline update.sh
     case "$scenario" in
       match)
-        assert "matching versions plan no rebuild" out_lacks "Quickshell engine: rebuild"
+        assert "matching versions plan no rebuild" out_lacks "Quickshell, the program VGS runs on: rebuild"
         assert "matching versions run no rebuild" no_call "vgshell pkg run engine-rebuild"
         assert "matching versions allow the usual early VGS self update" before "vgshell self update" "vgshell pkg run upgrade --manager pacman"
         assert "matching versions allow normal restart" has_call "vgshell restart"
         assert "matching versions leave a successful update" test "$status" == 0 ;;
       retry)
-        assert "an existing mismatch is in the plan" out_has "Quickshell engine: rebuild if Qt still differs after package updates"
+        assert "an existing mismatch is in the plan" out_has "Quickshell, the program VGS runs on: rebuild if it no longer fits after the updates"
         assert "repair with no pending packages still upgrades the system first" before "vgshell pkg run upgrade --manager pacman" "vgshell pkg run engine-rebuild"
         assert "an existing mismatch waits for repair before VGS self update" before "vgshell pkg run engine-rebuild" "vgshell self update"
         assert "a repair with no pending packages can complete" test "$status" == 0 ;;
@@ -726,7 +726,7 @@ row_engine_rebuild() {
           "Quickshell engine needs attention" "$cause Run Update all and wait for it to succeed before you restart the shell." update-all
         assert "$scenario withholds the VGS self update that would restart the shell" no_call "vgshell self update"
         assert "$scenario keeps the shell running" no_call "vgshell restart"
-        assert "$scenario withholds the reboot question" no_call "gum confirm --affirmative=Reboot" ;;
+        assert "$scenario withholds the reboot question" no_call "gum confirm --affirmative=Restart" ;;
     esac
     if [[ $scenario == fail ]]; then
       local pending
@@ -741,7 +741,7 @@ row_engine_rebuild() {
       assert "a verified engine allows a new outcome to replace the failure" outcome_is finished "" "" ""
     fi
     if [[ $scenario == probe-unread ]]; then
-      assert "an unread compatibility check is in the plan with no pending system packages" out_has "Quickshell engine: could not check compatibility"
+      assert "an unread compatibility check is in the plan with no pending system packages" out_has "Quickshell, the program VGS runs on: not checked yet"
       assert "an unread compatibility check does not add an empty system transaction" no_call "vgshell pkg run upgrade --manager pacman"
       assert "the check logs its loader error with credentials masked" diag_has "updates: engine-qt=unread reason=compat-query code=1 detail=error: Qt could not load https://…@example.invalid/qt"
       assert "the original fixture password stays out of diagnostics" test "$(grep -cF fixture-password "$state/vgshell/updates/diagnostics.log" || true)" == 0
@@ -808,7 +808,7 @@ row_failure() {
   assert "the failure stays in the developer log" diag_has "updates: failed source=mise exit=9"
   assert "a failed source asks the service for one check" test "$(grep -cxF "vgshell ipc call vgs.updates invoke check run" "$tmp/seq")" == 1
   assert "a failed source is not a stopped run" out_lacks "The update stopped."
-  assert "a failed source still asks to reboot after an upgraded kernel" has_call "gum confirm --affirmative=Reboot --negative=Later --default=false -- The run updated linux, which takes effect after a reboot. Reboot now?"
+  assert "a failed source still asks to reboot after an upgraded kernel" has_call "gum confirm --affirmative=Restart --negative=Later --default=false -- The change to linux works only after a restart. Restart now?"
   assert "the outcome separates the first failure and its cause" outcome_is failed "mise failed" "error: failed to install crush. Next: update again." ""
   pipeline update-source.sh flatpak
   assert "the next run clears the previous failure" test ! -s "$state/vgshell/updates/diagnostics.log"
@@ -839,8 +839,8 @@ columns = int(sys.argv[2])
 indent = 3
 start = text.rfind("Update result\n")
 assert start >= 0, "end block missing"
-assert text.index("Restarting the shell on the updated VGS") < start
-assert text.index("Reboot later to run the updated system.") < start
+assert text.index("Restarting VGS") < start
+assert text.index("Restart later to use the updates.") < start
 end = text[start:]
 lines = end.splitlines()[1:]
 for line in lines:
@@ -972,7 +972,7 @@ row_system_failed() {
       assert "$fixture still installs a later source" result_has "mise installed."
       assert "$fixture still updates a plugin" result_has "Plugin acme.one installed."
     fi
-    assert "$fixture lists the clean-up skipped with its cause" result_has "Orphaned packages skipped. $cause, and clean-up runs only after a system upgrade."
+    assert "$fixture lists the clean-up skipped with its cause" result_has "VGS removed no unused packages, because the system was not updated."
     if [[ $fixture == unread-pacman ]]; then
       assert "an unread system check says the VGS package is skipped in the plan" out_has "VGS: skip the package update because the system upgrade is unavailable"
       assert "an unread system check stores its own title and next step" outcome_is failed "System packages could not update" "VGS could not check them for updates. Update again later." ""
@@ -1160,7 +1160,7 @@ row_reboot() {
   printf '%s\nwayland-test\n' "$hyprland_pid" >"$rt/hypr/session/hyprland.lock"
   assert "the earlier Hyprland upgrade has the old deleted-executable condition" test "$(readlink -- "/proc/$hyprland_pid/exe")" == "$tmp/Hyprland (deleted)"
   pipeline update-source.sh plugins
-  assert "plugins alone after the earlier Hyprland upgrade ask no reboot question" no_call "gum confirm --affirmative=Reboot"
+  assert "plugins alone after the earlier Hyprland upgrade ask no reboot question" no_call "gum confirm --affirmative=Restart"
   assert "plugins alone change no package" no_call "vgshell pkg run"
   assert "plugins alone still update their pending plugin" has_call "vgshell plugin update acme.one"
   # One changed kernel and VGS package, with the owner's end choices.
@@ -1187,11 +1187,11 @@ row_reboot() {
     assert "$choice retains the run's exit" test "$status" == "$expected"
     assert "$choice asks one recheck" test "$(grep -cxF "vgshell ipc call vgs.updates invoke check run" "$tmp/seq")" == 1
     if [[ $choice == yes ]]; then
-      assert "-y prints the changed kernel reason" out_has "The run updated linux, which takes effect after a reboot."
-      assert "-y asks no reboot question" no_call "gum confirm --affirmative=Reboot"
+      assert "-y prints the changed kernel reason" out_has "The change to linux works only after a restart."
+      assert "-y asks no reboot question" no_call "gum confirm --affirmative=Restart"
     else
       assert "$choice records the run's end before the reboot question" test -e "$fix/ended-at-reboot"
-      assert "$choice asks the reboot question before any shell restart" none_before "vgshell restart" "gum confirm --affirmative=Reboot"
+      assert "$choice asks the reboot question before any shell restart" none_before "vgshell restart" "gum confirm --affirmative=Restart"
     fi
     case "$choice" in
       reboot|failed-reboot) assert "$choice runs reboot on the owner's press" has_call "vgshell power reboot" ;;
@@ -1218,14 +1218,14 @@ if sys.argv[2] == "reboot":
     assert result < recheck, "successful Reboot leaves recheck to EXIT"
 else:
     assert recheck < result, "result list must follow recheck"
-    assert text.index("Restarting the shell on the updated VGS") < recheck, "recheck must follow restart"
+    assert text.index("Restarting VGS") < recheck, "recheck must follow restart"
 PY
     if [[ $choice == failed-restart || $choice == interrupted-restart || $choice == restart-unavailable ]]; then
       assert "a restart failure after the recorded end is a failed result" result_has "VGS could not restart. Restart the computer when you are ready."
       assert "a restart failure replaces the finished outcome" outcome_is failed "VGS could not restart" "Restart the computer when you are ready." computer-restart
     elif [[ $choice == no-desktop ]]; then
-      assert "an unreachable desktop leaves the update finished" outcome_is finished "" "The shell restarts at your next login." shell-restart
-      assert "an unreachable desktop adds a nonfailed result" result_has "The shell restarts at your next login."
+      assert "an unreachable desktop leaves the update finished" outcome_is finished "" "VGS restarts when you log in again." shell-restart
+      assert "an unreachable desktop adds a nonfailed result" result_has "VGS restarts when you log in again."
       assert "an unreachable desktop counts no failed part" out_lacks "parts failed"
     else
       assert "$choice keeps the finished run's outcome" outcome_is finished "" "" ""
@@ -1240,7 +1240,7 @@ row_reboot_core() {
   reboot_hook
   printf 'linux 6.2-1\nlinux-headers 6.2-1\nmesa 24.1-1\nvgshell-git 0.1.0.r1-1\n' >"$fix/installed-after"
   pipeline update.sh
-  assert "an upgraded kernel the hook names asks to reboot, naming it" has_call "gum confirm --affirmative=Reboot --negative=Later --default=false -- The run updated linux, which takes effect after a reboot. Reboot now?"
+  assert "an upgraded kernel the hook names asks to reboot, naming it" has_call "gum confirm --affirmative=Restart --negative=Later --default=false -- The change to linux works only after a restart. Restart now?"
   assert "the installed packages are read before the first package step" before "pacman -Q" "vgshell pkg run upgrade --manager pacman"
   assert "the installed packages are read again after the last" before "vgshell pkg run upgrade --manager aur" "pacman -Q"
   assert "the hook is read under pacman's RootDir" has_call "pacman-conf RootDir"
@@ -1250,13 +1250,13 @@ row_reboot_core() {
   printf 'linux 6.1-1\nmesa 24.1-1\nvgshell-git 0.1.0.r1-1\nfirefox 130-1\n' >"$fix/installed"
   printf 'linux 6.1-1\nmesa 24.1-1\nvgshell-git 0.1.0.r1-1\nfirefox 131-1\nfoo 1-1\n' >"$fix/installed-after"
   pipeline update.sh
-  assert "nothing the hook names upgraded asks no reboot" no_call "gum confirm --affirmative=Reboot"
+  assert "nothing the hook names upgraded asks no reboot" no_call "gum confirm --affirmative=Restart"
   # A new package the hook names is no upgrade, which its trigger lists.
   reset_fix
   reboot_hook
   printf 'linux 6.1-1\nlinux-lts 6.6-1\nmesa 24.1-1\nvgshell-git 0.1.0.r1-1\n' >"$fix/installed-after"
   pipeline update.sh
-  assert "a new kernel package asks no reboot" no_call "gum confirm --affirmative=Reboot"
+  assert "a new kernel package asks no reboot" no_call "gum confirm --affirmative=Restart"
   # A file system tool needs a reboot only while its file system is mounted.
   reset_fix
   reboot_hook
@@ -1264,19 +1264,16 @@ row_reboot_core() {
   printf 'linux 6.1-1\nmesa 24.1-1\nvgshell-git 0.1.0.r1-1\nbtrfs-progs 6.11-1\n' >"$fix/installed-after"
   printf 'ext4\ntmpfs\n' >"$fix/fstypes"
   pipeline update.sh
-  assert "btrfs-progs with no btrfs mounted asks no reboot" no_call "gum confirm --affirmative=Reboot"
+  assert "btrfs-progs with no btrfs mounted asks no reboot" no_call "gum confirm --affirmative=Restart"
   printf 'btrfs\ntmpfs\n' >"$fix/fstypes"
   rm -f -- "${fix:?}/installed-asked"
   pipeline update.sh
-  # The question is wider than the content edges of an 80-column terminal,
-  # so its last word goes on a line of its own.
-  assert "btrfs-progs with btrfs mounted asks to reboot" has_call "gum confirm --affirmative=Reboot --negative=Later --default=false -- The run updated btrfs-progs, which takes effect after a reboot. Reboot"
-  assert "the btrfs-progs reboot question ends on its wrapped line" has_call "now?"
+  assert "btrfs-progs with btrfs mounted asks to reboot" has_call "gum confirm --affirmative=Restart --negative=Later --default=false -- The change to btrfs-progs works only after a restart. Restart now?"
   # Without the hook no package needs a reboot.
   reset_fix
   printf 'linux 6.2-1\nmesa 24.1-1\nvgshell-git 0.1.0.r1-1\n' >"$fix/installed-after"
   pipeline update.sh
-  assert "an upgraded kernel without the hook asks no reboot" no_call "gum confirm --affirmative=Reboot"
+  assert "an upgraded kernel without the hook asks no reboot" no_call "gum confirm --affirmative=Restart"
   assert "a run without the hook ends successfully" test "$status" == 0
   # A hook bin/facts cannot read is logged, and the run still ends.
   reset_fix
@@ -1286,7 +1283,7 @@ row_reboot_core() {
   pipeline update.sh
   assert "an unreadable hook is logged" diag_has "updates: reboot-packages=failed exit=1"
   assert "an unreadable hook leaves the run successful" test "$status" == 0
-  assert "an unreadable hook asks no reboot" no_call "gum confirm --affirmative=Reboot"
+  assert "an unreadable hook asks no reboot" no_call "gum confirm --affirmative=Restart"
   assert "an unreadable facts judgement warns once and adds one result" test "$(grep -cF "VGS could not check whether a restart is needed." "$tmp/out")" == 2
   assert "an unreadable facts judgement stands in the result list" result_has "VGS could not check whether a restart is needed."
   assert "an unreadable facts judgement exposes no raw key" out_lacks "updates-facts: refused:"
@@ -1321,16 +1318,16 @@ PY
       assert "$answer asks only pacman's removal question once" test "$(grep -cF ':: Do you want to remove these packages? [Y/n]' "$tmp/out")" == 1
       assert "$answer leaves the run successful" test "$status" == 0
       if [[ $answer == no ]]; then
-        assert "a pacman no is declined, not a failed part" result_has "Orphaned packages skipped. You declined it."
+        assert "a pacman no is declined, not a failed part" result_has "Unused packages skipped. You declined it."
       else
-        assert "a pacman yes records removal, not installation" result_has "Orphaned packages removed."
+        assert "a pacman yes records removal, not installation" result_has "Unused packages removed."
       fi
     fi
   done
   rm -f -- "$fix/interrupt-remove"
   touch "$fix/fail-orphan-info"
   pipeline update.sh
-  assert "an unreadable orphan list is a skipped part" result_has "Orphaned packages skipped. VGS could not check which packages are unused. Update again later."
+  assert "an unreadable orphan list is a skipped part" result_has "Unused packages skipped. VGS could not check which packages are unused. Update again later."
   assert "an unreadable orphan list leaves the run successful" test "$status" == 0
   assert "the run's check follows an unreadable orphan list" before "vgshell pkg orphan-info foo bar" "vgshell ipc call vgs.updates invoke check run"
   assert "an unreadable build-tool read starts no removal" no_call "vgshell pkg run remove"
@@ -1345,7 +1342,7 @@ JS
   pipeline update.sh
   assert "an unreadable plugin list is a skipped part" result_has "Plugins skipped. VGS could not check them for updates. Update again later."
   assert "an unreadable plugin list shows as unchecked in the plan box" out_has "Plugins: could not check for updates"
-  assert "a failed orphan removal is a failed part with its cause" result_has "Orphaned packages failed. Another package manager is running, or one that stopped left its lock behind."
+  assert "a failed orphan removal is a failed part with its cause" result_has "Unused packages failed. Another package manager is running, or one that stopped left its lock behind."
   assert "a failed shell restart is a failed part" result_has "VGS could not restart. Restart the computer when you are ready."
   assert "failed removal and restart end the run with 1" test "$status" == 1
   reset_fix
@@ -1376,7 +1373,7 @@ ROWS
   printf 'error: connection failed\n' >"$fix/aur-info-error"
   printf '1\n' >"$fix/aur-info-status"
   pipeline update.sh
-  assert "a failed helper query skips clean-up in the result list" result_has "Orphaned packages skipped. VGS could not check which packages are unused. Update again later."
+  assert "a failed helper query skips clean-up in the result list" result_has "Unused packages skipped. VGS could not check which packages are unused. Update again later."
   assert "a failed helper query records the whole-read cause" diag_has "updates: orphans=info-unread cause=query=paru cause=1"
   assert "a failed helper query starts no removal" no_call "vgshell pkg run remove"
   assert "a failed helper query leaves the run successful" test "$status" == 0
@@ -1451,7 +1448,7 @@ row_yes() {
   printf 'foo\n' >"$fix/orphans"
   pipeline update.sh -y
   assert "-y asks no start question" test "$(grep -c 'Start the update' "$tmp/seq")" == 0
-  assert "-y reports that orphans stay" out_has "The orphaned packages were kept. Open Updates to review them."
+  assert "-y reports that orphans stay" out_has "VGS kept the unused packages. You can remove them at the next system update."
   assert "-y starts no removal" no_call "vgshell pkg run remove"
   assert "-y still runs the system step" has_call "vgshell pkg run upgrade --manager pacman"
 }
@@ -1905,7 +1902,7 @@ row_doas() {
   assert "a doas update exits 0" test "$status" == 0
   assert "a doas update starts no sudo session" test "$(grep -c '^sudo /usr/bin/true' "$tmp/seq")" == 0
   assert "a doas update takes its snapshot through doas" has_call "doas snapper -c root create -c number -d VGS update"
-  assert "a doas update names doas in the plan box" out_has "Snapshot: snapper through doas, first"
+  assert "a doas update plans the snapshot" out_has "Snapshot: made first, with snapper"
   assert "a doas update runs the system step" has_call "vgshell pkg run upgrade --manager pacman"
   # A refused sudo password skips what needs it; the rest runs.
   reset_fix
@@ -1936,7 +1933,7 @@ row_vgs_only() {
   assert "the single VGS plan discloses the system count and partial-upgrade reason" "$node_bin" - "$tmp/out" <<'JS'
 const assert=require("node:assert/strict"),fs=require("node:fs");
 const text=fs.readFileSync(process.argv[2],"utf8").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,"").replace(/\s+/g," ");
-assert.ok(text.includes("System: 123 updates. System packages update first so package versions stay compatible."));
+assert.ok(text.includes("System: 123 updates. System packages come first, so that everything fits together."));
 JS
 }
 # The new helper step runs through stand-ins only. A failed install skips
@@ -2084,7 +2081,7 @@ JS
     elif [[ $expected == aur ]]; then
       assert "tracked devel update has no separate rebuild" no_call "vgshell pkg run reinstall --manager aur"
       assert "the tracked build plan gives the actual build version" out_has "VGS: the AUR updates install the new VGS package (0.1.0.r738.gbbbbbbb)."
-      assert "the tracked build plan explains paru's version" out_has "paru's list shows the recipe's stored version, which may be older."
+      assert "the tracked build plan explains paru's version" out_has "paru may show an older number."
     elif [[ $expected == unknown ]]; then
       assert "$pending advisory failure skips the VGS rebuild" no_call "vgshell pkg run reinstall --manager aur"
       assert "$pending advisory failure is a skipped part without a protocol failure" result_has "VGS skipped. VGS could not check it for updates. Update again later."
@@ -2150,10 +2147,10 @@ row_vgs_step() {
     assert "$name plans its reason" out_has "$plan"
   done <<'ROWS'
 package|"vgshell-git"||paru||VGS: current
-package|"vgshell"|no-aur-helper|||VGS: the vgshell package is behind, and no AUR helper is here to update it
-package|"vgshell"|no-aur-helper||pikaur -Sua|VGS: the vgshell package updates with its package manager
-package|"vgshell"|package-manager|paru||VGS: the vgshell package updates with its package manager
-nix|null|nix|paru||VGS: its flake updates it
+package|"vgshell"|no-aur-helper|||VGS: a new version is out, but this computer has no paru or yay to install it
+package|"vgshell"|no-aur-helper||pikaur -Sua|VGS: your package manager updates it
+package|"vgshell"|package-manager|paru||VGS: your package manager updates it
+nix|null|nix|paru||VGS: your flake updates it
 checkout|null||paru||VGS: current
 ROWS
   reset_fix
@@ -2280,7 +2277,7 @@ row_log() {
   mv -- "$stubs/less" "$tmp/less.off"
   log_tui no
   mv -- "$tmp/less.off" "$stubs/less"
-  assert "the log TUI without less holds its refusal until a key" test "$status:$(first_line)" == "124:The log reader is unavailable. Open Updates to try again."
+  assert "the log TUI without less holds its refusal until a key" test "$status:$(first_line)" == "124:To read the log here, install the program less."
   assert "the held pager refusal shows the Failed prompt" out_has "$failed_prompt"
   log_tui yes
   assert "the log TUI opens the log the pipeline wrote, at its end" seq_is "less -R +G -- $log"
@@ -2542,7 +2539,7 @@ control system-plan-silent 'system_plan="System: $_updates_pending_count $update
 control vgs-plan-names-unused-aur 'var after = aur ? "after AUR updates" : "after the system upgrade";' 'var after = "after AUR updates";' row_vgs_only UpdatesLogic.js
 control vgs-plan-omits-build-version 'input.buildVersion ? " (" + input.buildVersion + ")."' 'input.buildVersion ? "."' row_vgs_devel UpdatesLogic.js
 control custom-config-lost 'custom_config_args=(--config "$custom_config")' 'custom_config_args=()' row_helper_configs
-control later-powers '    1) echo "Reboot later to run the updated system." ;;' '    1) "$_updates_vgshell" power reboot ;;' row_reboot
+control later-powers '    1) echo "Restart later to use the updates." ;;' '    1) "$_updates_vgshell" power reboot ;;' row_reboot
 control no-success-recheck '  _updates_recheck' '  :' row_reboot
 control recheck-before-service 'local reply status polls=0' 'local reply status polls=300' row_recheck_replaced_tree
 control no-failure-recheck '[[ -f $dir/checked ]] || _updates_recheck' ':' row_interrupted
@@ -2567,7 +2564,7 @@ control rebuild-after-aur-refusal 'if [[ $rebuild_run == 1 && $_updates_outcome 
 control rebuild-after-complete-build-failure '[[ $_updates_outcome == failed && $_updates_exit -lt 128 && $_updates_refused == 0 && $_updates_build_complete == 1 && ${#_updates_failed_builds[@]} -gt 0 ]]' 'false' row_aur_rebuild_stopped
 control build-tools-offered 'const candidates = info.packages.filter(row => !row.builds.length);' 'const candidates = info.packages;' row_orphans
 control orphans-after-session '      _updates_orphans' '      vgs_tui_sudo_session end; _updates_orphans' row_orphans
-control orphan-removal-unjudged '_updates_source orphans "Orphaned packages" "$_updates_vgshell" pkg run remove --manager pacman "${orphans[@]}"' \
+control orphan-removal-unjudged '_updates_source orphans "Unused packages" "$_updates_vgshell" pkg run remove --manager pacman "${orphans[@]}"' \
   '"$_updates_vgshell" pkg run remove --manager pacman "${orphans[@]}"' row_orphans
 # Restore output() at the exact helper query that used to lose every
 # record on exit 1. Exercise the same production owner through the fixture
@@ -2586,7 +2583,7 @@ red=0
 QUIET=1 row_orphans
 cp -- "$tmp/orphan-review-owner" "$tree/bin/review-owner"
 check "the old partial-output loss fails the foreign metadata row" test "$red" -gt 0
-check "the old loss skips clean-up on the lost partial read" result_has "Orphaned packages skipped. VGS could not check which packages are unused. Update again later."
+check "the old loss skips clean-up on the lost partial read" result_has "Unused packages skipped. VGS could not check which packages are unused. Update again later."
 check "the old loss drops the known package's build declaration" out_lacks "ttfx-codegen (build tool for ttfx)"
 copy_with orphan-query-not-aur-only "$tree/bin/lib/pkg-review.js" \
   '"-Si", "--aur", "--", ...foreign' '"-Si", "--", ...foreign'

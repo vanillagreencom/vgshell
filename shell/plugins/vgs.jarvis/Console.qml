@@ -47,15 +47,17 @@ FocusScope {
     onEditorShownChanged: if (!editorShown) ownerTasks.editing = null
     readonly property var openedSession: page !== "conversation" || shownPage.session === undefined ? null
         : allSessions.find(row => row.id === shownPage.session) || null
-    readonly property string pageTitle: ({ chat: "Jarvis", tasks: "Owner Tasks", history: "History", snooze: "Snooze",
+    readonly property string pageTitle: ({ chat: "Jarvis", tasks: "Your tasks", history: "History", snooze: "Snooze",
         reply: "Reply to " + (ownerTasks.editing === null ? "" : ownerTasks.askerInSentence(ownerTasks.editing.asker)),
-        conversation: shownPage.answer !== undefined ? "Answer from Jarvis main" : "Conversation" })[page]
+        conversation: shownPage.answer !== undefined ? "From your main computer" : "Conversation" })[page]
     onPageChanged: problem = ""
     // The History filter's choice, an index of historyKinds.
     property int historyType: 0
     readonly property var historyKinds: ["all", "conversation", "task", "problem"]
-    // Lines stay readable in a window wider than the console opens in.
-    readonly property real columnWidth: Math.min(layout.contentWidth, Theme.size.window.width)
+    // Lines stay as wide as in the window the console opens in, less its
+    // insets, so they stay readable in a wider one and break at the same
+    // words when the compositor widens the window after its first frame.
+    readonly property real columnWidth: Math.min(layout.contentWidth, Theme.size.window.width - 2 * layout.contentInset)
 
     function holds(name) { return pages.some(entry => entry.page === name); }
     // Show ENTRY, { page, ... }, over the page on show, from the control OPENER.
@@ -194,7 +196,7 @@ FocusScope {
     readonly property string livePartial: state !== null && state.turn.kind === "collecting" ? state.turn.partial : ""
     readonly property var transcriptRows: rows()
     readonly property var messageLimit: Gate.messageLimit(Session.TRANSCRIPT_CHARS)
-    readonly property string historyLimit: "History keeps the newest 20 failures.\nSearch and the filter use only these records."
+    readonly property string historyLimit: "The newest 20 problems, and your latest conversations until Jarvis or VGS restarts. VGS does not save conversations to disk."
     // A duplex voice takes no typed message (Session.sayRefusal): the
     // message box stays, locked, under one notice that says how to talk.
     readonly property bool speechOnly: state !== null && state.engine.kind === "duplex"
@@ -422,7 +424,7 @@ FocusScope {
     // The notice over the locked message box under a voice that takes
     // speech only. The Talk link opens the current binding in Settings.
     function speechOnlyLine(route, hold) {
-        const message = (route === undefined || route === null ? "This voice" : route.text) + " takes speech only.";
+        const message = (route === undefined || route === null ? "This voice" : route.text) + " only hears. Choose another one to write.";
         const talk = "[Talk key](page:vgs.jarvis/Settings/Keys)";
         return message + (hold ? " Hold the " + talk + " while you speak."
             : " Press the " + talk + " to talk, then press it again to close the call.");
@@ -456,9 +458,9 @@ FocusScope {
             return "Jarvis could not read the main computer's name. Check [Main computer](page:vgs.jarvis/Settings/jarvisMain).";
         if (reach.cause === "forward-confirm-invalid")
             return blocked + "the Jarvis package in your home folder has a forward confirmation setting that is not on or off.";
-        const destination = "Requests that need your main Jarvis go to " + reach.host + ". ";
-        const checked = reach.checkedAt === null ? "" : " Checked " + Gate.sessionClock(reach.checkedAt) + ".";
-        if (reach.reachable === true) return destination + "It is reachable." + checked;
+        const destination = "Some requests go to " + reach.host + ". ";
+        const checked = reach.checkedAt === null ? "" : " Checked at " + Gate.sessionClock(reach.checkedAt) + ".";
+        if (reach.reachable === true) return destination + "It answers." + checked;
         if (reach.reachable === false) return destination + "It did not answer. Requests wait here." + checked;
         return destination + "Not checked yet.";
     }
@@ -488,7 +490,7 @@ FocusScope {
     function sendReason() {
         if (shell === null || state === null) return "Wait for Jarvis to be ready.";
         if (refusal !== null) return refusalText(refusal);
-        return entryField.text.trim() === "" ? "Type a message to Jarvis first." : "";
+        return entryField.text.trim() === "" ? "Write something first." : "";
     }
 
     function refusalReply(reply) {
@@ -558,9 +560,12 @@ FocusScope {
         }));
     }
 
+    // A person's words for each label a note carries (backend/Policy.js SOURCES).
+    readonly property var originWords: ({ speech: "your own words", desktop: "your desktop", clipboard: "what you copied", file: "a file",
+        screen: "your screen", web: "a web page", command: "a command", agent: "another agent" })
     function originText(labels) {
         const shown = labels.filter(label => label !== "home");
-        return "Sources: " + (shown.length === 0 ? "home" : shown.join(", "));
+        return "From: " + (shown.length === 0 ? "your own words or notes" : shown.map(label => originWords[label]).join(", "));
     }
 
     function memoryProblemText(problem) {
@@ -708,7 +713,7 @@ FocusScope {
                 objectName: "tasksAction"
                 size: "sm"
                 iconName: "inbox"
-                label: "Owner Tasks"
+                label: "Your tasks"
                 count: ownerTasks.openCount > 0 ? String(ownerTasks.openCount) : ""
                 countRing: Theme.surface.level.sunken.background
                 checked: root.holds("tasks")
@@ -739,9 +744,9 @@ FocusScope {
                 }
                 Menu {
                     id: moreMenu
-                    MenuItem { text: "Jarvis home"; onTriggered: root.shell.surfaces.openPage("vgs.jarvis", "Settings/home") }
-                    MenuItem { text: "Message limits"; opensDialog: true; onTriggered: limitsHelp.show(text, root.messageLimit.info, moreMenu.keyChose) }
-                    MenuItem { text: "History limits"; opensDialog: true; onTriggered: limitsHelp.show(text, root.historyLimit, moreMenu.keyChose) }
+                    MenuItem { text: "Home folder"; onTriggered: root.shell.surfaces.openPage("vgs.jarvis", "Settings/home") }
+                    MenuItem { text: "How long a message can be"; opensDialog: true; onTriggered: limitsHelp.show(text, root.messageLimit.info, moreMenu.keyChose) }
+                    MenuItem { text: "What History keeps"; opensDialog: true; onTriggered: limitsHelp.show(text, root.historyLimit, moreMenu.keyChose) }
                     MenuItem {
                         text: "Close Jarvis"
                         iconName: "x"
@@ -792,7 +797,7 @@ FocusScope {
                 visible: root.page === "chat" && !root.blocked && text !== ""
                 tone: "warning"
                 text: root.statusLook.statusTitle === undefined ? ""
-                    : "Sign in to the AI app you want to use.\n[Choose AI model](page:vgs.jarvis/Settings/brain)"
+                    : "Jarvis needs an AI. [Choose one](page:vgs.jarvis/Settings/brain)"
                 onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
             }
             // The main Jarvis's reachability, in the fixed header so a long
@@ -821,7 +826,7 @@ FocusScope {
                 tone: "warning"
                 title: connectTarget !== null && root.waitingForMain ? WidgetView.FORWARD_WAIT_TEXT : ""
                 plain: connectTarget !== null
-                text: !warns ? "" : connectTarget !== null ? "Tailscale is off. Requests for your main Jarvis wait here."
+                text: !warns ? "" : connectTarget !== null ? "Tailscale is off, so requests for your main computer wait here."
                     : root.waitingForMain ? root.waitingWarning(reach) : root.reachText(reach)
                 linkText: connectTarget !== null ? "Turn on Tailscale" : ""
                 onActivated: {
@@ -837,7 +842,7 @@ FocusScope {
                 id: taskFilter
                 objectName: "taskFilter"
                 visible: root.tasksShown && ownerTasks.list.kind !== "unsupported"
-                Accessible.name: "Owner Tasks"
+                Accessible.name: "Your tasks"
                 model: ownerTasks.sectionNames
                 currentIndex: ownerTasks.sectionKeys.indexOf(ownerTasks.section)
                 onActivated: index => {
@@ -938,7 +943,7 @@ FocusScope {
                         Label {
                             width: parent.width
                             role: "label"
-                            text: modelData.kind === "replace" ? "Memory note edit waiting" : "Memory note waiting"
+                            text: modelData.kind === "replace" ? "A changed note waits for you" : "A new note waits for you"
                             color: Theme.color.textMuted
                             textFormat: Text.PlainText
                         }
@@ -976,12 +981,12 @@ FocusScope {
                             spacing: Theme.control.gap
                             Button {
                                 id: confirmButton
-                                text: "Confirm"
+                                text: "Save note"
                                 iconName: "check"
                                 onClicked: root.answerMemory("confirm", modelData, index)
                             }
                             Button {
-                                text: "Discard"
+                                text: "Delete note"
                                 iconName: "trash-2"
                                 variant: "danger"
                                 onClicked: root.answerMemory("discard", modelData, index)
@@ -1083,13 +1088,13 @@ FocusScope {
                     role: "bodyStrong"
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    text: root.openedSession === null ? "Conversation expired" : root.openedSession.title || "Conversation"
+                    text: root.openedSession === null ? "This conversation is deleted" : root.openedSession.title || "Conversation"
                 }
                 Label {
                     width: parent.width
                     visible: root.openedSession !== null
                     role: "hint"
-                    text: root.openedSession === null ? "" : Timestamp.text(root.openedSession.started, Time.now.getTime()) + (root.openedSession.expired ? " · Earlier turns have expired" : "")
+                    text: root.openedSession === null ? "" : Timestamp.text(root.openedSession.started, Time.now.getTime()) + (root.openedSession.expired ? " · The beginning is deleted" : "")
                     color: Theme.color.textMuted
                     wrapMode: Text.Wrap
                 }
@@ -1161,7 +1166,7 @@ FocusScope {
                             minimumHeight: 0
                             placeholderText: "Message Jarvis"
                             textFormat: TextEdit.PlainText
-                            disabledReason: root.speechOnly ? "Typing is off for this voice." : ""
+                            disabledReason: root.speechOnly ? "This voice only hears." : ""
                             onCursorRectangleChanged: {
                                 draftScroll.contentY = Math.max(0, Math.min(draftScroll.contentHeight - draftScroll.height,
                                     Math.max(cursorRectangle.y + cursorRectangle.height - draftScroll.height,
@@ -1269,7 +1274,7 @@ FocusScope {
             availableHeight: parent.height - 2 * Theme.dialog.margin
             title: model ? "Change the AI model?" : "Change the effort?"
             message: "This ends the conversation and starts a new one."
-            actions: [{ label: model ? "Change model" : "Change effort", role: "accept" }, { label: "Cancel", role: "cancel" }]
+            actions: [{ label: model ? "Change model" : "Change", role: "accept" }, { label: "Cancel", role: "cancel" }]
             onAccepted: root.closeChoice(true)
             onRejected: root.closeChoice(false)
         }

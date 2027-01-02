@@ -24,38 +24,38 @@ function tasks(rows, query) {
 function operation(row) {
     var labels = {
         "web.search": "Searching the web",
-        "help": "Reading help", "memory.search": "Searching memory notes", "memory.read": "Reading memory notes",
-        "memory.propose": "Adding a memory note", "memory.replace": "Replacing a memory note",
-        "fleet.request": "Sending a fleet request", "fleet.forward": "Forwarding a request to your main Jarvis",
-        "fleet.forward.stop": "Stopping forwarding",
-        "windows.list": "Listing windows", "windows.focus": "Focusing a window",
-        "windows.reveal": "Revealing a window", "windows.move": "Moving a window", "windows.resize": "Resizing a window",
-        "windows.close": "Closing a window", "windows.fullscreen": "Changing a window's full-screen state",
-        "windows.float": "Changing a window's floating state", "windows.workspace": "Moving a window to a workspace",
+        "help": "Reading help", "memory.search": "Searching your notes", "memory.read": "Reading your notes",
+        "memory.propose": "Adding a note", "memory.replace": "Replacing a note",
+        "fleet.request": "Asking your other agents", "fleet.forward": "Asking Jarvis on your main computer",
+        "fleet.forward.stop": "Ending the questions to your main computer",
+        "windows.list": "Listing windows", "windows.focus": "Going to a window",
+        "windows.reveal": "Showing a window", "windows.move": "Moving a window", "windows.resize": "Resizing a window",
+        "windows.close": "Closing a window", "windows.fullscreen": "Changing full screen",
+        "windows.float": "Letting a window float", "windows.workspace": "Moving a window to a workspace",
         "workspaces.list": "Listing workspaces", "workspaces.focus": "Showing a workspace",
-        "workspaces.special": "Toggling a special workspace", "windows.monitor": "Focusing a monitor",
-        "apps.list": "Listing applications", "apps.launch": "Launching an application", "apps.terminal": "Opening a terminal",
+        "workspaces.special": "Showing or hiding a scratchpad", "windows.monitor": "Going to a display",
+        "apps.list": "Looking at your apps", "apps.launch": "Opening an app", "apps.terminal": "Opening a terminal",
         "apps.open": "Opening a file or folder", "apps.url": "Opening a web address",
         "input.text": "Typing text", "input.key": "Pressing a key", "input.click": "Clicking", "input.scroll": "Scrolling",
-        "clipboard.read": "Reading the clipboard", "clipboard.write": "Writing to the clipboard",
-        "media.play": "Playing media", "media.pause": "Pausing media", "media.next": "Playing the next media item",
-        "media.volumeStep": "Changing the volume", "media.volume": "Setting the volume", "media.mute": "Changing mute",
+        "clipboard.read": "Reading what you copied", "clipboard.write": "Copying text",
+        "media.play": "Playing media", "media.pause": "Pausing media", "media.next": "Playing the next one",
+        "media.volumeStep": "Changing the volume", "media.volume": "Setting the volume", "media.mute": "Muting or unmuting",
         "media.brightness": "Changing brightness", "notify.notification": "Showing a notification",
         "files.list": "Listing files", "files.read": "Reading a file", "files.search": "Searching files",
         "files.write": "Writing a file", "files.mkdir": "Creating a folder",
         "files.move": "Moving a file", "files.delete": "Deleting a file",
-        "vision.screen": "Reading the screen", "vision.monitor": "Reading a monitor", "vision.window": "Reading a window",
-        "vision.region": "Reading a screen region", "vision.area": "Reading a selected screen area",
+        "vision.screen": "Looking at the screen", "vision.monitor": "Looking at a display", "vision.window": "Looking at a window",
+        "vision.region": "Looking at a part of the screen", "vision.area": "Looking at the part you chose",
         "task.start": "Starting a coding task", "screen.task": "Running a Skydive task",
         "screen.show": "Showing where something is on the screen",
-        "harness.files": "Changing files through the brain's program",
-        "harness.command": "Running a command through the brain's program", "release": "Sending content"
+        "harness.files": "Changing files",
+        "harness.command": "Running a command", "release": "Sending content"
     };
     if (row.tool === "browser") return row.effect === "read" ? "Reading a web page"
-        : row.effect === "input" ? "Interacting with a web page" : row.effect === "external" ? "Submitting a web form" : "Using the browser";
-    if (row.tool === "shell.argv") return row.effect === "read" ? "Reading command output"
-        : row.effect === "external" ? "Running a command with network access" : "Running a command";
-    if (row.tool === "shell.line") return row.effect === "external" ? "Running shell text with network access" : "Running shell text";
+        : row.effect === "input" ? "Using a web page" : row.effect === "external" ? "Sending a web form" : "Using the browser";
+    if (row.tool === "shell.argv") return row.effect === "read" ? "Reading the result of a command"
+        : row.effect === "external" ? "Running a command that uses the internet" : "Running a command";
+    if (row.tool === "shell.line") return row.effect === "external" ? "Running commands that use the internet" : "Running commands";
     return labels[row.tool] === undefined ? "The action" : labels[row.tool];
 }
 
@@ -147,8 +147,8 @@ function explain(row) {
         "password-target": "Jarvis cannot enter input in a password field.",
         "session-locked": "The desktop was locked.",
         "terminal-input": "Jarvis cannot send keys or pointer input to a terminal.",
-        "terminal-text": "Typing into a terminal needs the Trusted safety level in Jarvis settings.",
-        "unconfined-command": "Running this command needs the Trusted safety level in Jarvis settings.",
+        "terminal-text": "Typing into a terminal needs Trusted under Permissions in Jarvis settings.",
+        "unconfined-command": "Running this command needs Trusted under Permissions in Jarvis settings.",
         "voice-physical": "This approval needs your keyboard or pointer.",
         "voice-timing": "The spoken answer arrived outside the approval time.",
         cancel: "You said no to this request.",
@@ -167,7 +167,7 @@ function explain(row) {
         "router-closed": "Jarvis was stopping when this request came.",
         "audit-write": "Jarvis could not write its record of actions, so it did not act.",
         "allowed-grants": "Jarvis could not read the actions you always allow.",
-        "policy-profile": "Jarvis could not read your Safety level.",
+        "policy-profile": "Jarvis could not read your Permissions.",
         "policy-changed": "The permission for this action changed before it started.",
         "input-grants": "Jarvis could not read the apps and sites you allow input in.",
         "grant-limit": "This conversation reached its limit of apps and sites you allow input in. Start a new conversation first.",
@@ -194,11 +194,11 @@ function explain(row) {
         "ocr-unavailable": "The program that reads text in a picture is not installed. Jarvis settings show what is missing.",
         "screenshot-limit": "Jarvis took as many pictures of the screen as it can for one request.",
         "hyprland-read": "Jarvis could not check which windows were open.",
-        "monitor-shape": "Jarvis could not check the size of a monitor.",
-        "monitor-absent": "Jarvis could not find that monitor.",
+        "monitor-shape": "Jarvis could not check the size of a display.",
+        "monitor-absent": "Jarvis could not find that display.",
         "window-absent": "The window was not open.",
         "window-shape": "Jarvis could not check where a window was.",
-        "window-hidden": "The window was not showing on a monitor.",
+        "window-hidden": "The window was not showing on a display.",
         "private-window": "This window is on your list of private windows.",
         "window-off-screen": "The window was outside the screen.",
         "region-off-screen": "Part of the area was outside the screen.",

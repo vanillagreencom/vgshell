@@ -8,7 +8,7 @@
 // editor's Save (bin/lib/pkg-review-settings.sh) through a tree copy of
 // bin/vgshell-pkg on a pseudo-terminal, since the owner refuses a write
 // without one. Stand-ins for the tui and choice functions answer Save,
-// Return to editor, then cancel, and log each line the editor shows.
+// Back, then cancel, and log each line the editor shows.
 "use strict";
 const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict"),cp=require("node:child_process");
 const [root,mode]=process.argv.slice(2),repo=path.resolve(__dirname,"../../.."),tree=path.join(root,"tree");
@@ -54,7 +54,7 @@ vgs_pkg_review_choose() {
       : >"$log.saved"
       [[ $mode != offline-editor-changed ]] || printf ' ' >>"$file"
       printf 'Save\\n' ;;
-    'Keep your choices') printf 'Return to editor\\n' ;;
+    'You keep your choices.') printf 'Back\\n' ;;
     *) return 1 ;;
   esac
 }

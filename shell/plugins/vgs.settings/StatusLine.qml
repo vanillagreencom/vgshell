@@ -156,7 +156,7 @@ Column {
     bottomPadding: Theme.subTextRoom(subText, Positioner.index, Positioner.isLastItem, parent)
 
     // What Replace's open field adds to the hint.
-    readonly property string replaceNote: entering && stored ? "The saved key stays until you save a replacement" : ""
+    readonly property string replaceNote: entering && stored ? "Your old key stays until you save a new one" : ""
 
     Field {
         id: field

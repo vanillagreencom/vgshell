@@ -108,7 +108,7 @@ else
 fi
 if [[ $verb == rebuild || ( $verb == prepare && ( $managed == absent || $managed == failed ) ) ]]; then
   [[ $inventory == only ]] || finish unrelated-rebuild 'VGS stopped, because this would also rebuild your other Hyprland plugins. Nothing was changed.'
-  printf '%s\n' 'VGS downloads Lens effect and builds it for your version of Hyprland.'
+  printf '%s\n' 'VGS downloads hyprglass from github.com/hyprnux/hyprglass and builds it for your version of Hyprland. It is not made by VGS, and it runs inside Hyprland.'
 fi
 case $verb in
   prepare) question='Turn on Lens effect?' ;;

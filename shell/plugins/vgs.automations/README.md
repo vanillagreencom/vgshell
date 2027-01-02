@@ -13,7 +13,7 @@ Automations runs commands and copies folders at set times. It keeps each run's o
 - Per automation: a shell command, the time to stop it after, the folder it starts in and catch-up of runs missed while the computer was off or asleep.
 - Run now, and the output of every run.
 - An alert on the first failed run, at most one reminder a day while the runs keep failing, and a notification when a run works again.
-- A Copy a folder form, opened by Add sync job in Local Sync: choose the From and To folders and rsync or Unison, and Automations writes the command.
+- A Copy a folder form, opened by Add sync job in Local Sync: choose the From and To folders and rsync or Unison, and Automations writes the command. With rsync, files with the same name in the To folder are replaced, and no other file there is deleted. With Unison, changes and deletions in one folder are made in the other folder too.
 - Needs the internet, on for a new automation and off for a folder copy, waits for internet access before a run. Turn it off for a local command.
 - Runs continue when VGS closes.
 

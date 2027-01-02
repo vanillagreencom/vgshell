@@ -26,5 +26,5 @@ if (process.argv.length !== 2 || tree === null) {
             process.exitCode = 69;
         }
         owner.close();
-    }, error => { owner.close(); process.stderr.write("Jarvis could not check desktop input. Press Check input to try again.\n"); process.exitCode = 1; });
+    }, error => { owner.close(); process.stderr.write("Jarvis could not check desktop input. Press Check to try again.\n"); process.exitCode = 1; });
 }

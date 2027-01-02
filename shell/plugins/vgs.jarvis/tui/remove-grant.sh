@@ -16,16 +16,15 @@ key="$1"
 # for a key no longer saved, or nothing when VGS did not answer.
 label="$(vgshell ipc call vgs.jarvis invoke grant-label "$key")" || label=""
 case "$label" in
-  "refused: always-allow=unknown") vgs_tui_success "Jarvis already asks before this request."; exit 0 ;;
+  "refused: always-allow=unknown") vgs_tui_success "Jarvis asks before this already."; exit 0 ;;
   "") vgs_tui_error "VGS did not answer. Try again when VGS runs."; exit 1 ;;
 esac
-vgs_tui_header "Remove an allowed request" "Jarvis asks you again before it does this."
 vgs_tui_step "$label"
 # gum confirm answers 1 for No, which ends the script as a success. 130 is a
 # Ctrl-C, which present closes on without a prompt, and any other status is
 # a refusal: both leave with their own code.
 status=0
-vgs_tui_confirm "Remove this allowed request?" || status=$?
+vgs_tui_confirm "Should Jarvis ask again before this?" || status=$?
 case "$status" in
   0) ;;
   1) exit 0 ;;
@@ -45,4 +44,4 @@ case "$answer" in
       "Jarvis could not remove this request. Try again from the Jarvis page in Settings." || exit
     ;;
 esac
-vgs_tui_success "Jarvis asks you again before it does this."
+vgs_tui_success "Jarvis asks you again before this."

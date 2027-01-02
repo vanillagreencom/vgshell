@@ -31,8 +31,8 @@
     {"command": "ss", "packages": {"pacman": "iproute2", "apt": "iproute2", "dnf": "iproute", "nix": "iproute2"}, "optional": false, "purpose": "Reads the traffic of your apps"},
     {"command": "bandwhich", "packages": {"pacman": "bandwhich", "apt": "bandwhich", "nix": "bandwhich"}, "optional": true, "purpose": "Shows the traffic of every app"},
     {"command": "readlink", "packages": {"pacman": "coreutils", "apt": "coreutils", "dnf": "coreutils", "nix": "coreutils"}, "optional": false, "purpose": "Finds your network cards"},
-    {"command": "getcap", "packages": {"pacman": "libcap", "apt": "libcap2-bin", "dnf": "libcap", "nix": "libcap"}, "optional": true, "purpose": "Checks if See all has permission"},
-    {"command": "setcap", "packages": {"pacman": "libcap", "apt": "libcap2-bin", "dnf": "libcap", "nix": "libcap"}, "optional": true, "purpose": "Gives See all its permission"},
+    {"command": "getcap", "packages": {"pacman": "libcap", "apt": "libcap2-bin", "dnf": "libcap", "nix": "libcap"}, "optional": true, "purpose": "Checks if VGS may show the traffic of every app"},
+    {"command": "setcap", "packages": {"pacman": "libcap", "apt": "libcap2-bin", "dnf": "libcap", "nix": "libcap"}, "optional": true, "purpose": "Lets VGS show the traffic of every app"},
     {"command": "kill", "packages": {"pacman": "util-linux", "apt": "procps", "dnf": "util-linux-core", "nix": "util-linux"}, "optional": false, "purpose": "Closes an app"}
   ],
   "settings": {
@@ -46,7 +46,7 @@
   "schema": {
     "layout": {"type": "enum", "label": "Layout", "options": [{"value": "Stacked", "label": "Two lines"}, {"value": "One line", "label": "One line"}], "group": "Readings"},
     "labelStyle": {"type": "enum", "label": "Labels", "options": [{"value": "icons", "label": "Icons"}, {"value": "text", "label": "Text"}], "group": "Readings"},
-    "refreshSeconds": {"type": "number", "label": "Speed", "min": 1, "max": 10, "step": 1, "unit": "seconds", "group": "Readings"},
+    "refreshSeconds": {"type": "number", "label": "Update every", "min": 1, "max": 10, "step": 1, "unit": "seconds", "group": "Readings"},
     "show": {"type": "enum", "label": "Show", "options": [{"value": "both", "label": "Both"}, {"value": "download", "label": "Download"}, {"value": "upload", "label": "Upload"}], "group": "Display"},
     "kbDecimals": {"type": "number", "label": "Decimals for KB/s", "min": 0, "max": 2, "step": 1, "group": "Display"},
     "mbDecimals": {"type": "number", "label": "Decimals for MB/s and GB/s", "min": 0, "max": 2, "step": 1, "group": "Display"}

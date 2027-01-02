@@ -497,7 +497,6 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                 ["input-ready", { commands: ["wtype", "wlrctl"] }, ["request"]],
                 ["instructions", { instructions: { kind: "none" } }, ["request"]],
                 ["home-drift", { home: "~/Fixture", drift: { kind: "current" } }, ["request"]],
-                ["start-text", { size: { kind: "unreadable" } }, ["request"]],
                 ["replies", { home: "", replies: { kind: "none" } }, ["request"]],
                 ["audio-fault", { reason: "discovery-exit" }, ["request"]],
                 ["shell-status", { availability: { kind: "available" } }, ["request"]],
@@ -518,7 +517,7 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                     Conversation: load(path.join(JARVIS, "Conversation.js")), conversationLog: [], conversationStarted: 0,
                     outputTail: "", cause: "", childSerial: 1,
                     lifetime: { kind: "starting" }, sessionState: protocol.Session.initial(),
-                    setupAnswer: { kind: "checking" }, homeRepair: { result: { kind: "unavailable" } }, homePathRead: { kind: "ready", path: "/home/user/Fixture" }, voiceStep: null, dictationState: null, instructionsShown: null, driftShown: null, startTextShown: null, repliesShown: null, replyWritesReady: false,
+                    setupAnswer: { kind: "checking" }, homeRepair: { result: { kind: "unavailable" } }, homePathRead: { kind: "ready", path: "/home/user/Fixture" }, voiceStep: null, dictationState: null, instructionsShown: null, driftShown: null, repliesShown: null, replyWritesReady: false,
                     localRuntime: { setupCause: "", reading: null, republish: () => true }, localTier: { pickSize: "" }, sessionStart: { result: null }, mainReach: null,
                     voiceProvider: world.shell.settings.voiceProvider, accountReader: { voiceKeys: undefined, modelAccess: { kind: "checking" } }, audioHealth: { kind: "reading" },
                     echoCancel: null,
@@ -529,7 +528,7 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                     helloDeadline: { stop: () => {} }, indicatorPresented: false, barIndicator: "gone",
                     indicatorObservations: [], destroying: false, sendIndicator: () => {},
                     lockObservation: () => false, broken: value => broken.push(value), console: { warn: () => {} }, Qt: { callLater: fn => queue.push(fn) } },
-                sources.Service, ["receive", "deviceOffers", "homeOffers", "publishHomes", "publishInput", "publishInstructions", "publishStartText", "publishReplies",
+                sources.Service, ["receive", "deviceOffers", "homeOffers", "publishHomes", "publishInput", "publishInstructions", "publishReplies",
                     "shellStatus", "publishSetup", "publishShellSetup", "publishDaemon", "publish", "publishEchoCancel", "explainInterruption", "conversationChanged",
                     "restartChanged", "queueIndicator", "flushIndicators"]);
                 const base = { v: 1, gen: 0, revision: world.shell.manifest.__revision };
@@ -771,30 +770,30 @@ function suite(ctx, check) {
     check("manager setup: a script that requires nothing runs while a required command is missing", ctx.tuiRunFor(needless.manifest, true, "/sources", runner, "setup", ["acme-sync"]).key, "acme.status/setup");
     check("a row offers a TUI that requires nothing", ctx.statusRows(needless.manifest, { token: "absent" }).find(row => row.key === "token").action.label, "Set up token");
 
-    // Jarvis's Providers and keys, and Apps and local models, lists offer
-    // their actions whatever is missing: Add API key runs in the plugin, and
-    // a press of Find apps and local models without the keyring command it
-    // needs asks for it first. No text of the page names a step it does not
+    // Jarvis's Accounts and keys, and AI apps and models on this computer,
+    // lists offer their actions whatever is missing: Add API key runs in the
+    // plugin, and a press of Find more without the keyring command it needs
+    // asks for it first. No text of the page names a step it does not
     // offer.
     const jarvisPage = { providerKeys: [], apps: [{ id: "search", label: "Search stopped at 10,000 folder entries",
-        secondary: "Add a missed folder with Find apps and local models.", state: { tone: "warning", text: "Some may be missing" } }] };
+        secondary: "Add a missed folder with Find more.", state: { tone: "warning", text: "Some may be missing" } }] };
     const pageRows = ctx.statusRows(jarvis, jarvisPage).filter(row => row.key === "providerKeys" || row.key === "apps");
     const unoffered = rows => {
         const offered = rows.filter(row => row.action.offered).map(row => row.action.label);
         const texts = [].concat(...rows.map(row => [row.hint].concat((row.value || []).map(item => item.label + " " + item.secondary))));
-        return ["Add API key", "Find apps and local models"].filter(step => !offered.includes(step) && texts.some(text => text.includes(step)));
+        return ["Add API key", "Find more"].filter(step => !offered.includes(step) && texts.some(text => text.includes(step)));
     };
-    check("Jarvis offers Add API key and Find apps and local models", pageRows.map(row => row.action),
-        [{ label: "Add API key", icon: "", tone: "", offered: true, tui: "" }, { label: "Find apps and local models", icon: "", tone: "", offered: true, tui: "accounts" }]);
+    check("Jarvis offers Add API key and Find more", pageRows.map(row => row.action),
+        [{ label: "Add API key", icon: "", tone: "", offered: true, tui: "" }, { label: "Find more", icon: "", tone: "", offered: true, tui: "accounts" }]);
     check("Jarvis's Add API key is the plugin's own press", ctx.statusActionRequest(jarvis, "vgs.jarvis", true, jarvisPage, "providerKeys"),
         { ok: true, kind: "handler", key: "providerKeys", action: "", row: "" });
     check("Jarvis opens accounts while only tesseract is missing",
         ctx.tuiRunFor(jarvis, true, "/sources", runner, "accounts", ["tesseract"]).key, "vgs.jarvis/accounts");
-    check("Jarvis's Find apps and local models asks for secret-tool alone while it and tesseract are missing",
+    check("Jarvis's Find more asks for secret-tool alone while it and tesseract are missing",
         ctx.tuiRunFor(jarvis, true, "/sources", runner, "accounts", ["tesseract", "secret-tool"]), { ok: true, kind: "install", commands: ["secret-tool"] });
     check("no text names a step the page does not offer", unoffered(pageRows), []);
     check("the named-step read sees a step the page lacks",
-        unoffered([{ action: { label: "Add API key", offered: true }, hint: "Use Find apps and local models", value: [] }]), ["Find apps and local models"]);
+        unoffered([{ action: { label: "Add API key", offered: true }, hint: "Use Find more", value: [] }]), ["Find more"]);
 
     check("an unreported entry offers no step",
         ctx.statusRows(m, {})[0].action.offered, false);

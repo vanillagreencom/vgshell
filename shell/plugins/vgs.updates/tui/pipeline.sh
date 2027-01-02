@@ -152,7 +152,7 @@ _updates_refuse() { # STATUS FIRST_LINE [ENGLISH...]
     _updates_diagnostic "updates: refused: $2"
     case "$2" in
       log=absent*) printf 'No update has run yet. There is no log to show.\n' >&2 ;;
-      pager=missing) printf 'The log reader is unavailable. Open Updates to try again.\n' >&2 ;;
+      pager=missing) printf 'To read the log here, install the program less.\n' >&2 ;;
       source=missing) printf 'Open Updates and set an update source.\n' >&2 ;;
       *reason=absent) printf 'This update source is not installed. Choose another source.\n' >&2 ;;
       *reason=no-plan) printf 'VGS cannot update this source. Choose another source.\n' >&2 ;;
@@ -934,7 +934,7 @@ _updates_snapshot() { # snapper|timeshift ELEVATOR
         [[ -z $config ]] || configs+=("$config")
       done <<<"$csv"
       if [[ ${#configs[@]} -eq 0 ]]; then
-        vgs_tui_warn "snapper has no configuration."
+        vgs_tui_warn "Snapper is installed but not set up."
         return 1
       fi
       vgs_tui_step "Taking a snapshot"
@@ -945,7 +945,7 @@ _updates_snapshot() { # snapper|timeshift ELEVATOR
       ;;
     timeshift)
       if [[ ! -f /etc/timeshift/timeshift.json ]]; then
-        vgs_tui_warn "timeshift is not set up."
+        vgs_tui_warn "Timeshift is installed but not set up."
         return 1
       fi
       vgs_tui_step "Taking a snapshot"
@@ -1001,12 +1001,12 @@ _updates_update_each() { # plugin|theme ID...
 # be read, and DIAGNOSTIC in the developer log.
 _updates_orphans_unread() { # DIAGNOSTIC
   _updates_diagnostic "updates: $1"
-  _updates_results+=("Orphaned packages skipped. VGS could not check which packages are unused. Update again later.")
+  _updates_results+=("Unused packages skipped. VGS could not check which packages are unused. Update again later.")
 }
 
 _updates_orphans() {
   local out info status=0 orphans=()
-  _updates_part "Orphaned packages"
+  _updates_part "Unused packages"
   out="$(pacman -Qtdq)" || status=$?
   # pacman -Qtdq exits 1 when no package is orphaned.
   if [[ $status -eq 1 && -z $out ]]; then return 0; fi
@@ -1015,7 +1015,7 @@ _updates_orphans() {
     return 0
   fi
   mapfile -t orphans <<<"$out"
-  vgs_tui_step "Orphaned packages"
+  vgs_tui_step "Unused packages"
   info="$("$_updates_vgshell" pkg orphan-info "${orphans[@]}")" || { _updates_orphans_unread "orphans=info-failed exit=$?"; return 0; }
   out="$(node - "$info" <<'JS'
 const info = JSON.parse(process.argv[2]);
@@ -1036,7 +1036,7 @@ if (info.unavailable.length) {
   const unread = [...new Set(info.unavailable.filter(note => note.includes(":")).map(note => note.split(":")[0]))];
   console.error("Build declarations could not be read for " + (unread.length ? unread.join(", ") : "some installed packages") + ".");
 }
-console.error("Pacman does not retain build declarations. Other orphaned packages may be build tools from earlier source builds.");
+console.error("Some of these packages may still be needed to build programs from source.");
 console.log(candidates.map(row => row.name).join("\n"));
 JS
   )" || { _updates_orphans_unread "${out:-orphans=unjudged exit=$?}"; return 0; }
@@ -1044,10 +1044,10 @@ JS
   if [[ -n $out ]]; then mapfile -t orphans <<<"$out"; fi
   if [[ ${#orphans[@]} -eq 0 ]]; then return 0; fi
   if [[ $_updates_yes == 1 ]]; then
-    printf 'The orphaned packages were kept. Open Updates to review them.\n'
+    printf 'VGS kept the unused packages. You can remove them at the next system update.\n'
     return 0
   fi
-  _updates_source orphans "Orphaned packages" "$_updates_vgshell" pkg run remove --manager pacman "${orphans[@]}"
+  _updates_source orphans "Unused packages" "$_updates_vgshell" pkg run remove --manager pacman "${orphans[@]}"
 }
 
 # The run's one check, asked as `run` so the service starts no second one
@@ -1117,24 +1117,24 @@ _updates_reboot() { # CORE...
   local status=0 reason reasons=() names=""
   if [[ $# -gt 0 ]]; then
     for reason; do names+="${names:+, }$reason"; done
-    reasons+=("The run updated $names, which $([[ $# -eq 1 ]] && echo takes || echo take) effect after a reboot.")
+    reasons+=("The change to $names works only after a restart.")
   fi
   [[ ${#reasons[@]} -gt 0 ]] || return 0
   if [[ $_updates_yes == 1 ]]; then
-    printf '%s Reboot when you are ready.\n' "${reasons[*]}"
+    printf '%s Restart when you are ready.\n' "${reasons[*]}"
     return 0
   fi
   status=0
-  vgs_tui_confirm "${reasons[*]} Reboot now?" --affirmative=Reboot --negative=Later --default=false || status=$?
+  vgs_tui_confirm "${reasons[*]} Restart now?" --affirmative=Restart --negative=Later --default=false || status=$?
   case "$status" in
     0)
       if "$_updates_vgshell" power reboot; then
         _updates_rebooted=1
       else
         _updates_diagnostic "updates: reboot=failed exit=$?"
-        vgs_tui_warn "VGS could not reboot. Restart the computer when you are ready."
+        vgs_tui_warn "VGS could not restart the computer. Restart it when you are ready."
       fi ;;
-    1) echo "Reboot later to run the updated system." ;;
+    1) echo "Restart later to use the updates." ;;
     *) return "$status" ;;
   esac
 }
@@ -1354,11 +1354,11 @@ _updates_main() {
   done
   run=("${kept[@]}")
   if [[ $engine_check == 1 && $engine_state == mismatch ]]; then
-    plan+=("Quickshell engine: rebuild if Qt still differs after package updates")
+    plan+=("Quickshell, the program VGS runs on: rebuild if it no longer fits after the updates")
   elif [[ $engine_check == 1 && $engine_state == unread ]]; then
-    plan+=("Quickshell engine: could not check compatibility. Check again before finishing")
+    plan+=("Quickshell, the program VGS runs on: not checked yet. VGS checks it again at the end")
   elif [[ $engine_check == 1 && $engine_state == match ]] && _updates_in pacman "${run[@]}"; then
-    plan+=("Quickshell engine: check compatibility after package updates")
+    plan+=("Quickshell, the program VGS runs on: check after the updates")
   fi
   if [[ $aur_current == 1 ]]; then plan+=("AUR: current"); fi
   local snapshot_tool="" snapshot_line="" upgrades=0 rebuild=0 replaces=0 build_version=""
@@ -1436,7 +1436,7 @@ _updates_main() {
   local box=("Update ${only:-all}" "")
   [[ -z $snapshot_line ]] || box+=("$snapshot_line")
   box+=("${plan[@]}")
-  if [[ $rebuild == 1 ]] || _updates_in aur "${run[@]}"; then box+=("The AUR runs last, after every step that runs as root."); fi
+  if [[ $rebuild == 1 ]] || _updates_in aur "${run[@]}"; then box+=("AUR packages come last."); fi
   box+=("" "Log: $_updates_log")
   vgs_tui_header "${box[@]}"
   if [[ $_updates_yes != 1 ]]; then
@@ -1544,7 +1544,7 @@ _updates_main() {
   done
   if [[ $primary == pacman && $upgrades == 1 && $denied == 0 ]]; then
     if [[ -n $system_blocked ]]; then
-      _updates_results+=("Orphaned packages skipped. ${system_blocked^}, and clean-up runs only after a system upgrade.")
+      _updates_results+=("VGS removed no unused packages, because the system was not updated.")
     else
       _updates_orphans
     fi
@@ -1558,7 +1558,7 @@ _updates_main() {
   # the VGS package cannot run.
   local aur_blocked=""
   if [[ $rebuild == 1 && $vgs_step == install-helper && $denied == 0 && -z $system_blocked ]]; then
-    vgs_tui_step "Installing paru for VGS updates"
+    vgs_tui_step "Installing paru, which VGS needs for its own update"
     _updates_source paru Paru _updates_run _updates_install_helper
     if [[ $_updates_outcome == installed ]]; then
       aur_binary=paru
@@ -1623,7 +1623,7 @@ _updates_main() {
       fi
     fi
     if [[ $rebuild_run == 1 ]]; then
-      vgs_tui_step "Rebuilding the VGS package"
+      vgs_tui_step "Installing the new VGS"
       _updates_source vgshell-git "VGS package" "$_updates_vgshell" pkg run reinstall --manager aur vgshell-git
     fi
     if [[ $guarded == 1 ]]; then vgs_tui_sudo_session end; fi
@@ -1643,7 +1643,7 @@ _updates_main() {
             engine_guard=1
           fi
           : >"$_updates_run_dir/engine-unchecked"
-          vgs_tui_step "Rebuilding the Quickshell engine for the installed Qt"
+          vgs_tui_step "Rebuilding Quickshell, the program VGS runs on"
           _updates_source engine-rebuild "Quickshell engine" "$_updates_vgshell" pkg run engine-rebuild
           if [[ $engine_guard == 1 ]]; then vgs_tui_sudo_session end; fi
         fi ;;
@@ -1691,14 +1691,14 @@ _updates_main() {
   if [[ $engine_restart_blocked == 0 ]]; then _updates_reboot "${_updates_core[@]}" || reboot_status=$?; fi
   if [[ $engine_restart_blocked == 0 && $_updates_rebooted == 0 && -n $vgs_before ]] && [[ "$(_updates_vgs_package_version)" != "$vgs_before" ]] && "$_updates_vgshell" pid >/dev/null 2>&1; then
     _updates_part "Shell restart"
-    vgs_tui_step "Restarting the shell on the updated VGS"
+    vgs_tui_step "Restarting VGS"
     local restart_status=0 restart_first=""
     "$_updates_vgshell" restart >"$_updates_run_dir/restart-output" 2>&1 || restart_status=$?
     cat -- "$_updates_run_dir/restart-output"
     IFS= read -r restart_first <"$_updates_run_dir/restart-output" || :
     if [[ $restart_status == 69 && $restart_first == 'vgshell: refused: hyprland=unreachable' ]]; then
-      _updates_results+=("The shell restarts at your next login.")
-      if [[ $ended == finished ]]; then _updates_ended finished "" "The shell restarts at your next login." shell-restart; fi
+      _updates_results+=("VGS restarts when you log in again.")
+      if [[ $ended == finished ]]; then _updates_ended finished "" "VGS restarts when you log in again." shell-restart; fi
     elif [[ $restart_status != 0 ]]; then
       _updates_diagnostic "updates: restart=failed exit=$restart_status"
       _updates_fail "Shell restart" "VGS could not restart. Restart the computer when you are ready." "VGS could not restart" "Restart the computer when you are ready." computer-restart

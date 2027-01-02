@@ -19,4 +19,4 @@ Scratchpads shows and hides an app with one shortcut, over whatever you work on.
 
 A new pad has no key. Set one in the Keys section of the same page.
 
-Each pad needs an App, the command that starts it, and a Window name, the window class that Hyprland shows for the app. Terminal, Second terminal and Third terminal open your default terminal, each with its own name. Custom takes any command; the app must open its window with the name the pad gives, or the pad never shows it. While two pads share a window name, the later one opens nothing, and its key shows a message that says so.
+Each pad needs an App, the command that starts it, and a Window class, the one that Hyprland shows for the app. Terminal, Second terminal and Third terminal open your default terminal, each with its own name. Custom takes any command; the app must open its window with the name the pad gives, or the pad never shows it. While two pads share a window name, the later one opens nothing, and its key shows a message that says so.

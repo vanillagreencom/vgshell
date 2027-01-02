@@ -939,9 +939,9 @@ Item {
             shownWith(["code:108", "code:105"]);
             settle(() => field().userHolds);
             const mine = descendants(field()).find(child => child.objectName === "useMyBinding");
-            verify(mine !== undefined && mine.visible, "a user bind on one key offers Use my binding");
+            verify(mine !== undefined && mine.visible, "a user bind on one key offers Keep the Hyprland shortcut");
             mine.clicked();
-            compare(lastWrite(), JSON.stringify(["acme.unit", "tap", "code:108"]), "Use my binding removes the key the user bind holds");
+            compare(lastWrite(), JSON.stringify(["acme.unit", "tap", "code:108"]), "Keep the Hyprland shortcut removes the key the user bind holds");
             pageCapture.userHoldsRightCtrl = false;
 
             shownWith(["code:108", "SUPER+K"]);

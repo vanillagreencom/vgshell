@@ -207,7 +207,7 @@ def card(name, folder):
     details = held.get("details", "")
     explanation, _, task = details.partition("\n")
     allowed = (held["tool"] == "screen.task" and not prior
-               and "OpenAI sees this screen" in text and "Skydive clicks and types" in explanation
+               and "Skydive, an AI of OpenAI, sees this display" in text and "Skydive clicks and types" in explanation
                and matches_task(name, task))
     decision = ident if allowed else "decline"
     with path.open("a") as stream:

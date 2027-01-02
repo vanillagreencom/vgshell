@@ -18,7 +18,7 @@ scene_jarvis-keys() { # MODE
   settings_tab_click Settings || return 1
   expect_poll "Jarvis's Settings tab is shown" Settings settings_tab_text
   jarvis_anchor_shot "jarvis-keys-$1" SectionHeader Keys
-  # A tree with the Providers and keys list draws the Voice fields Provider
+  # A tree with the Accounts and keys list draws the fields Voice service
   # and API key over a cloud voice and a stand-in key: the saved Realtime
   # arrives through a reload, which starts no key form, and the key offer
   # through the held status.

@@ -257,7 +257,7 @@ esac
         // The call, then the user's Confirm key once the draw guard has passed.
         const ask = text => {
             assert.equal(w.call("fleet.request", { text }).kind, "held", "a request for the Jarvis session waits for the user");
-            assert.equal(w.runner.state.approval.label, "Put any request in your Jarvis session mailbox", "its card names any request");
+            assert.equal(w.runner.state.approval.label, "Send any request to Jarvis in the terminal", "its card names any request");
             w.show(); w.time(at += 700);
         };
         const confirmed = async () => {
@@ -402,10 +402,13 @@ esac
     const shell = { argv: ["fixture"], cwd: fixtures.project, network: false };
     const text = { text: "fixture text" };
     const held = w => { assert.equal(w.call("shell.argv", shell).kind, "held"); w.show(); w.time(700); };
-    // A card's line is FULL, or under a long scratch folder FULL's start cut
-    // to the status row's 60 units with an ellipsis (Policy owns the cut).
-    const names = (label, full) => label === full
-        || (label.length <= 60 && label.endsWith("\u2026") && full.startsWith(label.slice(0, -1)));
+    // A card's line is FULL, or under a folder so deep that it passes 200
+    // units FULL with a gap inside its path (Policy owns the cut).
+    const names = (label, full) => {
+        if (full.length <= 200) return label === full;
+        const [head, tail] = label.split("\u2026");
+        return label.length <= 200 && tail !== undefined && head.includes("/") && full.startsWith(head) && full.endsWith(tail);
+    };
     const cases = [
         // Always allow on an action: a Yes with the box saves the call's
         // key once the action's row is written; the same kind then starts
@@ -463,7 +466,7 @@ esac
             w.call("files.read", { path: path.join(fixtures.project, "existing") });
             w.answers[0]({ outcome: "completed", content: "untrusted file" });
             assert.equal(w.call("input.text", { text: "literal" }).kind, "held");
-            assert.deepEqual([w.runner.state.approval.grantable, w.runner.state.approval.label], [true, "Any input anywhere in editor"],
+            assert.deepEqual([w.runner.state.approval.grantable, w.runner.state.approval.label], [true, "Click and type anything in editor"],
                 "a tainted turn's input card names the application its key covers");
             const cautious = make(implementation, Session, { profile: "cautious" });
             assert.equal(cautious.call("input.text", { text: "literal" }).kind, "held");
@@ -590,7 +593,7 @@ esac
             assert.equal(w.call("input.text", text).kind, "refuse");
             assert.equal(w.starts.length, 0);
             assert.deepEqual(w.refusal(), { kind: "refuse", reason: "terminal-text", safetyLevel: "trusted",
-                message: "Typing into a terminal needs the Trusted safety level in Jarvis settings." });
+                message: "Typing into a terminal needs Trusted under Permissions in Jarvis settings." });
             assert.equal(w.rows().at(-1).refusal, "terminal-text");
             assert.equal(w.audit.failures().at(-1).refusal, "terminal-text");
             w.profile("trusted");
@@ -651,7 +654,7 @@ esac
             w.target({ kind: "terminal", id: "terminal", window: "0x234" });
             const exact = "printf '{text}'\nfixture only";
             w.call("input.text", { text: exact });
-            assert.equal(w.runner.state.approval.text, "Type this exact text:\n" + exact);
+            assert.equal(w.runner.state.approval.text, "Type this?\n" + exact);
             assert.equal(w.runner.state.approval.physical, true);
         }],
         ["approval-action", implementation => {
@@ -720,10 +723,53 @@ esac
             // The user confirms where a command runs; a named folder is shown as it is.
             const w = make(implementation);
             w.call("shell.argv", { argv: ["date"], network: false });
-            assert.equal(w.runner.state.approval.text, 'Run this command?\n["date"]\nin a new empty folder, network false');
+            assert.equal(w.runner.state.approval.text, 'Run this command?\n["date"]\nin a new empty folder\nIt cannot use the internet.');
             const named = make(implementation);
             named.call("shell.line", { line: "date", cwd: fixtures.project, network: false });
-            assert.equal(named.runner.state.approval.text, "Run this shell text?\ndate\nin " + fixtures.project + ", network false");
+            assert.equal(named.runner.state.approval.text, "Run these commands?\ndate\nin " + fixtures.project + "\nThey cannot use the internet.");
+            // What the yes lets the command reach is a sentence of its own.
+            const online = make(implementation);
+            online.call("shell.argv", { argv: ["date"], network: true });
+            assert.equal(online.runner.state.approval.text, 'Run this command?\n["date"]\nin a new empty folder\nIt can use the internet and your local network.');
+            online.dispatch({ type: "cancel" });
+            online.newTurn();
+            online.call("shell.line", { line: "date", network: true });
+            assert.equal(online.runner.state.approval.text, "Run these commands?\ndate\nin a new empty folder\nThey can use the internet and your local network.");
+            // A command that says nothing of the internet never reaches a card.
+            online.dispatch({ type: "cancel" });
+            online.newTurn();
+            assert.equal(online.call("shell.argv", { argv: ["date"] }).kind, "refuse");
+        }],
+        // A task's card names its agent as the user knows it, and an agent
+        // or account only where the call gives one.
+        ["task-sentence", implementation => {
+            // A folder's name cannot pass for the agent and the account.
+            const posed = path.join(fixtures.project, "p with Codex and the account work");
+            fs.mkdirSync(posed, { recursive: true });
+            const card = args => {
+                const w = make(implementation, Session, { executors: ["task"] });
+                assert.equal(w.call("task.start", { goal: "Sort the notes", ...args }).kind, "held");
+                return w.runner.state.approval.text;
+            };
+            const plain = path.join(fixtures.project, "p");
+            fs.mkdirSync(plain, { recursive: true });
+            assert.notEqual(card({ cwd: posed }), card({ cwd: plain, agent: "codex", account: "work" }), "two tasks never read the same");
+            // The card draws a line separator as a line break.
+            const broken = path.join(fixtures.project, "p\u2028with Codex and the account work");
+            fs.mkdirSync(broken, { recursive: true });
+            assert.equal(card({ cwd: broken }), "Start this task?\nSort the notes\nin " + posed, "a folder's name stays on its line");
+            for (const [args, line, label] of [
+                [{}, "", "Start any task"],
+                [{ agent: "claude" }, "\nwith Claude Code", "Start any Claude Code task"],
+                [{ agent: "codex", account: "work" }, "\nwith Codex and the account work", "Start any Codex task with account work"],
+                [{ account: "work" }, "\nwith the account work", "Start any task with account work"],
+                [{ agent: "other" }, "\nwith other", "Start any other task"]
+            ]) {
+                const w = make(implementation, Session, { executors: ["task"] });
+                assert.equal(w.call("task.start", { goal: "Sort the notes", cwd: fixtures.project, ...args }).kind, "held");
+                assert.equal(w.runner.state.approval.text, "Start this task?\nSort the notes\nin " + fixtures.project + line);
+                assert.ok(names(w.runner.state.approval.label, label + " in " + fixtures.project), w.runner.state.approval.label);
+            }
         }],
         // A command's or a task's card asks the act on its first line and
         // keeps the request whole on the lines under it; the key Always
@@ -733,16 +779,17 @@ esac
             for (const [tool, args, act, key, line] of [
                 ["shell.argv", { argv: ["printf", "fixture"], cwd: fixtures.project, network: false }, "Run this command?",
                     "shell.argv:exec:cwd=" + fixtures.project, "Run any command in " + fixtures.project],
-                ["shell.line", { line: long, cwd: fixtures.project, network: false }, "Run this shell text?",
+                ["shell.line", { line: long, cwd: fixtures.project, network: false }, "Run these commands?",
                     "shell.line:exec:cwd=" + fixtures.project, "Run any command in " + fixtures.project],
                 ["task.start", { goal: "Sort the fixture notes by date", cwd: fixtures.project, agent: "codex" }, "Start this task?",
-                    "task.start:exec:cwd=" + fixtures.project + ":agent=codex", "Start any codex task in " + fixtures.project]
+                    "task.start:exec:cwd=" + fixtures.project + ":agent=codex", "Start any Codex task in " + fixtures.project]
             ]) {
                 const w = make(implementation, Session, { executors: ["task"] });
                 assert.equal(w.call(tool, args).kind, "held", tool);
                 const card = w.runner.state.approval;
                 assert.equal(card.text.split("\n")[0], act, tool + ": the act leads");
-                for (const value of Object.values(args)) assert.ok(card.text.includes(Array.isArray(value) ? JSON.stringify(value) : String(value)), tool + ": the card holds " + value);
+                for (const [field, value] of Object.entries(args).filter(([name]) => name !== "network"))
+                    assert.ok(card.text.includes(field === "agent" ? "Codex" : Array.isArray(value) ? JSON.stringify(value) : value), tool + ": the card holds " + value);
                 assert.ok(names(card.label, line), tool + ": Always allow names what its key covers: " + card.label);
                 w.show();
                 w.time(700);
@@ -767,7 +814,7 @@ esac
         ["approval-size", implementation => {
             const w = make(implementation, Session, { profile: "trusted" });
             w.target({ kind: "terminal", id: "terminal", window: "0x234" });
-            const label = "Type this exact text:\n";
+            const label = "Type this?\n";
             const textAtBound = "x".repeat(16384 - Buffer.byteLength(label));
             assert.equal(w.call("input.text", { text: textAtBound }).kind, "held");
             assert.equal(Buffer.byteLength(w.runner.state.approval.text), 16384);
@@ -1124,7 +1171,7 @@ esac
             assert.deepEqual([w.say("No, July."), w.sent.length], [["refused"], 1], "a locked session");
             w.lock(false);
             w.profile("none");
-            assert.deepEqual([w.say("No, July."), w.sent.length], [["refused"], 1], "an unread Safety level");
+            assert.deepEqual([w.say("No, July."), w.sent.length], [["refused"], 1], "an unread Permissions setting");
             w.profile("cautious");
             const { gen, op } = w.runner.state.action;
             w.dispatch({ type: "tool-done", gen, op, outcome: "completed" });
@@ -1634,7 +1681,7 @@ esac
             current = standing;
             assert.equal((await w.call("fleet.forward", { text: "Rebase the lanes." })).kind, "held");
             assert.deepEqual([w.runner.state.approval.grantable, w.runner.state.approval.label],
-                [true, "Forward any request to Jarvis main at main:/fixture/home"], "the card names the main its key covers");
+                [true, "Send any request to your main computer, main:/fixture/home"], "the card names the main its key covers");
             w.show(); w.time(700); w.always(); await confirmForward(w);
             const first = w.rows().filter(row => row.tool === "fleet.forward" && row.outcome === "pending").at(-1);
             const own = { ref: "vgs-audit:" + first.time + "#" + first.gen + ":" + first.op, at: first.time, method: "physical" };

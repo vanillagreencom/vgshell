@@ -611,7 +611,7 @@ expect_poll "the themes service is built again" True record_exists vgs.themes
 # Each change of the plugin set queues a scan and a follow, which holds the
 # theme lock; the rows below apply only once it ends.
 expect "the follow after the themes restart ends" idle theme_idle
-expect_poll "the service reads the shipped target's setup" '"Browser themes are not installed"' browser_text
+expect_poll "the service reads the shipped target's setup" '"Off"' browser_text
 first_setup="$(browser_theming)" || first_setup=unreadable
 case $first_setup in
   '["reported", "info", true]')
@@ -795,7 +795,7 @@ plant_flexoki_light "$repo/themes" dawn || fail "the shipped dawn copy could not
 plant_flexoki_light "$installed" dawn || fail "the installed dawn copy could not be planted"
 expect "the shortcut opens the themes panel" ok hypr dispatch 'hl.dsp.global("vgs.themes:panel")'
 expect_poll "the shortcut opens the themes panel for its content checks" open panel_open
-expect_poll "the panel lists every package with its source and badges" '[["catalog-row-smoke", "light, no wallpapers", "Install"], ["catalog-smoke", "dark, wallpapers 13 MB", "Install"], ["dawn", "installed"], ["dawn", "shipped", "Another copy is used"], ["mismatch", "installed, This theme is damaged: its name and its folder do not match. Choose another theme.", "Unavailable"], ["smoke", "installed"], ["vgs", "shipped", "In use"]]' theme_rows
+expect_poll "the panel lists every package with its source and badges" '[["catalog-row-smoke", "light, no wallpapers", "Install"], ["catalog-smoke", "dark, wallpapers 13 MB", "Install"], ["dawn", "installed"], ["dawn", "shipped", "Another theme with this name is used"], ["mismatch", "installed, This theme is damaged: its name and its folder do not match. Choose another theme.", "Unavailable"], ["smoke", "installed"], ["vgs", "shipped", "In use"]]' theme_rows
 expect "an accepted package's row draws its palette" '[7, true]' theme_swatch smoke installed '#12ab34ff'
 expect "a refused package's row draws no swatch" '[0, false]' theme_swatch mismatch "installed, This theme is damaged: its name and its folder do not match. Choose another theme." '#12ab34ff'
 expect "a shadowed package's row draws no swatch" '[0, false]' theme_swatch dawn shipped '#12ab34ff'
@@ -875,8 +875,8 @@ expect_poll "the panel is open after catalog wallpaper download" open panel_open
 expect_poll "the catalog wallpaper download removes the download action" '[["catalog-smoke", "dark, wallpapers 13 MB", "Installed"]]' theme_row catalog-smoke
 scroll_themes 0
 forget_record
-click_button "Add from URL" || fail "the click on Add from URL failed"
-expect_poll "Add from URL opens the core theme add TUI" \
+click_button "Add from a web address" || fail "the click on Add from a web address failed"
+expect_poll "Add from a web address opens the core theme add TUI" \
   "$(core_words core/theme-add "Add a theme" org.vgs.tui theme add)" recorded
 expect_run_end "the theme add core run ends before later rows" core/theme-add
 restore_vgshell
@@ -890,7 +890,7 @@ expect_poll "the applied row is displayed and shows its failed target" '[["smoke
 # title, each section heading and each row's box start on one content
 # edge, as far in from the panel's left side as a row's box ends from its
 # right (`edge`); the smoke row's failure line starts at the row's text
-# column, where its name is drawn (`column`); and Add from URL lies inside
+# column, where its name is drawn (`column`); and Add from a web address lies inside
 # the panel, below the scrolling body (`footer`). Each holds within one
 # pixel and reads containment, so a theme with a larger font still
 # passes. panel_geometry reads the panel and keeps the reading;
@@ -923,7 +923,7 @@ heads = [r["box"][:] for r in rows if r["type"] == "SectionHeader" and shown(r)]
 items = [i for i, r in enumerate(rows) if r["type"] == "NavigationRow" and shown(r)]
 smoke = [i for i in items if rows[i].get("text") == "smoke"]
 scroll = [r["box"] for r in rows if r["type"] == "ScrollArea" and shown(r)]
-add = [r["box"][:] for r in rows if r["type"] == "Button" and r.get("text") == "Add from URL" and shown(r)]
+add = [r["box"][:] for r in rows if r["type"] == "Button" and r.get("text") == "Add from a web address" and shown(r)]
 if len(title) != 1 or len(heads) != 3 or len(smoke) != 1 or len(scroll) != 1 or len(add) != 1:
     print(json.dumps(["rows title=%d heads=%d smoke=%d scroll=%d add=%d" % (len(title), len(heads), len(smoke), len(scroll), len(add))])); sys.exit()
 title, row = title[0], rows[smoke[0]]["box"][:]
@@ -1196,13 +1196,13 @@ expect_poll "reapplying the modified package clears its badge" '[["smoke", "inst
 panel_gate="$sandbox/themes-panel-gate"
 stand_in_vgshell "for _ in \$(seq 1 200); do [[ -e $(printf %q "$panel_gate") ]] && break; sleep 0.05; done"
 click_row dawn || fail "the click on the installed dawn row failed"
-expect_poll "the row shows the apply running" '[["dawn", "installed", "Applying"], ["dawn", "shipped", "Another copy is used"]]' theme_row dawn
+expect_poll "the row shows the apply running" '[["dawn", "installed", "Applying"], ["dawn", "shipped", "Another theme with this name is used"]]' theme_row dawn
 click_outside || fail "the click outside the themes panel failed"
 expect_poll "a click outside closes the panel during the apply" closed panel_open
 touch -- "$panel_gate"
 expect_poll "the apply completes with the panel closed" '[]' theme_jobs
 expect "the shortcut opens the themes panel" ok hypr dispatch 'hl.dsp.global("vgs.themes:panel")'
-expect_poll "the reopened panel shows the apply's result" '[["dawn", "installed", "In use"], ["dawn", "shipped", "Another copy is used"]]' theme_row dawn
+expect_poll "the reopened panel shows the apply's result" '[["dawn", "installed", "In use"], ["dawn", "shipped", "Another theme with this name is used"]]' theme_row dawn
 expect "the theme changed while the panel was closed" dawn ipc smoke themeName
 
 # The panel can display the retained result before its opening read ends.

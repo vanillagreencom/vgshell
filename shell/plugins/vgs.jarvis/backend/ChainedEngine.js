@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Policy = require("./Policy.js");
 const Providers = require("./Providers.js");
-const { PROVIDERS, unlistedChoice } = require("../AccountProviders.js");
+const { providerLabel, unlistedChoice } = require("../AccountProviders.js");
 const Net = require("./net.js");
 const Guidance = require("./Guidance.js");
 const Speakable = require("./Speakable.js");
@@ -50,7 +50,7 @@ const DRIVERS = Object.freeze({ "openai-chat": OpenAIChat, "anthropic-messages":
 // behind its own prefix, which ends before the name starts. Speakable keeps
 // a sentence of a brain's reply that holds one out of speech.
 const TOOL_NAMES = Object.freeze([...Object.keys(Tools.TABLE), ...Tools.wireNames(Object.keys(Tools.TABLE)).keys()]);
-// The duplex voices by their Voice provider setting: the provider row, the
+// The duplex voices by their Voice service setting: the provider row, the
 // account provider whose stored key serves that row's origin, and the
 // adapter. Both adapters keep Realtime.js's contract.
 const DUPLEX = Object.freeze({
@@ -82,7 +82,7 @@ function releaseNames(recipients, speechOnly = false) {
     const audience = speechOnly ? recipients.speech : [recipients.brain, ...recipients.speech];
     return [...new Set(audience
         .filter(recipient => recipient.kind === "network" && !Net.endpoint(recipient.origin).loopback)
-        .map(recipient => PROVIDERS.find(row => row.id === recipient.provider)?.label ?? recipient.provider))];
+        .map(recipient => providerLabel(recipient.provider)))];
 }
 
 function releaseQuestion(recipients, labels, answer = false) {
@@ -91,7 +91,11 @@ function releaseQuestion(recipients, labels, answer = false) {
         return "Jarvis has answered. May " + (joinNames(names) || "I") + " read it to you?";
     const agent = answer ? "Jarvis's answer" : "the coding agent's message";
     const sources = labels.map(label => label === "agent" ? agent : RELEASE_SOURCES[label]);
-    return "Send " + joinNames(sources) + " to " + joinNames(names) + "?";
+    return "Let " + joinNames(names) + " get " + joinNames(sources) + " until this conversation ends?";
+}
+// Always allow covers the whole label, including later answers.
+function releaseLabel(recipients, labels) {
+    return "Send " + joinNames(labels.map(label => RELEASE_SOURCES[label])) + " to " + joinNames(releaseNames(recipients));
 }
 // The cause a failed duplex stream's closing release row keeps, by the
 // adapters' keyed fault (Realtime.js, GeminiLive.js); any other fault keeps
@@ -267,10 +271,6 @@ function restartOf(reason, facts) {
     return { kind: restart ? "restart" : "none", category: judged.category };
 }
 function unrestarted(reason) { return { kind: "none", category: causeOf(reason).category }; }
-
-function providerLabel(provider) {
-    return PROVIDERS.find(row => row.id === provider)?.label ?? provider;
-}
 
 function brainLabel(entry) {
     const label = entry.model === "" ? entry.label : entry.label + " " + entry.model;
@@ -1740,11 +1740,6 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         return Array.isArray(saved) ? saved.map(row => row.grant) : [];
     }
 
-    // Always allow covers the whole label, including later answers.
-    function releaseLabel(c, labels) {
-        return "Send " + joinNames(labels.map(label => RELEASE_SOURCES[label])) + " to " + joinNames(releaseNames(c.recipients));
-    }
-
     async function requestRelease(c, identity, labels) {
         let needed = labels.filter(label => !c.decisions.has(label));
         if (needed.length === 0) return;
@@ -1770,7 +1765,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         dispatch({ type: "approval", gen: identity.gen, op: identity.op, purpose: "release", id, digest,
             text, physical: false, tool: "release", timeoutMs: session.RESPONSE_TIMEOUT_MS, cancellable: false,
             grantable: needed.every(label => Object.hasOwn(keys, label)),
-            label: needed.every(label => Object.hasOwn(keys, label)) ? Policy.grantLine(releaseLabel(c, needed)) : "" });
+            label: needed.every(label => Object.hasOwn(keys, label)) ? Policy.grantLine(releaseLabel(c.recipients, needed)) : "" });
         // A router outcome can request this while the runner drains effects.
         // Its queued proposal must be reduced before we inspect the hold.
         await Promise.resolve();
@@ -1813,7 +1808,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             ...(standing.length === 0 ? {} : { standing }) }, () => {
             for (const label of pending.labels) c.decisions.add(label);
             if (accepted) c.grants.push(grant);
-            for (const label of saves ? pending.labels : []) allow(pending.keys[label], Policy.grantLine(releaseLabel(c, [label])));
+            for (const label of saves ? pending.labels : []) allow(pending.keys[label], Policy.grantLine(releaseLabel(pending.recipients, [label])));
         });
         // A turn that sent content on the user's confirm is never restarted.
         if (result.kind === "started" && accepted && c.turn !== null && c.turn.op === pending.identity.op) c.turn.released = true;
@@ -2368,8 +2363,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     const CALL_LINES = { "screen.task": ScreenTask.READINESS_LINES, "screen.show": ScreenTask.READINESS_LINES,
         "fleet.request": { completed: "Let me check my main brain for that." },
         "fleet.forward": { completed: "Let me check my main brain for that.",
-            "remember-delivered": "I sent that to Jarvis main to remember.",
-            "remember-queued": "I'm holding that for Jarvis main and will send it." } };
+            "remember-delivered": "I sent that to your main computer to remember.",
+            "remember-queued": "I'm holding that for your main computer and will send it." } };
     const HANDOFF_KEY = normalizedLine(CALL_LINES["fleet.request"].completed);
     const RETRY_KEY = normalizedLine(SCREEN_RETRY.message);
     const READINESS_KEYS = new Set(Object.values(ScreenTask.READINESS_LINES).map(normalizedLine));
@@ -3336,4 +3331,4 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     });
 }
 
-module.exports = { clockLine, create, failoverCause, restartOf, releaseQuestion };
+module.exports = { clockLine, create, failoverCause, restartOf, releaseQuestion, releaseLabel };

@@ -18,7 +18,7 @@ import "Steps.js" as Steps
 // as one line of text, a time through
 // Timestamp; an entry its plugin will publish soon as Checking…
 // (Steps.statusView). A presence
-// list draws its label and hint alone, "None detected" while the list is
+// list draws its label and hint alone, "None found" while the list is
 // empty, then one line per item: the item's label, with the help of
 // its own `info` when it carries one, beside its presence, its
 // hint, and, for an item that is a secret's presence, Add key

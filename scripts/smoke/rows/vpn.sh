@@ -396,7 +396,7 @@ vpn_editor_step() { # LABEL create|edit
   local before
   read_count before "$1: editor calls are unreadable" vpn_editor_count
   if [[ $2 == create ]]; then
-    vpn_pane_action_press "Add one yourself" || fail "$1: Add could not be pressed"
+    vpn_pane_action_press "Add a VPN by hand" || fail "$1: Add could not be pressed"
   else
     vpn_expand "$1" "$vpn_home" "Home tunnel"
     vpn_press "Home tunnel" RowAction "Edit" || fail "$1: Edit could not be pressed"
@@ -412,7 +412,7 @@ vpn_editor_missing_step() { # create|edit
   local before
   read_count before "missing $1: editor calls are unreadable" vpn_editor_count
   if [[ $1 == create ]]; then
-    vpn_pane_action_press "Add one yourself" || fail "missing Add could not be pressed"
+    vpn_pane_action_press "Add a VPN by hand" || fail "missing Add could not be pressed"
   else
     vpn_expand "missing Edit" "$vpn_home" "Home tunnel"
     vpn_press "Home tunnel" RowAction "Edit" || fail "missing Edit could not be pressed"

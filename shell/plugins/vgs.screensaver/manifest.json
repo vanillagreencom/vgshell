@@ -50,7 +50,7 @@
     "art": {
       "type": "string",
       "label": "Picture or text",
-      "description": "Custom… takes the full path of a PNG or SVG picture or a text file",
+      "description": "For your own, enter the full path of a PNG or SVG picture or a text file",
       "presets": [{ "value": "", "label": "VGS logo" }],
       "allowCustom": true,
       "group": "Screensaver"

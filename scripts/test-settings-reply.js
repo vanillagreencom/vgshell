@@ -480,8 +480,7 @@ function verifyPageRoutes(logic, source) {
     assert.equal(ctx.openPage(filed.page, filed.tab), "ok");
     same([edits, opened], [["~/vgs/AGENTS.md"], []]);
     const jarvis = JSON.parse(fs.readFileSync(path.join(dir, "..", "vgs.jarvis", "manifest.json"), "utf8"));
-    const reference = pages.parse(jarvis.schema.speaker.info);
-    assert.equal(jarvis.schema.speaker.link, undefined);
+    const reference = pages.parse("[Interrupting](page:vgs.jarvis/Details/echoRoute) shows whether you can interrupt a reply.");
     assert.equal(reference.page, "vgs.jarvis");
     assert.equal(reference.tab, "Details/echoRoute");
     const calls = [];

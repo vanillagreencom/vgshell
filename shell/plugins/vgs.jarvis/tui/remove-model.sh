@@ -13,12 +13,12 @@ log="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/jarvis/remove-model.log"
 mkdir -p -- "${log%/*}"
 : >"$log"
 answer=()
-vgs_tui_header "Remove local model" "Your own models in Ollama stay."
+vgs_tui_header "Remove the AI model" "Your own models in Ollama stay."
 vgshell="${VGS_TUI_LIB%/bin/lib/tui.sh}/bin/vgshell"
 setup_answer model copies
-selected="$(vgs_tui_choose --label-delimiter=$'\t' --header "Which model should Jarvis remove?" -- "${answer[@]}")" || exit 130
+selected="$(vgs_tui_choose --label-delimiter=$'\t' --header "Which model do you want to delete?" -- "${answer[@]}")" || exit 130
 setup_answer model removal "$vgshell" "$selected"
-vgs_tui_confirm "${answer[0]}" || { vgs_tui_cancelled "The local model stays."; exit 130; }
+vgs_tui_confirm "${answer[0]}" || { vgs_tui_cancelled "The AI model stays."; exit 130; }
 status=0
 vgs_tui_split "$log" jarvis-setup python3 -I "$VGS_PLUGIN_DIR/setup-local" model remove "$selected" || status=$?
 if [[ $status != 0 ]]; then
@@ -26,8 +26,8 @@ if [[ $status != 0 ]]; then
   exit "$status"
 fi
 if ! grep -Fxq 'jarvis-setup: models=empty' "$log"; then
-  vgs_tui_text "Ollama stays on for the other models."
+  vgs_tui_text "Ollama goes on running for your other models."
   exit 0
 fi
 "$vgshell" system undo service-ollama ||
-  vgs_tui_text "Ollama stays on."
+  vgs_tui_text "Ollama goes on running."

@@ -252,7 +252,7 @@ Column {
             KeyboardRow {
                 id: optionsSource
                 setting: "options"
-                label: "Modifier keys"
+                label: "Key changes"
                 labelColumn: false
                 SettingField {
                     id: modifierEditor

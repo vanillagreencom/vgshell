@@ -10,7 +10,7 @@ import "SetupGate.js" as Gate
 // the chosen tier's download in the floating TUI (SetupGate.tierRun); after
 // a run ends, the setting follows the tier it left ready unless the run
 // failed (SetupGate.tierAfterRun), and so it does when the TUI refuses the
-// run. A choice of a Voice provider on that page that hears on this
+// run. A choice of a Voice service on that page that hears on this
 // computer, in place of one that does not, while no tier is ready starts
 // the setting's download the same way, which asks first. No change of the
 // setting opens a run: not a start, a reload, an edit of the configuration
@@ -60,7 +60,7 @@ Item {
         chosenTier = value;
         decide();
     }
-    // The download of the tier the setting names, which the Voice provider
+    // The download of the tier the setting names, which the Voice service
     // the user chose on the page asks for (SetupGate.providerWindow).
     function setUp() {
         if (shell === null) return;

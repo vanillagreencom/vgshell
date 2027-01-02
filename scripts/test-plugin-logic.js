@@ -573,14 +573,18 @@ function searchableChoices(ctx, check) {
 
 function libraryRequirements(ctx, check) {
     const library = "libKF6I18nLocaleData.so.6";
-    const entry = { library, optional: true, packages: { pacman: "ki18n" }, purpose: "Maps a location to a time zone" };
+    const entry = { library, label: "Time zone map", optional: true, packages: { pacman: "ki18n" }, purpose: "Maps a location to a time zone" };
     for (const [name, patch] of [
         ["path", { library: "/usr/lib/" + library }], ["wildcard", { library: "lib*.so.6" }],
         ["required", { optional: false }], ["version probe", { floor: "1.0.0" }],
         ["command too", { command: "clock" }], ["question mark", { library: "lib?.so" }]
     ]) check("library: rejects " + name, ctx.requirementsError([{ ...entry, ...patch }]) !== "", true);
     check("library: accepts the optional library", ctx.requirementsError([entry]), "");
+    for (const [name, patch] of [["no label", { label: undefined }], ["a label past a short name", { label: "x".repeat(41) }]])
+        check("library: refuses " + name, ctx.requirementsError([{ ...entry, ...patch }]).startsWith("requirements.0.label must be a printable line"), true);
+    check("library: only a library takes the label", ctx.requirementsError([{ command: "clock", label: "Clock", purpose: "p" }]), "requirements.0.label needs a library");
     const manifest = { requirements: ctx.normalRequirements([entry]) };
+    check("library: a page lists it by its label, and its name stays", manifest.requirements.map(row => [row.name, row.title]), [[library, "Time zone map"]]);
     check("library: uses the normal package offer", ctx.noticeView(manifest, [library], {}, { commands: [library], required: [] },
         { primary: { id: "pacman", binary: "pacman" }, overlays: [], sources: [] }).rows.map(row => [row.name, row.package]),
         [[library, { manager: "pacman", name: "ki18n" }]]);
@@ -1092,6 +1096,10 @@ function suite(ctx, configLogic, check) {
         ["a row whose id is longer than one TUI argument", [pair("x".repeat(257))], false],
         ["two rows of one id", [pair("a"), pair("a")], false],
         ["a row with no label", [{ id: "a" }], false],
+        ["a row named by its secondary line", [pair("a", { namedBySecondary: true })], true],
+        ["a row named by a secondary line it lacks", [{ id: "a", label: "A", namedBySecondary: true }], false],
+        ["a row whose naming is false", [pair("a", { namedBySecondary: false })], false],
+        ["a row whose naming is a text", [pair("a", { namedBySecondary: "Pair a" })], false],
         ["a row with an unknown key", [pair("a", { tone: "ok" })], false],
         ["a row whose state has an unknown tone", [pair("a", { state: { tone: "bad", text: "Bad" } })], false],
         ["a row whose state has no text", [pair("a", { state: { tone: "ok" } })], false],
@@ -1100,13 +1108,13 @@ function suite(ctx, configLogic, check) {
         ["a list longer than the status list ceiling", Array.from({ length: 65 }, (_, i) => pair("p" + i)), false]
     ])
         check("rows value: " + name, ctx.statusWrite(rowsManifest, {}, "pairs", value).ok, accepted);
-    const published = ctx.statusWrite(rowsManifest, {}, "pairs", [pair("a", { state: { tone: "warning", text: "1 to review" } }), pair("b"), { id: "c", label: "C" }]).values;
+    const published = ctx.statusWrite(rowsManifest, {}, "pairs", [pair("a", { state: { tone: "warning", text: "1 to review" } }), pair("b", { namedBySecondary: true }), { id: "c", label: "C" }]).values;
     const rowsRow = ctx.statusRows(rowsManifest, published)[0];
     check("rows: the Status row carries each row, its state and its row actions", [rowsRow.settings, rowsRow.icon, rowsRow.declaredTuis, rowsRow.action, rowsRow.value], [true, "folder-sync", ["add", "remove"],
         { label: "Add a folder pair", icon: "", tone: "", offered: true, tui: "add" }, [
-            { id: "a", label: "Pair a", secondary: "Drive/a ⇄ ~/a", folder: "", state: "1 to review", tone: "warning", choice: "", actions: [{ name: "remove", label: "Remove", tone: "danger", icon: "", confirm: false, question: "" }] },
-            { id: "b", label: "Pair b", secondary: "Drive/b ⇄ ~/b", folder: "", state: "Up to date", tone: "success", choice: "", actions: [{ name: "remove", label: "Remove", tone: "danger", icon: "", confirm: false, question: "" }] },
-            { id: "c", label: "C", secondary: "", folder: "", state: "", tone: "", choice: "", actions: [] }]]);
+            { id: "a", label: "Pair a", secondary: "Drive/a ⇄ ~/a", namedBySecondary: false, folder: "", state: "1 to review", tone: "warning", choice: "", actions: [{ name: "remove", label: "Remove", tone: "danger", icon: "", confirm: false, question: "" }] },
+            { id: "b", label: "Pair b", secondary: "Drive/b ⇄ ~/b", namedBySecondary: true, folder: "", state: "Up to date", tone: "success", choice: "", actions: [{ name: "remove", label: "Remove", tone: "danger", icon: "", confirm: false, question: "" }] },
+            { id: "c", label: "C", secondary: "", namedBySecondary: false, folder: "", state: "", tone: "", choice: "", actions: [] }]]);
     const foldersRaw = rowsRaw();
     foldersRaw.status.pairs.folderProperty = "local";
     const foldersManifest = ctx.validateManifest(foldersRaw, "/p").manifest;
@@ -4480,6 +4488,7 @@ const CONTROLS = [
     ["labels are judged across sections", 'var scope = row.list ? "list " + row.key : "section " + row.section;', 'var scope = "page";'],
     ["labels are judged with their case", "var label = String(labels[l][1]).toLowerCase();", "var label = String(labels[l][1]);"],
     ["a declared configuration screen counts as a More settings row", "entry.settings === true && declared.indexOf(name) === -1; })", "entry.settings === true; })"],
+    ["a library requirement needs no label", "if (!isPrintableLine(requirement.label, REQUIREMENT_LABEL_MAX))", "if (false)"],
     ["a D-Bus requirement needs no label", "if (!isPrintableLine(requirement.dbus.label, REQUIREMENT_LABEL_MAX))", "if (false)"],
     ["two configuration screens draw two More settings rows", "if (configuring.length > 1)", "if (false)"],
     ["a status entry that is no stored key list is drawn on Settings", 'if (!keyList && step !== "optional") return at + ".setting needs a stored key list', 'if (false) return at + ".setting needs a stored key list'],

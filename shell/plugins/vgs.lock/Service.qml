@@ -212,7 +212,7 @@ Item {
     }
 
     function temporaryNotice() {
-        const notice = shell.notify.send({ title: "The screen is open for a short time", message: "It locks again after this task, or when the time is over.", tone: "info", icon: "lock-open", urgency: "normal", transient: true });
+        const notice = shell.notify.send({ title: "An app unlocked the screen", message: "If no app asks again, the screen locks within 60 seconds.", tone: "info", icon: "lock-open", urgency: "normal", transient: true });
         if (notice !== "ok") console.warn("lock: delegate-notice=refused reply=" + notice);
     }
 
@@ -343,7 +343,7 @@ Item {
     }
 
     function publishDelegate() {
-        publish("temporaryAccess", { tone: "info", text: delegateActive ? "Temporary access is active" : delegateAllowed ? "Allowed" : "Off" });
+        publish("temporaryAccess", { tone: "info", text: delegateActive ? "The screen is unlocked now" : delegateAllowed ? "Allowed" : "Off" });
     }
 
     // ------------------------------------------------------------ stranded

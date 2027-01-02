@@ -34,7 +34,7 @@ codex login
 | --- | --- |
 | Usage check | Time between usage checks. Check now in the panel checks at once. |
 | View | Compact or Full. |
-| Bar number | How the bar makes one number from your accounts: Average, Most left or Most used. |
+| Number in the bar | How the bar makes one number from your accounts: Average, Most left or Most used. |
 | Bar shows | The share used or the share left. |
 | Warn with colour | Uses the warning colour from 80 % used. |
 | Providers | Show or hide Claude Code, Codex and Copilot. |

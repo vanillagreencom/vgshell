@@ -38,7 +38,7 @@
     "writeLaunchers": {
       "type": "boolean",
       "label": "Add tool commands to the terminal",
-      "description": "The first time you use one, it is installed"
+      "description": "The first time you use a command, VGS installs its tool"
     }
   },
   "requirements": [

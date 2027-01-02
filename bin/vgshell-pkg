@@ -1035,7 +1035,7 @@ function autoResults(result, pending, before, after, settings) {
             entry.cause = off("system packages");
         } else {
             entry.result = result.systemExit === 0 ? "unchanged" : "unattempted";
-            entry.cause = entry.result === "unattempted" ? result.cause : "The package manager left this package unchanged.";
+            entry.cause = entry.result === "unattempted" ? result.cause : "This package was not changed.";
         }
         result.packages.push(entry);
     }

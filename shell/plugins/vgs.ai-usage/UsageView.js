@@ -71,7 +71,7 @@ var GATEWAY_ACCOUNT = "ai-gateway";
 // list holds no key, so it cannot ask for the key too.
 var GATEWAY_KEY_HINT = "Add the key to see your AI Gateway credits";
 var LABEL_MAX = 60;
-// What the bar's number is under each Bar number setting, for its tooltip.
+// What the bar's number is under each Number in the bar setting, for its tooltip.
 var BAR_MEANING = { average: "Average of your accounts", "most-left": "Account with the most left",
     "most-used": "Highest limit in use" };
 
@@ -211,7 +211,7 @@ function visibleAccounts(usage, settings) {
 }
 
 // The used share the bar figures from PEAKS, each account's highest used
-// share, under the Bar number setting MODE: their mean rounded, the least
+// share, under the Number in the bar setting MODE: their mean rounded, the least
 // ("most-left") or the most ("most-used"); null with no peak.
 function barNumber(peaks, mode) {
     if (peaks.length === 0) return null;
@@ -515,7 +515,7 @@ function checkedText(readAt, now) {
 // old read, a limited read's kept figures past a window's reset among them,
 // else "normal"; every limit, none while unused, then every credit; and
 // full-view detail rows.
-// Most room compares each account's highest used limit. An account with
+// Most left first compares each account's highest used limit. An account with
 // no reported limit comes last because its remaining share is unknown.
 function peak(row) {
     return row.windows.length === 0 ? Infinity : Math.max.apply(null, row.windows.map(function (item) { return item.usedPercent; }));

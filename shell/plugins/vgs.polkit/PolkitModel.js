@@ -151,6 +151,7 @@ function agentStatus(registered, check, polkitMissing) {
     if (check.agents.length > 0) {
         var lines = check.agents.slice(0, LINES_MAX + 1).map(function (agent) { return "Another app is showing password prompts: " + agent.name + "."; });
         var value = { tone: "warning", text: lines[0], action: check.agents.every(function (agent) { return agent.removable; }) ? "uninstall" : "stop" };
+        if (value.action === "stop") value.hint = "VGS then also stops it each time you log in.";
         if (lines.length > 1) value.lines = lines.slice(1);
         return value;
     }

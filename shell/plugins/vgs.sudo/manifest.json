@@ -25,7 +25,7 @@
     "defaultDuration": {
       "type": "string",
       "label": "Duration",
-      "info": "Any program you run can then change the whole computer. Indefinitely also stays on after a restart.",
+      "info": "Any program you run can then change the whole computer. Without an end time, this also stays on after a restart.",
       "group": "Turning it on",
       "presets": [
         {

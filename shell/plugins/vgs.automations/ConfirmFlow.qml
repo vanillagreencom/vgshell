@@ -39,7 +39,7 @@ Item {
         availableHeight: root.height
         title: root.subject
         message: root.message
-        actions: [{ label: "Cancel", role: "cancel" }, { label: "Confirm", role: "accept", variant: "danger" }]
+        actions: [{ label: "Cancel", role: "cancel" }, { label: root.action === "remove" ? "Remove" : "Clear history", role: "accept", variant: "danger" }]
         onRejected: root.rejected()
         onAccepted: root.accepted()
     }

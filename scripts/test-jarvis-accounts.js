@@ -1421,7 +1421,7 @@ world(async () => {
         const target = reference.parse(update);
         // Pi is an optional tool, so its own row on Settings offers the update.
         assert.deepEqual([target.page, target.tab], ["vgs.jarvis", "Settings/tool:pi"], "the account tool correction links the row that updates it");
-        assert.ok(update.length <= 200 && !update.endsWith("."));
+        assert.ok(update.length <= 200 && update.endsWith("."));
         assert.equal(signedOut(false), "", "a signed-out row has no hint");
         plain(signedOut(true));
         for (const [state, source, value] of [["found", "cli", "present"], ["locked", "keyring", "locked"]])
@@ -1574,7 +1574,7 @@ world(async () => {
             ["a key in a locked keyring", key({ presence: "locked" }), {}, "",
                 ["OpenAI", "Not in use", "warning", "Keyring locked", ["edit", "remove"]]],
             ["a key the keyring lost", key({ presence: "absent" }), {}, "",
-                ["OpenAI", "Not in use", "danger", "Missing from the keyring", ["edit", "remove"]]],
+                ["OpenAI", "Not in use", "danger", "Not in your keyring any more", ["edit", "remove"]]],
             ["a Check record Jarvis cannot read", key({ check: { kind: "unreadable" } }), {}, "",
                 ["OpenAI", "Not in use", "warning", "Could not read the last check", ["edit", "check", "remove"]]]
         ];

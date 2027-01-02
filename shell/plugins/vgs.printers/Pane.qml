@@ -62,7 +62,7 @@ FocusScope {
                 action: cups === "missing" ? "Install printing" : row.action.offered ? row.action.label : "", retry: cups === "down" };
         }
         if (cups === "failed") return { tone: "danger", title: "", text: "VGS could not read the printers.", action: "", retry: true };
-        if (cups === "read" && view.watch === "ended") return { tone: "info", title: "", text: "The list does not update by itself now.", action: "", retry: true };
+        if (cups === "read" && view.watch === "ended") return { tone: "info", title: "", text: "This list does not update by itself at the moment.", action: "", retry: true };
         return null;
     }
     // As in VPN, the empty state's action is its first Tab stop.
@@ -234,7 +234,7 @@ FocusScope {
             width: parent.width
             visible: root.cups === "read" && root.helperMissing
             label: "Printer helper"
-            info: "VGS needs the printer helper to add or change printers."
+            info: "To add or change printers, VGS needs the printer helper."
             RowAction {
                 text: "Install"
                 onClicked: root.offerHelper()

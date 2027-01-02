@@ -578,8 +578,8 @@ row["voiceProvider"]="realtime"
 print(json.dumps(value))
 PYVOICE
 expect "the stored cloud voice reaches the shell" ok ipc shell reloadConfig
-expect_poll "the Jarvis page's Voice provider field offers ElevenLabs in words, not as its stored value" '["ElevenLabs"]' voice_provider elevenlabs
-user_config_restore "$sandbox/settings-voice-config.json" || fail "the Voice provider setting could not be put back"
+expect_poll "the Jarvis page's Voice service field offers ElevenLabs in words, not as its stored value" '["ElevenLabs"]' voice_provider elevenlabs
+user_config_restore "$sandbox/settings-voice-config.json" || fail "the Voice service setting could not be put back"
 expect "the put-back setting reaches the shell" ok ipc shell reloadConfig
 expect_poll "the provider Select keeps ElevenLabs after the saved value returns" '["ElevenLabs"]' voice_provider elevenlabs
 # The short fixture reaches the same scroll reader, which must refuse it

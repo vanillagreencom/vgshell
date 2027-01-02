@@ -31,14 +31,14 @@ gum() { "${child_env[@]}" "${gum_env[@]}" gum "$@"; }
 # secret value enters the shell.
 accounts() { vgs_tui_logged "$log" "${child_env[@]}" node "$program" --tree "$tree" "$@"; }
 choose() { vgs_tui_choose --label-delimiter=$'\t' "$@"; }
-vgs_tui_header "Jarvis apps and local models" \
-  "Signed in does not prove that the AI answers. Check sends a request to find out."
+vgs_tui_header "AI accounts of Jarvis" \
+  "Check sends a short request, which can cost a little."
 # Each action with one line that says what it does.
 actions="Show accounts      See each account Jarvis found and its status."$'\t'show
-actions+=$'\n'"Add directory      Add a Claude Code, Codex, Copilot or Pi folder Jarvis did not find."$'\t'add
-actions+=$'\n'"Use keyring item   Use an API key you saved in your keyring before."$'\t'item
-actions+=$'\n'"Check              Send one small paid request to check an account."$'\t'verify
-actions+=$'\n'"Close              Close this window."$'\t'close
+actions+=$'\n'"Add folder         Add an account that Jarvis did not find."$'\t'add
+actions+=$'\n'"Use a saved key    Use an API key that is in your keyring already."$'\t'item
+actions+=$'\n'"Check              Send one short request to an account. It can cost a little."$'\t'verify
+actions+=$'\n'"Close"$'\t'close
 while true; do
   action="$(choose <<<"$actions")" || exit 130
   columns="$(vgs_tui_columns)"
@@ -48,7 +48,7 @@ while true; do
         { vgs_tui_failed "$log" "Jarvis could not read your accounts. Close this window and try again."; continue; }
       if [[ -z $table ]]; then
         vgs_tui_warn "Jarvis found no account."
-        vgs_tui_warn "Add a folder with Add directory, or a key with Add API key on the Jarvis page."
+        vgs_tui_warn "Choose Add folder, or add a key in the settings of Jarvis."
       else
         gum table --print <<<"$table"
       fi
@@ -57,11 +57,11 @@ while true; do
       choices="$(accounts providers cli "$columns")" ||
         { vgs_tui_failed "$log" "Jarvis could not list the programs. Close this window and try again."; continue; }
       selected="$(choose --header "App for this account folder" <<<"$choices")" || exit 130
-      dir="$(vgs_tui_input --header "The full path of the folder where the program keeps its sign-in" \
+      dir="$(vgs_tui_input --header "The full path of the folder where the app keeps your sign-in" \
         --placeholder "for example $HOME/.claude-work")" || exit 130
       label="$(vgs_tui_input --header "A name for this account" --placeholder "for example work")" || exit 130
       if accounts add "$selected" "$dir" "$label" >>"$log"; then
-        vgs_tui_success "Jarvis added the folder."
+        vgs_tui_success "The folder is added."
       else
         vgs_tui_failed "$log" "Jarvis could not add the folder." "Type the full path of a folder that exists, then try again."
       fi
@@ -69,7 +69,7 @@ while true; do
     item)
       choices="$(accounts items "$columns")" ||
         { vgs_tui_failed "$log" "Jarvis could not read your keyring. Unlock it, then try again."; continue; }
-      [[ -n $choices ]] || { vgs_tui_warn "Your keyring has no API key that Jarvis can use. Add one with Add API key on the Jarvis page."; continue; }
+      [[ -n $choices ]] || { vgs_tui_warn "There is no key for Jarvis in your keyring. Add one in the settings of Jarvis."; continue; }
       item="$(choose --header "API key in your keyring" <<<"$choices")" || exit 130
       providers="$(accounts providers key "$columns")" ||
         { vgs_tui_failed "$log" "Jarvis could not list the providers. Close this window and try again."; continue; }
@@ -78,7 +78,7 @@ while true; do
       if accounts remember "$item" "$selected" "$label" >>"$log"; then
         vgs_tui_success "Jarvis can use the key now."
       else
-        vgs_tui_failed "$log" "Jarvis could not use this keyring item." "Select a different item, or add the key with Add API key on the Jarvis page."
+        vgs_tui_failed "$log" "Jarvis could not use this saved key." "Select a different key, or add the key with Add API key on the Jarvis page."
       fi
       ;;
     verify)
@@ -86,15 +86,15 @@ while true; do
         { vgs_tui_failed "$log" "Jarvis could not read your accounts. Close this window and try again."; continue; }
       [[ -n $choices ]] || { vgs_tui_warn "Jarvis found no account to check."; continue; }
       selected="$(choose --header "Account to check" <<<"$choices")" || exit 130
-      model="$(vgs_tui_input --header "Model name. Leave it empty for the default. A local server needs one.")" || exit 130
+      model="$(vgs_tui_input --header "The name of the model. Leave it empty for the usual one. A model on this computer needs its name.")" || exit 130
       code=0
-      vgs_tui_confirm "Send one test request to this account? It may cost money." || code=$?
+      vgs_tui_confirm "Send one short request? It can cost a little." || code=$?
       case "$code" in
         0)
           code=0
           accounts verify "$selected" user "$model" >>"$log" || code=$?
           case "$code" in
-            0) vgs_tui_success "The account answered. Jarvis can use it." ;;
+            0) vgs_tui_success "It answers." ;;
             69) vgs_tui_failed "$log" "The account did not answer." "Make sure that it is signed in or that its key is correct, then try again." ;;
             *) vgs_tui_failed "$log" "Jarvis could not check the account. Close this window and try again." ;;
           esac

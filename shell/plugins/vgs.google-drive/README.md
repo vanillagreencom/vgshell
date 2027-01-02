@@ -1,6 +1,6 @@
 # Google Drive
 
-VGS syncs folders on this computer with Google Drive. With Two-way sync on, moves, renames and deletions on either side reach the other. With it off, VGS copies only newer files. It runs every hour while you are logged in, also while VGS is closed.
+VGS syncs folders on this computer with Google Drive. VGS copies newer files both ways. Two-way sync also repeats moves, renames and deletions on the other side. It runs every hour while you are logged in, also while VGS is closed.
 
 ![The Google Drive page in Settings](../../../docs/images/plugins/vgs.google-drive-page.webp)
 

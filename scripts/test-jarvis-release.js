@@ -58,24 +58,42 @@ world(async () => {
                     for (const granted of [false, true]) cell(Policy, profile, vision, name, brain, speech, source, granted);
 
     const selected = select(Policy);
-    const { releaseQuestion } = require(path.join(path.dirname(file), "ChainedEngine.js"));
+    const { releaseQuestion, releaseLabel } = require(path.join(path.dirname(file), "ChainedEngine.js"));
     const audience = select(Policy, "standard", "ask", { ...remote, provider: "openai" }, [local, elevenLabs]);
     for (const [source, wording] of [
         ["clipboard", "clipboard text"], ["file", "file text"], ["screen", "screen content"],
         ["web", "web page text"], ["command", "command output"], ["agent", "the coding agent's message"]
     ]) {
         const needed = Policy.release(Policy.item("private", [source]), audience).needed;
-        assert.equal(releaseQuestion(audience, needed), "Send " + wording + " to OpenAI and ElevenLabs?");
+        assert.equal(releaseQuestion(audience, needed), "Let OpenAI and ElevenLabs get " + wording + " until this conversation ends?");
     }
     const claude = { ...remote, provider: "claude" };
     const openai = { ...cloudSpeech, provider: "openai" };
     const both = select(Policy, "standard", "ask", claude, [openai]);
     assert.equal(releaseQuestion(both, ["agent"], true), "Jarvis has answered. May OpenAI read it to you?");
-    assert.equal(releaseQuestion(both, ["file"]), "Send file text to Claude Code and OpenAI?");
+    assert.equal(releaseQuestion(both, ["file"]), "Let Claude Code and OpenAI get file text until this conversation ends?");
     assert.equal(releaseQuestion({ ...both, speech: [local] }, ["agent"], true), "Jarvis has answered. May I read it to you?");
     assert.equal(releaseQuestion({ brain: claude, speech: [openai, elevenLabs] }, ["screen", "web", "file"]),
-        "Send screen content, web page text and file text to Claude Code, OpenAI and ElevenLabs?");
-    assert.equal(releaseQuestion(audience, ["agent", "file"], true), "Send Jarvis's answer and file text to ElevenLabs?");
+        "Let Claude Code, OpenAI and ElevenLabs get screen content, web page text and file text until this conversation ends?");
+    assert.equal(releaseQuestion(audience, ["agent", "file"], true), "Let ElevenLabs get Jarvis's answer and file text until this conversation ends?");
+    // The line of Always allow names every source and every receiver, whole:
+    // all the sources one card can ask for, to any brain of the provider
+    // table with any two services that hear and speak.
+    const { PROVIDERS } = require("../shell/plugins/vgs.jarvis/AccountProviders.js");
+    const everySource = Policy.labels(Policy.SOURCES.filter(source => !["speech", "desktop", "home"].includes(source)));
+    const receivers = PROVIDERS.map(row => ({ ...remote, provider: row.id }));
+    let widest = "";
+    for (const brain of receivers) for (const hears of receivers) for (const speaks of receivers) {
+        const set = select(Policy, "standard", "ask", brain, [hears, speaks]);
+        const line = Policy.grantLine(releaseLabel(set, everySource));
+        for (const { provider } of [brain, hears, speaks]) {
+            const { label } = PROVIDERS.find(row => row.id === provider);
+            assert.ok(line.slice(line.lastIndexOf(" to ")).includes(label), line + " names " + label);
+        }
+        assert.ok(line.startsWith("Send clipboard text, file text, screen content, web page text, command output and ") && !line.includes("…"), line);
+        if (line.length > widest.length) widest = line;
+    }
+    assert.ok(widest.length <= 200, widest.length + ": " + widest);
     // Always allow for a release: each needed label's key names the label
     // and the remote recipients; a saved key marks its label standing, and
     // another provider's, account's or origin's key covers none.

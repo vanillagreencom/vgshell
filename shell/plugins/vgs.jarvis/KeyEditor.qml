@@ -5,7 +5,7 @@ import "AccountProviders.js" as Providers
 import "AccountStatus.js" as Words
 
 // The one owner of Jarvis's key writes, Checks and removals, and of the
-// Providers and keys list on Settings (the manifest's `providerKeys`): it
+// Accounts and keys list on Settings (the manifest's `providerKeys`): it
 // publishes the list from `accounts`' stored keys and the settings, and
 // the editor's Provider choices, and it handles every press of the
 // plugin's actions of route `handler` (PluginStatus.handleActions): Add
@@ -39,7 +39,7 @@ Item {
     property string checking: ""
     // The save that runs, { provider, name, target, done, feed }, or null.
     property var storing: null
-    // The Voice provider a choice replaced to open the editor, put back
+    // The Voice service a choice replaced to open the editor, put back
     // if the user cancels it: { value }, or null.
     property var restore: null
     // The key a finished save serves, { provider, name, target }, until
@@ -150,7 +150,7 @@ Item {
         return "refused: action=" + press.key + " reason=undeclared";
     }
 
-    // A choice of PREVIOUS's replacement as the Voice provider with no key
+    // A choice of PREVIOUS's replacement as the Voice service with no key
     // of its company stored continues into the editor; Cancel there puts
     // PREVIOUS back (Service.qml voiceChosen).
     function providerNeedsKey(previous) {

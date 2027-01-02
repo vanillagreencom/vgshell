@@ -72,7 +72,9 @@ print(json.dumps([(v.get("mainReach") or {}).get("kind"), len(v.get("models") or
   rect="$(ipc smoke windowGeometry window vgs.jarvis TextArea "")" || rect=unreadable
   if [[ $rect == \[* ]] && read -r x y < <(at_centre window:Jarvis "$rect"); then
     hover "$x" "$y" || fail "the pointer did not reach the message box"
-    expect_poll "the locked message box shows its reason" true ipc smoke readMatchingDescendant window vgs.jarvis Tooltip text "Typing is off for this voice." opened
+    local reason="This voice only hears."
+    ! tree_has shell/plugins/vgs.jarvis/Console.qml "Typing is off for this voice." || reason="Typing is off for this voice."
+    expect_poll "the locked message box shows its reason" true ipc smoke readMatchingDescendant window vgs.jarvis Tooltip text "$reason" opened
     take_posed "jarvis-speech-only-$1-reason"
   else
     fail "the message box has no box: $rect"

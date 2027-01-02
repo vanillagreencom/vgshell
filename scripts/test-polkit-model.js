@@ -166,6 +166,7 @@ function verify(model) {
         assert.equal(state.available, want.available, `agentStatus: ${label}: available`);
         assert.equal(typeof state.text === "string" && state.text !== "", true, `agentStatus: ${label}: text`);
         if (want.available === false) assert.equal(typeof state.hint === "string" && state.hint !== "", true, `agentStatus: ${label}: a Not available state says what to try`);
+        else if (want.action === "stop") assert.equal(typeof state.hint === "string" && state.hint !== "", true, `agentStatus: ${label}: Stop says what it does later`);
         else assert.equal(state.hint, undefined, `agentStatus: ${label}: the declared hint applies`);
         const shown = [state.text].concat(state.lines === undefined ? [] : state.lines);
         if (want.names === undefined) assert.equal(state.lines, undefined, `agentStatus: ${label}: one line`);

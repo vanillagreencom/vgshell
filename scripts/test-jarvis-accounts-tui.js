@@ -629,7 +629,7 @@ process.execve(process.execPath,[process.execPath,${JSON.stringify(path.join(tre
         'dir="$(vgs_tui_input)"; label="$(vgs_tui_input --header "A name for this account"', successfulSignIn);
     await control("backend/Accounts.js", "sign-in-safe-name", '!/^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/.test(label)',
         'false', safeName);
-    await control("tui/sign-in.sh", "sign-in-confirmed-folder", 'vgs_tui_confirm "Sign in to $label using $shown_dir?" || exit 130',
+    await control("tui/sign-in.sh", "sign-in-confirmed-folder", 'vgs_tui_confirm "Sign in to $label in $shown_dir?" || exit 130',
         ':', cancelledSignIn);
     await control("backend/Accounts.js", "sign-in-name-in-use", 'if (folders.some(item => item.directory === target))',
         'if (false)', nameInUse);

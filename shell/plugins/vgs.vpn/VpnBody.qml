@@ -392,7 +392,7 @@ FocusScope {
             visible: empty.visible && root.answering
             anchors.horizontalCenter: parent.horizontalCenter
             variant: "secondary"
-            text: "Add one yourself"
+            text: "Add a VPN by hand"
             onClicked: root.editor("create", "")
         }
         Section {
@@ -433,7 +433,7 @@ FocusScope {
                 objectName: "vpn-editor-add"
                 visible: root.expanded
                 variant: "secondary"
-                text: "Add one yourself"
+                text: "Add a VPN by hand"
                 onClicked: root.editor("create", "")
             }
         }

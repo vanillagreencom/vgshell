@@ -440,7 +440,7 @@ Item {
 
     function buttonLabel(value) {
         const labels = { poweroff: "Shut down", suspend: "Sleep", hibernate: "Hibernate", ignore: "Do nothing" };
-        return labels[value] || "Something else";
+        return labels[value] || "An action set outside VGS";
     }
 
     function publishButtons() {

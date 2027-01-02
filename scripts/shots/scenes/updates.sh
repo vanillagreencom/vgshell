@@ -11,6 +11,13 @@ scene_updates_init() {
   # review agents up on the PATH. The smoke set starts Updates turned off
   # with no snapshot, and turning it on then would start a check.
   updates_requirement_standins=()
+  # Words an older tree writes otherwise.
+  updates_allow=Allow updates_allow_link="Allow system updates in Updates" updates_waiting_link="Show packages that wait"
+  updates_restart_advice="Choose Update all before you restart VGS."
+  if tree_has shell/plugins/vgs.updates/manifest.json '"label": "Set up access"'; then
+    updates_allow="Set up access" updates_allow_link="Set up access in Updates" updates_waiting_link="Show prepared packages"
+    updates_restart_advice="Run Update all before restarting VGS."
+  fi
   return 0
 }
 
@@ -67,10 +74,10 @@ rows = [r for r in json.load(sys.stdin) if r["key"] == "autoAccess" and r.get("k
 if not rows:
     print("clear")
 elif len(rows) == 1 and any(
-        b["enabled"] and b["text"] == "Set up access" for b in rows[0]["buttons"]):
+        b["enabled"] and b["text"] == sys.argv[1] for b in rows[0]["buttons"]):
     print(rows[0]["kind"])
 else:
-    print("pending")'
+    print("pending")' "$updates_allow"
 }
 
 # updates_source_rows scroll|view: the four source rows with their texts in
@@ -125,7 +132,7 @@ PY
   if ! "$has_setup_tab"; then
     # The product that checks the narrow grant draws missing access once,
     # as a step to do. An earlier one draws an optional row at the switch.
-    local attention=clear beside="Set up access" step=optional
+    local attention=clear beside="$updates_allow" step=optional
     if tree_has shell/Core/PluginLogic.js 'function autoGrantReport('; then
       expect_poll "the grant probe reads inactive" '"inactive"' ipc smoke readInstance service vgs.updates grantState
       attention=todo beside="tools ready" step=required
@@ -149,7 +156,7 @@ PY
   fi
   if "$has_setup_tab"; then
     page_setup
-    expect_poll "Setup offers access for Auto update" "Set up access" updates_setup_reading
+    expect_poll "Setup offers access for Auto update" "$updates_allow" updates_setup_reading
     expect "the access step is optional" optional updates_access_step
     settings_scroll_to 0 || return 1
     take "updates-$1-setup"
@@ -278,9 +285,9 @@ PY
   if [[ $2 == prepared ]]; then
     ipc smoke invokeInstanceArgs service vgs.updates takePrepared "{\"args\":[$(updates_prepared_mixed false)]}" >/dev/null || return 1
     expect_poll "the notice names each prepared package by its state" True updates_prepared_named
-    expect_poll "the notice links to the prompt" '["Show prepared packages"]' ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto links
+    expect_poll "the notice links to the prompt" "[\"$updates_waiting_link\"]" ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto links
   elif [[ $2 == permission ]]; then
-    expect_poll "the notice offers access recovery" '["Set up access in Updates"]' ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto links
+    expect_poll "the notice offers access recovery" "[\"$updates_allow_link\"]" ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto links
   elif [[ $2 == qt ]]; then
     expect_poll "the Qt notice has no access action" '[]' ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto links
     if tree_has shell/plugins/vgs.updates/Service.qml 'command: root.factsCommand.concat(["engine-qt"])'; then
@@ -309,7 +316,7 @@ updates_qt_probe() {
 
 updates_qt_notice_held() {
   ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto text |
-    py_reply 'import json,sys; print("Run Update all before restarting VGS." in json.load(sys.stdin))'
+    py_reply 'import json,sys; print(sys.argv[1] in json.load(sys.stdin))' "$updates_restart_advice"
 }
 
 # The live compatibility reader asks pacman for the installed executable.
@@ -402,7 +409,7 @@ scene_updates() { # MODE
   if "$has_setup_tab"; then
     expect "Setup has no warning before the Details shot" clear attention_warning
   else
-    expect "the access action is absent with Auto update off" absent ipc smoke windowGeometry "$settings_kind" vgs.settings StepButton "Set up access"
+    expect "the access action is absent with Auto update off" absent ipc smoke windowGeometry "$settings_kind" vgs.settings StepButton "$updates_allow"
   fi
   take "updates-$1-details"
   settings_close

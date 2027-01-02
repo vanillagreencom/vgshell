@@ -6,7 +6,7 @@ scene_jarvis-states_ships() { [[ $manager_scene == settings ]] && ships_plugin v
 # State transitions use Service.intent and the shipped say/stop IPC. The
 # microphone status comes from the private audio server.
 #
-# One talk's states, once per orb place: a tree with the Orb place setting
+# One talk's states, once per orb place: a tree with the Orb position setting
 # takes the bottom and then the top place, named
 # jarvis-states-MODE-PLACE-STATE; an older tree takes its one place under
 # jarvis-states-MODE-STATE. Each state image appends `PLACE STATE BOX` to

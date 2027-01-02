@@ -63,6 +63,14 @@ function compatible(report) {
     return version !== null && (Number(version[1]) > 0 || Number(version[2]) >= 4);
 }
 
+// The names a person finds the optional tools under, for the commands the
+// manifest lists.
+const TOOL_NAMES = { uxplay: "UxPlay", "avahi-browse": "Avahi", python3: "Python" };
+function toolNames(commands) {
+    const names = commands.map(command => TOOL_NAMES[command]);
+    return names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+}
+
 function label(value) {
     return typeof value === "string" ? value.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 96) : "";
 }
@@ -174,7 +182,7 @@ function extendBlock(protocol, castMissing, pickerOffered, freshPicker) {
 
 const modeWords = {
     mirror: { heading: "Mirror this screen to", active: "Mirroring", stop: "Stop mirroring",
-        confirm: "Choose what to share", retry: "Choose a screen to start again.", bar: "Show the bar first." },
+        confirm: "Choose what to share", retry: "Choose what to share to start again.", bar: "Show the bar first." },
     extend: { heading: "Extend to", active: "Extending", stop: "Stop extending",
         confirm: "Press Share in the window that opens", retry: "Start again, then press Share.", bar: "Show the bar first." }
 };
@@ -190,7 +198,9 @@ function mayRetry(attempts, elapsed, locked, presented) {
     return attempts < 3 && elapsed < 30000 && !locked && presented;
 }
 
-function message(mirror) {
+// TOOLS are the missing commands that sharing needs; cast-helper can also
+// report a missing part that the manifest does not list, so they can be empty.
+function message(mirror, tools) {
     const name = mirror.name;
     const text = words(mirror.extending);
     switch (mirror.problem) {
@@ -198,7 +208,7 @@ function message(mirror) {
     case "lost": return "The connection to " + name + " was lost.";
     case "locked": return text.active + " stopped when the screen locked.";
     case "fillLost": return "Mirroring stopped when the screen changed.";
-    case "displays": return text.active + " stopped when a screen was added or removed.";
+    case "displays": return text.active + " stopped when a display was added or removed.";
     case "picker": return text.active + " stopped because Capture stopped.";
     case "bar": return text.bar;
     case "receiverStopped": return text.active + " was stopped on the TV.";
@@ -207,10 +217,10 @@ function message(mirror) {
     case "timeout": return text.retry;
     case "pairing": return "Pairing failed. Check the code on the TV and try again.";
     case "firewall": return "Your firewall blocks AirPlay to the TV.";
-    case "doubletake": return "To use AirPlay, install one more program.";
+    case "doubletake": return "To share to this TV with AirPlay, install doubletake.";
     case "discovery": return "VGS could not find TVs on this network.";
     case "update": return "Update cast-helper to find TVs.";
-    case "missing": return "To share to a TV, install what is missing.";
+    case "missing": return "To share to a TV, install " + (toolNames(tools || []) || "what is missing") + ".";
     case "busy": return "The TV is busy.";
     case "unavailable": return "VGS could not start AirPlay.";
     case "failed": return text.active + " stopped. Try again.";

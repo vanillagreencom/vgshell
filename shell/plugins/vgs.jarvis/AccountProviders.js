@@ -69,7 +69,14 @@ var PROVIDERS = [
         probe: { driver: "chat", path: "/v1/chat/completions", limit: "max_tokens" } }
 ];
 
-// The cloud voices, by the Voice provider setting's value: the PROVIDERS
+// The name a person knows PROVIDER by, its row's label, or the id itself
+// where the table has no such row.
+function providerLabel(provider) {
+    var row = PROVIDERS.filter(function (item) { return item.id === provider; })[0];
+    return row === undefined ? provider : row.label;
+}
+
+// The cloud voices, by the Voice service setting's value: the PROVIDERS
 // row whose stored key each speaks with, and the product the user chose.
 // The company the user reads is that row's label. ChainedEngine's DUPLEX
 // holds the engine of each voice that hears elsewhere.
@@ -79,7 +86,7 @@ var VOICES = {
     elevenlabs: { provider: "elevenlabs", product: "ElevenLabs" }
 };
 
-// The cloud voice VOICE, a Voice provider setting value, as { provider,
+// The cloud voice VOICE, a Voice service setting value, as { provider,
 // product, company }, or null for a voice that uses no key, as Local.
 function cloudVoice(voice) {
     if (!Object.prototype.hasOwnProperty.call(VOICES, voice)) return null;
@@ -303,7 +310,7 @@ function providerChoices(kind, width, pages) {
     });
 }
 
-// The Provider choices of the Providers and keys editor (the manifest's
+// The Provider choices of the Accounts and keys editor (the manifest's
 // `keyProviders`): each key provider Jarvis stores a key of, by its
 // label, with its key page as the link the editor offers beside it, the
 // one route by which adding a key opens the browser, as the keys rules
@@ -371,7 +378,7 @@ function probeFailure(completion, diagnostic) {
     }
 }
 
-if (typeof module !== "undefined") module.exports = { PROVIDERS: PROVIDERS, cloudVoice: cloudVoice, runtimeDirectory: runtimeDirectory,
+if (typeof module !== "undefined") module.exports = { PROVIDERS: PROVIDERS, providerLabel: providerLabel, cloudVoice: cloudVoice, runtimeDirectory: runtimeDirectory,
     keyPresence: keyPresence, keyProvider: keyProvider, modelProvider: modelProvider, storedKeyProvider: storedKeyProvider, unlistedChoice: unlistedChoice, modelChoice: modelChoice, parseWidth: parseWidth, fitText: fitText, choiceLine: choiceLine,
     providerChoices: providerChoices, keyProviderChoices: keyProviderChoices, FAILURE_KEYS: FAILURE_KEYS, feedDiagnostic: feedDiagnostic,
     helperFailure: helperFailure, probeFailure: probeFailure };

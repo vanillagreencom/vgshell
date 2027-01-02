@@ -9,7 +9,7 @@ BarWidget {
     implicitWidth: visible ? button.implicitWidth : 0
     implicitHeight: barSize
     frameActions: [
-        { label: "Keyboard Controls", icon: "keyboard", action: () => widget.toggleControls() },
+        { label: "Layouts and key repeat", icon: "keyboard", action: () => widget.toggleControls() },
         { label: "Keyboard Settings", icon: "settings", action: () => shell.surfaces.summon("pane", "{}") }
     ]
 

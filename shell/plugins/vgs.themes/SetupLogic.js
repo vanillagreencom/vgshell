@@ -50,7 +50,7 @@ function browserTheming(text, code) {
     if (row === null) return { tone: "info", text: "This version of VGS cannot put themes in your browser", available: false, hint: "A later version may add it" };
     switch (row.state) {
     case "done": return { tone: "ok", text: "Installed" };
-    case "absent": return { tone: "info", text: "Browser themes are not installed", action: true };
+    case "absent": return { tone: "info", text: "Off", action: true };
     case "not-detected": return { tone: "info", text: "No browser found that can use themes", available: false, hint: "Install Chromium, Chrome, Edge or Brave, then open Settings again" };
     }
     return unknown("named the state " + JSON.stringify(row.state) + ", not one of " + STATES.join(", "));

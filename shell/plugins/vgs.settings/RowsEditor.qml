@@ -124,7 +124,7 @@ Column {
         FormRow {
             width: root.width
             label: root.editor.secret
-            warning: root.editing !== "" ? "The saved key stays until you save a replacement" : ""
+            warning: root.editing !== "" ? "Your old key stays until you save a new one" : ""
             warningTone: "muted"
             PasswordField {
                 id: secretField
@@ -163,14 +163,14 @@ Column {
         Button {
             variant: "primary"
             text: root.form.target !== "" ? "Save and use" : "Save"
-            disabledReason: root.saving ? "The key is being saved" : root.canSave ? "" : root.chosenItem === null ? "A provider is required"
+            disabledReason: root.saving ? "VGS is saving the key" : root.canSave ? "" : root.chosenItem === null ? "Choose a provider first"
                 : root.name === "" ? "Enter a name first" : "Paste the key first"
             onClicked: root.submit()
         }
         Button {
             variant: "secondary"
             text: "Cancel"
-            disabledReason: root.saving ? "Wait for the save to end" : ""
+            disabledReason: root.saving ? "Wait until the key is saved" : ""
             onClicked: root.cancel(root.form)
         }
     }

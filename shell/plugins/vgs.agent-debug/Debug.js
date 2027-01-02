@@ -84,7 +84,7 @@ function choices(missing, targets, saved) {
         rows.push({ value: target.key, label: target.label + (target.available ? "" : " (unavailable)") });
     });
     if (isHandoff(saved) && !rows.some(function (row) { return row.value === saved; }))
-        rows.push({ value: saved, label: "Saved receiver (unavailable)" });
+        rows.push({ value: saved, label: "Saved agent (unavailable)" });
     return rows;
 }
 
@@ -99,7 +99,7 @@ function chosen(agent, missing) {
 function label(agent, targets) {
     if (isHandoff(agent)) {
         var target = (targets || []).find(function (row) { return row.key === agent; });
-        return target === undefined ? "the receiver you saved" : target.label;
+        return target === undefined ? "the agent you saved" : target.label;
     }
     for (var i = 0; i < AGENTS.length; i++)
         if (AGENTS[i].value === agent) return AGENTS[i].label;

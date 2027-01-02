@@ -83,7 +83,7 @@ async function inside() {
     assert.deepEqual(environment({ HC_TERMINAL_ID: "t7", HC_TERMINAL_SOCKET: "/scratch/terminal.sock", XDG_SESSION_ID: "test-boot" }),
         { XDG_SESSION_ID: "test-boot" }, "startup clears the source terminal identity and keeps the boot identity");
     assert.match(setup.sessionStart(true, { kind: "answer", state: "stopped", reason: "never-started" }, "main").hint,
-        /a terminal starts Jarvis/, "startup wording names a terminal");
+        /in a terminal/, "startup wording names a terminal");
     const missingEngine = "Jarvis could not start: hc-connect. Check the Jarvis session log.";
     assert.equal(setup.sessionStart(true, { kind: "answer", state: "failed", reason: "launch-failed", detail: missingEngine }, "main").hint,
         missingEngine, "the startup row forwards the package's engine refusal");

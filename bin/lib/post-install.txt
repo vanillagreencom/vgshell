@@ -1,5 +1,5 @@
 VGS is installed. Its command is vgshell.
-It starts now in each running Hyprland session.
-It starts at login in a uwsm session, or after Connect in its welcome.
-Chromium, Chrome, Edge and Brave follow the theme.
-Detail: /usr/share/doc/vgshell/README.md, section "Setup".
+It starts now if Hyprland is running.
+It starts when you log in to a Hyprland session with uwsm. In another session, choose Connect in the VGS welcome window.
+Chromium, Chrome, Edge and Brave get the colours of your theme.
+More: /usr/share/doc/vgshell/README.md, section "Setup".

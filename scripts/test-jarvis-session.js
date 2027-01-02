@@ -1490,7 +1490,7 @@ const table = [
         assert.equal(s.playback.admission.kind, "started", "the line plays");
         const line = s.playback;
         const asked = step(logic, s, callback("approval", s.turn, 41, { id: "held", digest: "a".repeat(64), purpose: "release",
-            physical: false, text: "Send screen content to Codex?", tool: "release", timeoutMs: 100, cancellable: false, grantable: true }));
+            physical: false, text: "Let Codex get screen content until this conversation ends?", tool: "release", timeoutMs: 100, cancellable: false, grantable: true }));
         assert.equal(asked.state.approval.kind, "held", "the card shows");
         assert.equal(has(asked, "playback-flush"), false, "the card does not cut the line");
         assert.deepEqual([asked.state.playback.kind, asked.state.playback.op], ["feedback", line.op]);
@@ -1548,18 +1548,22 @@ const table = [
     // A box set before the card was drawn for APPROVAL_DRAW_MS, or before
     // a refused answer, carries nothing.
     ["always-allow", logic => {
+        const line = "Run any command in /" + "f".repeat(180);
         const ask = (purpose, grantable, physical = false) => {
             const t = thinking(logic);
             const h = step(logic, t, callback("approval", t.turn, 40, { id: "held", digest: "a".repeat(64), purpose,
                 physical, text: "Fixture", tool: purpose === "release" ? "release" : "fixture", timeoutMs: 100,
-                cancellable: true, grantable, label: grantable ? "Run commands in /fixture" : "" })).state;
+                cancellable: true, grantable, label: grantable ? line : "" })).state;
             return step(logic, h, callback("shown", h.approval, 50, { id: h.approval.id })).state;
         };
         const box = (s, always, at = 800, extra = {}) => step(logic, s, callback("always", s.approval, at,
             { id: s.approval.id, digest: s.approval.digest, always, ...extra })).state;
         const started = r => r.effects.find(e => e.kind === "tool-start" || e.kind === "release-confirmed");
-        assert.deepEqual([ask("action", true).approval.label, ask("action", false).approval.label], ["Run commands in /fixture", ""],
+        const named = ask("action", true);
+        assert.deepEqual([named.approval.label, ask("action", false).approval.label], [line, ""],
             "the card names what Always allow covers");
+        assert.deepEqual([line, line + "f"].map(label => logic.validate({ ...named, approval: { ...named.approval, label } })), [true, false],
+            "a line of 200 units crosses the state wire whole, a longer one never");
         for (const [purpose, source, extra, physical] of [["action", "button", {}, false], ["action", "voice", { beganAt: 1500, idleAt: 0 }, false],
             ["release", "key", {}, false], ["action", "key", {}, true]]) {
             const checked = box(ask(purpose, true, physical), true);

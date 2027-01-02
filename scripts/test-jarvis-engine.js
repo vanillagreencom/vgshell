@@ -1738,8 +1738,10 @@ async function cases(kit, server, only = null, mutation = false) {
     // Always allow on a release card: a Yes with the box checked saves the
     // key once its row is audited; a later conversation sends to the same
     // recipients with no card and a row that names the key; removing the
-    // key asks again.
+    // key asks again. The card's line and the saved one name every receiver.
+    const longVoice = "a-voice-service-with-a-long-name-of-its-own";
     await run("release-always-allow", async w => {
+        const line = "Send clipboard text to " + longVoice + " and ElevenLabs";
         const ask = async (before, label) => {
             await say(w, utterance("Read my clipboard."));
             server.replies.push(calls({ id: "call_" + label, name: "clipboard_read", arguments: {} }), text(""));
@@ -1755,15 +1757,15 @@ async function cases(kit, server, only = null, mutation = false) {
         await w.observed(() => w.s().approval.kind === "held", "the first release asks");
         const h = w.s().approval;
         assert.equal(h.grantable, true, "the card offers Always allow");
-        assert.equal(/^Send clipboard text to /.test(h.label), true, "the card names what the key covers");
+        assert.equal(h.label, line, "the card names what the key covers and every receiver");
         w.runner.dispatch({ type: "shown", gen: h.gen, op: h.op, id: h.id });
         w.advanceRunner(1000);
         w.runner.dispatch({ type: "always", gen: h.gen, id: h.id, digest: h.digest, always: true });
         w.runner.dispatch({ type: "confirm", gen: h.gen, id: h.id, digest: h.digest, source: "button" });
         await w.observed(() => w.saved.length === 1, "the Yes with Always allow saves the key");
-        const key = "release:clipboard:recipient=scripted-voice|fixture|http%3A//192.0.2.1%3A9";
+        const key = "release:clipboard:recipient=" + longVoice + "|fixture|http%3A//192.0.2.1%3A9:recipient=elevenlabs|fixture|http%3A//192.0.2.2%3A9";
         assert.deepEqual(w.saved[0].grant, key, "the key names the label and the recipients");
-        assert.equal(w.saved[0].label.length <= 60 && /^Send clipboard text to /.test(w.saved[0].label), true, "one Settings line");
+        assert.equal(w.saved[0].label, line, "the Settings row names the same");
         await close();
         w.configure({ ...w.s().settings, alwaysAllow: w.saved.slice() });
         const asks = w.rows().filter(row => row.kind === "release" && row.decision === "ask").length;
@@ -1782,7 +1784,8 @@ async function cases(kit, server, only = null, mutation = false) {
         await until(() => w.s().approval.kind === "held" || w.s().turn.kind === "none" && server.requests.length > before,
             "the removed key's request settles");
         assert.equal(w.s().approval.kind, "held", "a removed key asks again");
-    }, { fixture: { recipients: [{ kind: "network", provider: "scripted-voice", account: "fixture", origin: "http://192.0.2.1:9" }] } });
+    }, { fixture: { recipients: [{ kind: "network", provider: longVoice, account: "fixture", origin: "http://192.0.2.1:9" },
+        { kind: "network", provider: "elevenlabs", account: "fixture", origin: "http://192.0.2.2:9" }] } });
 
     await run("history-resume-release", async w => {
         const first = await say(w, utterance("Read my clipboard."));
@@ -2266,9 +2269,9 @@ async function cases(kit, server, only = null, mutation = false) {
         ["completed-silent", { outcome: "completed", content: "Completed: the request reached Jarvis main." },
             "", [ASKING], "forward"],
         ["remember-delivered", { outcome: "completed", content: "Completed: the request reached Jarvis main.", line: "remember-delivered" },
-            "", ["I sent that to Jarvis main to remember."], "forward"],
+            "", ["I sent that to your main computer to remember."], "forward"],
         ["remember-queued", { outcome: "completed", content: "Completed: the request is queued in this computer's outbox and not delivered yet.",
-            line: "remember-queued" }, "", ["I'm holding that for Jarvis main and will send it."], "forward"]
+            line: "remember-queued" }, "", ["I'm holding that for your main computer and will send it."], "forward"]
     ]) await run("fleet-" + route + "-" + name, async w => {
         const first = await say(w, utterance("Ask my fleet to update the docs."));
         const call = calls({ id: "call_fleet", name: "fleet_" + route, arguments: { text: "Update the docs." } });
@@ -2364,7 +2367,7 @@ async function cases(kit, server, only = null, mutation = false) {
         const streaming = gate();
         server.replies.push([...pause(streaming), ...text("").slice(1)]);
         await requested(w, first + 1, "the brain's reply streams");
-        const line = "Running a command outside the sandbox needs the Trusted safety level in Jarvis settings.";
+        const line = "Running a command outside the sandbox needs Trusted under Permissions in Jarvis settings.";
         const replies = [];
         try {
             for (const cwd of [w.workspace, "invalid-relative-directory"]) {
@@ -2377,7 +2380,7 @@ async function cases(kit, server, only = null, mutation = false) {
         assert.deepEqual(replies, ["declined", "declined"]);
         await until(() => w.s().turn.kind === "none", "the turn completes");
         await playOut(w);
-        assert.deepEqual(control.spoken, [line], "only the authoritative Safety level explanation is spoken");
+        assert.deepEqual(control.spoken, [line], "only the authoritative Permissions explanation is spoken");
         assert.equal(assistantCaptions(w).filter(row => row[2] === "final").at(-1)[4], line);
         assert.deepEqual(w.faults, []);
     }, { actionApproval: true, bridge: true });
@@ -5084,7 +5087,7 @@ async function groupPlants(root, server, mine, last) {
         ["release-grant", "if (accepted) c.grants.push(grant);", "void grant;", "release-grants"],
         ["dictation-idle-fault", 'if (result.cause === "speech=dictation-idle" && utterance.state === "ending" && captioned.trim() !== "") {',
             "if (false) {", "dictation-idle-then-talk"],
-        ["release-always-unsaved", "allow(pending.keys[label], Policy.grantLine(releaseLabel(c, [label])));", "void label;", "release-always-allow"],
+        ["release-always-unsaved", "allow(pending.keys[label], Policy.grantLine(releaseLabel(pending.recipients, [label])));", "void label;", "release-always-allow"],
         ["release-wait-silent", "stream.queue(WAITING_FOR_PERMISSION);", "stream.queue(Policy.item('Other words.', ['desktop']));",
             "progress-after-refused-line"],
         ["release-standing-ignored", "const { keys, standing } = Policy.releaseGrants(c.recipients, needed, allowed());",

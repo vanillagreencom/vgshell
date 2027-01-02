@@ -195,7 +195,6 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
             replies.select(homeFolder.state.kind === "ready" ? homeFolder.state.path : null);
             replies.request();
         }
-        publishStartText();
         configured(engine.configure(context.settings));
         scheduleMemoryReconcile();
     }
@@ -459,7 +458,16 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                 if (homeFolder.state.kind === "ready") {
                     const { text } = Home.read(homeFolder.path, "AGENTS.md", null);
                     instructions = { kind: text.trim() === "" ? "empty" : "set",
-                        overBudget: Buffer.byteLength(text) > Guidance.AGENTS_BUDGET };
+                        bytes: Buffer.byteLength(text), limit: Guidance.AGENTS_BUDGET, voiceRules: "" };
+                    const rules = Home.skills(homeFolder.path).rules;
+                    if (rules.kind === "file") {
+                        try {
+                            Home.read(homeFolder.path, rules.file, null);
+                            instructions.voiceRules = rules.file;
+                        } catch (error) {
+                            if (!/^jarvis: home=[a-z-]{1,60}$/.test(error.message)) throw error;
+                        }
+                    }
                 } else if (Home.instructionsMissing(homeFolder.path)) {
                     instructions = { kind: "missing" };
                 }
@@ -497,25 +505,6 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                 throw new Error("jarvis: home-drift=record-shape");
             return value.checkedAt;
         }, null);
-    }
-
-    // About how many tokens each home layer and the whole start text cost,
-    // read again at each judgement. The guidance is the local brain's, the
-    // largest, whose budgets the Setup cautions judge (ChainedEngine
-    // heldByHome), so the total and its caution agree. A home the daemon
-    // refused, or whose text cannot be read, has no reading.
-    function publishStartText() {
-        let size = { kind: "unreadable" };
-        if (homeFolder.state.kind !== "refused") {
-            try {
-                const read = Guidance.compose("chained", "local", "", homeFolder.state.kind === "ready" ? homeFolder.state.path : null).size;
-                size = { kind: "read", tokens: Guidance.tokens(read.start),
-                    layers: read.home.map(layer => ({ layer: layer.layer, tokens: Guidance.tokens(layer.bytes) })) };
-            } catch (error) {
-                if (!/^jarvis: (home=[a-z-]{1,60}|guidance=home-[a-z-]{1,50})$/.test(error.message)) throw error;
-            }
-        }
-        write({ v: 1, type: "start-text", gen: runner.state.gen, revision: context.revision, size });
     }
 
     function fault(reason) {
@@ -671,7 +660,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     if (message.intent === "owner-ask-action") {
                         if (context.locked) write({ v: 1, type: "owner-ask-answer", gen: runner.state.gen, revision: context.revision,
                             result: { v: 1, requestId: message.request.requestId, kind: "not-sent", state: null,
-                                cause: "Unlock your session first." } });
+                                cause: "Unlock the screen first." } });
                         else ownerAsks.act(message.request);
                     } else if (message.intent === "owner-asks-section") ownerAsks.setSection(message.section);
                     else if (message.intent === "console-shown" || message.intent === "console-hidden") ownerAsks.setConsole(message.intent === "console-shown");

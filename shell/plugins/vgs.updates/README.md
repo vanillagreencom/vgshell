@@ -15,8 +15,8 @@ Updates checks your system, VGS, plugins, themes and developer tools for updates
 
 ## Setup
 
-Open Plugins > Updates to change the check interval, icon visibility and update options. System snapshot can turn snapshots off. Trust plugin and theme updates applies those changes without asking first.
+Open Plugins > Updates to change the time between checks, icon visibility and update options. System snapshot can turn snapshots off. With Update plugins without asking, new versions of plugins and themes install without a question.
 
 The gear at the top of the Updates window opens System Settings > General > Packages, where you choose how AI reviews packages.
 
-On CachyOS, the Reboot notices choice controls whether CachyOS shows reboot notices after package updates, including updates through VGS. With either choice, VGS asks about reboot only when that run changed a package that needs it.
+On CachyOS, Restart messages sets whether CachyOS shows its own restart message after package updates, including updates through VGS. With either choice, VGS asks for a restart only when that run changed a package that needs it.

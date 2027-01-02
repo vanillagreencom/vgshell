@@ -203,7 +203,7 @@ Item {
                 Field {
                     width: parent.width
                     label: "Add tool commands to the terminal"
-                    hint: "Makes a command for every tool in " + PageReference.fileReference("~/.local/bin", Paths.home + "/.local/bin/") + ". The first time you use one, it is installed."
+                    hint: "Puts a command for every tool in " + PageReference.fileReference("~/.local/bin", Paths.home + "/.local/bin/") + ". The first time you use a command, VGS installs its tool."
                     onHintPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                     inline: true
                     Switch {

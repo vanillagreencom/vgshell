@@ -22,14 +22,14 @@ vgs_tui_gum_env gum_env
 # shellcheck disable=SC2154 # vgs_tui_gum_env sets gum_env by its name
 gum() { "${child_env[@]}" "${gum_env[@]}" gum "$@"; }
 program="$VGS_PLUGIN_DIR/backend/accounts.js"
-vgs_tui_header "Sign in to an AI account" "Use your Claude Code, Codex, GitHub Copilot or Pi account as the Jarvis AI model." \
-  "The app runs its own sign-in. Jarvis does not read or copy its login token."
+vgs_tui_header "Sign in to an AI account" "Jarvis can use Claude Code, Codex, GitHub Copilot or Pi." \
+  "The app itself signs you in. Jarvis does not see your password."
 choices="$(vgs_tui_logged "$log" "${child_env[@]}" node "$program" --tree "$tree" providers sign-in "$(vgs_tui_columns)")" ||
   { vgs_tui_failed "$log" "Jarvis could not list the apps. Close this window and try again."; exit 1; }
-selected="$(vgs_tui_choose --label-delimiter=$'\t' --header "App to sign in to" <<<"$choices")" || exit 130
+selected="$(vgs_tui_choose --label-delimiter=$'\t' --header "Which app?" <<<"$choices")" || exit 130
 folders="$(vgs_tui_logged "$log" "${child_env[@]}" node "$program" --tree "$tree" sign-in-folders "$selected" "$(vgs_tui_columns)")" ||
   { vgs_tui_failed "$log" "Jarvis could not list account folders. Close this window and try again."; exit 1; }
-account="$(vgs_tui_choose --label-delimiter=$'\t' --header "Sign-in folder" <<<"$folders")" || exit 130
+account="$(vgs_tui_choose --label-delimiter=$'\t' --header "Which account?" <<<"$folders")" || exit 130
 label=""
 if [[ $account == new ]]; then
   label="$(vgs_tui_input --header "A name for this account" --placeholder "work. Use letters, numbers, hyphens or underscores.")" || exit 130
@@ -40,11 +40,11 @@ IFS=$'\t' read -r dir label <<<"$entry"
 shown_dir="$dir"
 [[ $dir != "$HOME/"* ]] || shown_dir="~/${dir#"$HOME/"}"
 [[ $selected != pi ]] || vgs_tui_step "In Pi, type /login and choose your provider, then press Ctrl+D to come back."
-vgs_tui_confirm "Sign in to $label using $shown_dir?" || exit 130
+vgs_tui_confirm "Sign in to $label in $shown_dir?" || exit 130
 code=0
 "${child_env[@]}" node "$program" --tree "$tree" sign-in "$selected" "$dir" "$label" || code=$?
 case "$code" in
-  0) vgs_tui_success "You are signed in. Set Provider and key under AI model in Jarvis settings." ;;
+  0) vgs_tui_success "You are signed in. Now choose the AI account in the settings of Jarvis." ;;
   69) vgs_tui_warn "The app is not installed. Use its Install button on the Jarvis page, then try Sign in again."; exit 69 ;;
   *) vgs_tui_error "Sign in did not complete."; vgs_tui_error "Check the app's sign-in, then try again."; exit "$code" ;;
 esac

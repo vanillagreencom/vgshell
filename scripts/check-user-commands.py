@@ -139,7 +139,7 @@ FIELDS = (
     ("status", "*", "label"), ("status", "*", "group"), ("status", "*", "hint"), ("status", "*", "info"), ("status", "*", "link", "text"), ("status", "*", "action", "label"), ("status", "*", "actions", "*", "label"), ("status", "*", "aside", "label"), ("status", "*", "rowActions", "*", "label"), ("status", "*", "sourceAction", "label"),
     ("status", "*", "limit", "hint"),
     ("status", "*", "editor", "choice"), ("status", "*", "editor", "name"), ("status", "*", "editor", "secret"),
-    ("requirements", "*", "purpose"), ("requirements", "*", "dbus", "label"), ("requirements", "*", "nmVpn", "label"), ("requirements", "*", "group"),
+    ("requirements", "*", "purpose"), ("requirements", "*", "label"), ("requirements", "*", "dbus", "label"), ("requirements", "*", "nmVpn", "label"), ("requirements", "*", "group"),
     ("pane", "group"),
     ("handoffs", "*", "label"),
     ("tui", "*", "title"), ("tui", "*", "entry", "label"), ("tui", "*", "entry", "group"),

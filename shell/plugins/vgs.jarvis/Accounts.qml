@@ -8,9 +8,9 @@ import "SetupGate.js" as Gate
 
 // One metadata reader. An accounts TUI end, a sign-in's end, a key write
 // or a keyring change invalidates its old discovery. It
-// publishes the accounts, the brain choices and the Apps and local models
+// publishes the accounts, the brain choices and the AI apps and models on this computer
 // list in the page's words, and holds the stored keys for KeyEditor's
-// Providers and keys list; a failure's safe cause goes to the log alone. A second
+// Accounts and keys list; a failure's safe cause goes to the log alone. A second
 // reader, the chosen sign-in's model list, runs only as the Settings window
 // shows the Jarvis page or while the console is open (consoleShown).
 Item {
@@ -71,7 +71,7 @@ Item {
     readonly property var endedAt: tuiState === null || tuiState === undefined ? null : tuiState.endedAt
     readonly property var signInEndedAt: signInState === null || signInState === undefined ? null : signInState.endedAt
     // The Voice key choices are the keys of the selected cloud voice's
-    // provider, so a change of Voice provider publishes them again from the
+    // provider, so a change of Voice service publishes them again from the
     // last read. configure.set replaces `shell`, which this binding reads,
     // so the publication waits for the event loop (see save()).
     readonly property string voiceKeyProvider: voice === null ? "" : voice.provider
@@ -252,7 +252,7 @@ Item {
         probe.running = true;
     }
     // The Voice key choices for KEYS, the last read's cloud voice keys,
-    // under the Voice provider the settings name now, and the key Jarvis
+    // under the Voice service the settings name now, and the key Jarvis
     // selects for the user. KEYS holds only present references.
     // configure.set writes the plugin's row through the core writer. A
     // queued refresh can publish status, but cannot select a stale key. A

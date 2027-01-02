@@ -30,7 +30,7 @@ Item {
     property string cause: ""
     property var releaseTextOffer: null
     property bool destroying: false
-    readonly property string textOfferReason: locked ? "Jarvis cannot take a message while the session is locked."
+    readonly property string textOfferReason: locked ? "Unlock the screen first."
         : cause !== "" ? PageReference.plain(Gate.startCause(cause).lines[0] + " " + Gate.startCause(cause).action)
         : lifetime.kind !== "ready" || !child.running ? "The Jarvis service is not ready. Check its Settings."
         : textSessionReason()
@@ -61,10 +61,10 @@ Item {
             const result = JSON.parse(answer);
             if (!result.ok) return result;
             const shown = shell.surfaces.summon("window", "{}");
-            return { ok: shown === "ok", reason: shown === "ok" ? "" : "The Jarvis console could not open." };
+            return { ok: shown === "ok", reason: shown === "ok" ? "" : "The Jarvis window could not open." };
         }
         const reply = shell.surfaces.summon("window", JSON.stringify({ text: text }));
-        return { ok: reply === "ok", reason: reply === "ok" ? "" : "The Jarvis console could not accept this draft. Check its Settings." };
+        return { ok: reply === "ok", reason: reply === "ok" ? "" : "The Jarvis window could not accept this draft. Check its Settings." };
     }
     // The daemon writes diagnostics to stderr and keeps running. The last
     // complete warning becomes the cause only if the daemon then exits,
@@ -142,7 +142,7 @@ Item {
     // A drift reading the Settings page's opening or a finished Update asked
     // for, sent once the daemon is ready (deliverDrift).
     property bool driftWanted: false
-    // Whether the Home folder step reads Done: the Agent fleet row offers
+    // Whether the Home folder step reads Done: the Other agents row offers
     // the home's setup route only then (SetupGate.fleetRoute), so a change
     // publishes that row again.
     property bool homeReady: false
@@ -154,12 +154,9 @@ Item {
     // The role changes what each satellite row offers (SetupGate.copyOf).
     onMainReachChanged: {
         if (!publishShellSetup() || shell === null) return;
-        if (publishInstructions() && publishStartText()) publishReplies();
+        if (publishInstructions()) publishReplies();
     }
     onHomeReadyChanged: fleetRuntime.republish()
-    // The daemon's last start-text message's size, null before one: its row
-    // follows the status after it too.
-    property var startTextShown: null
     // The daemon's last replies message, null before one: its rows show it
     // only while it ran for the home the daemon judges now.
     property var repliesShown: null
@@ -172,7 +169,7 @@ Item {
     // How many voices the daemon offers the Voice setting, from its last
     // voices message; 0 before one.
     property int voiceOffers: 0
-    // The facts the ElevenLabs voices row and the Voice provider hint follow,
+    // The facts the ElevenLabs voices row and the Voice service hint follow,
     // as text, so only a changed fact publishes them again.
     readonly property string elevenLabsFacts: shell === null ? "" : JSON.stringify([voiceProvider,
         accountReader.voiceKeys === undefined ? null : accountReader.voiceKeys, shell.settings.voiceAccount, setupAnswer, voiceOffers])
@@ -189,7 +186,6 @@ Item {
     onHomePathReadChanged: {
         if (shell === null) return;
         if (instructionsShown !== null) publishInstructions();
-        if (startTextShown !== null) publishStartText();
     }
     readonly property string selectedHome: shell === null ? "" : shell.settings.home
     onSelectedHomeChanged: {
@@ -542,17 +538,17 @@ Item {
             shell.shortcut.register("voice-mute", "Mute Jarvis's voice", () => intent("voice-mute"));
             shell.shortcut.register("stop", "Stop Jarvis", () => callControl("stop", true));
             shell.shortcut.register("close", "Close Jarvis", () => callControl("close"));
-            shell.shortcut.register("confirm", "Confirm Jarvis", () => confirmApproval(displayedApproval(), "key"));
+            shell.shortcut.register("confirm", "Say yes to Jarvis", () => confirmApproval(displayedApproval(), "key"));
             // Yes with Always allow, the card's box by key.
-            shell.shortcut.register("confirm-always", "Always allow Jarvis", () => {
+            shell.shortcut.register("confirm-always", "Say yes to Jarvis and always allow this", () => {
                 const hold = displayedApproval();
                 if (hold === null || !hold.grantable) return;
                 alwaysApproval(hold, true);
                 confirmApproval(hold, "key");
             });
-            shell.shortcut.register("deny", "Deny Jarvis request", () => cancelApproval(displayedApproval(), "key"));
-            shell.shortcut.register("console", "Open Jarvis console", () => summonConsole());
-            shell.shortcut.register("home", "Switch Jarvis home", item => switchHome(item));
+            shell.shortcut.register("deny", "Say no to Jarvis", () => cancelApproval(displayedApproval(), "key"));
+            shell.shortcut.register("console", "Open the Jarvis window", () => summonConsole());
+            shell.shortcut.register("home", "Change the home folder of Jarvis", item => switchHome(item));
             shell.ipc.handle("microphone-mute", () => toggleMicrophoneMute());
             shell.ipc.handle("voice-mute", () => { intent("voice-mute"); return "ok"; });
             // The local voice setup's release (tui/setup-local.sh, localSetup).
@@ -598,7 +594,7 @@ Item {
             const previews = shell.status.handlePreview("voice", value => previewVoice(value));
             if (previews !== "ok") console.warn("jarvis: preview=" + previews);
             // A choice on the Jarvis page of the Local voice model or the
-            // Voice provider may open a setup window (voiceChosen); no other
+            // Voice service may open a setup window (voiceChosen); no other
             // change of either does.
             for (const key of ["localTier", "voiceProvider"]) {
                 const choices = shell.status.handleChoice(key, (value, previous) => voiceChosen(key, value, previous));
@@ -632,7 +628,7 @@ Item {
             // tui/remove-grant.sh names the row it asks about, then removes
             // it on the user's yes.
             shell.ipc.handle("grant-label", key => {
-                const item = Protocol.grantList(shell.settings.alwaysAllow).find(row => row.grant === key);
+                const item = Protocol.savedGrants(shell.settings.alwaysAllow).find(row => row.grant === key);
                 return item === undefined ? "refused: always-allow=unknown" : item.label;
             });
             shell.ipc.handle("remove-grant", key => removeGrant(key));
@@ -714,7 +710,7 @@ Item {
     }
 
     // The page's summary and required steps for ANSWER
-    // (SetupGate.readiness), the summary beside the Jarvis session row
+    // (SetupGate.readiness), the summary beside the Jarvis in the terminal row
     // (SetupGate.sessionSummary).
     function publishSetup(answer) {
         setupAnswer = answer;
@@ -752,7 +748,7 @@ Item {
             if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
             if (reply !== "ok") return false;
         }
-        // The Local voice row is shaped beside the Voice step: a changed
+        // The Voice of this computer row is shaped beside the Voice step: a changed
         // Voice step publishes it again.
         if (JSON.stringify(values.setupVoice) !== JSON.stringify(voiceStep)) {
             voiceStep = values.setupVoice;
@@ -785,7 +781,6 @@ Item {
         setupAnswer = { kind: "checking" };
         instructionsShown = null;
         driftShown = null;
-        startTextShown = null;
         repliesShown = null;
         voiceOffers = 0;
         audioHealth = { kind: "reading" };
@@ -804,7 +799,7 @@ Item {
             if (!shell.status.isOk(cleared)) throw new Error("jarvis: " + cleared);
         }
         if (!publishHomes({ homes: [], current: "" })) return;
-        const audioReport = StatusPublication.write(shell.status, "audio", { tone: "info", text: "Reading devices" });
+        const audioReport = StatusPublication.write(shell.status, "audio", { tone: "info", text: "Looking for microphones and speakers" });
         if (!shell.status.isOk(audioReport)) throw new Error("jarvis: " + audioReport);
         const quiet = StatusPublication.write(shell.status, "level", { capture: 0, playback: 0 });
         if (!shell.status.isOk(quiet)) throw new Error("jarvis: " + quiet);
@@ -812,7 +807,7 @@ Item {
         taskResponse = null;
         const idle = StatusPublication.write(shell.status, "tasks", 0);
         if (!shell.status.isOk(idle)) throw new Error("jarvis: " + idle);
-        for (const key of ["instructions", "startText"]) {
+        for (const key of ["instructions"]) {
             const unread = StatusPublication.write(shell.status, key, { hidden: true });
             if (!shell.status.isOk(unread)) throw new Error("jarvis: " + unread);
         }
@@ -1005,7 +1000,7 @@ Item {
     // Settings > Jarvis's Always allowed rows, one per saved key: its row id
     // is the key, which tui/remove-grant.sh hands back.
     function publishGrants() {
-        const rows = Protocol.grantList(shell.settings.alwaysAllow).map(item => ({ id: item.grant, label: item.label, actions: ["remove"] }));
+        const rows = Protocol.savedGrants(shell.settings.alwaysAllow).map(Protocol.grantRow);
         const reply = StatusPublication.write(shell.status, "alwaysAllow", rows);
         if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
     }
@@ -1014,8 +1009,9 @@ Item {
     // list, a forward's with the confirmation the Jarvis package checks
     // (D148). A full list or a refused write saves nothing and says so.
     function saveGrant(message) {
-        const list = Protocol.grantList(shell.settings.alwaysAllow);
-        if (list.some(item => item.grant === message.grant)) return;
+        if (Protocol.grantList(shell.settings.alwaysAllow).some(item => item.grant === message.grant)) return;
+        // A saved row of this key that the daemon never hears gives way.
+        const list = Protocol.savedGrants(shell.settings.alwaysAllow).filter(item => item.grant !== message.grant);
         const row = { grant: message.grant, label: message.label };
         if (message.confirmation !== undefined) row.confirmation = message.confirmation;
         const answer = list.length >= Protocol.ALLOW_MAX ? "refused: always-allow=full limit=" + Protocol.ALLOW_MAX
@@ -1030,7 +1026,7 @@ Item {
 
     // Removes KEY from the saved list: `ok`, or the keyed refusal.
     function removeGrant(key) {
-        const list = Protocol.grantList(shell.settings.alwaysAllow);
+        const list = Protocol.savedGrants(shell.settings.alwaysAllow);
         if (!list.some(item => item.grant === key)) return "refused: always-allow=unknown";
         return shell.configure.set("alwaysAllow", list.filter(item => item.grant !== key));
     }
@@ -1287,7 +1283,7 @@ Item {
 
     // The user chose VALUE for the field KEY on the Jarvis page in place of
     // PREVIOUS (the core's choice hook). A Local voice model may open the
-    // local voice's download (LocalTier.chosen). A Voice provider starts at
+    // local voice's download (LocalTier.chosen). A Voice service starts at
     // most one step, which SetupGate.providerWindow names: the key editor
     // for a cloud voice with none of its keys stored, which puts PREVIOUS
     // back if the user cancels it, else the download for a voice that
@@ -1383,17 +1379,7 @@ Item {
         return reply === "ok";
     }
 
-    // The Conversation start text row from the last start-text message and
-    // the last status's cautions, which name each text over its budget.
-    function publishStartText() {
-        if (startTextShown === null) return true;
-        const reply = StatusPublication.write(shell.status, "startText", Gate.startTextStep(startTextShown,
-            setupAnswer.kind === "answered" ? setupAnswer.causes : [], homePathRead, Gate.copyOf(mainReach)));
-        if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
-        return reply === "ok";
-    }
-
-    // The Replies rows from the last replies message, while it ran for the
+    // The Writing style rows from the last replies message, while it ran for the
     // home the daemon judges now (homeMessage.current).
     function publishReplies() {
         const reading = repliesShown !== null && repliesShown.home === homeMessage.current ? repliesShown.replies : null;
@@ -1602,7 +1588,7 @@ Item {
             if (reply !== "ok") taskOpenFailed(message.task, reply);
             return;
         } else if (message.answer === "floating") {
-            notice({ title: "Coding task", message: "This task runs in the floating terminal", tone: "info", icon: "terminal" });
+            notice({ title: "Coding task", message: "It is already open in its own window", tone: "info", icon: "terminal" });
             return;
         }
         taskOpenFailed(message.task, message.answer);
@@ -1667,7 +1653,7 @@ Item {
         }
         // The send's return accepts the operation. Delivery is known
         // after the user acts or dismisses, or the notification fails.
-        const posted = notice({ title: "Jarvis main answered", message: "", tone: "info", icon: "vgs-letter-j",
+        const posted = notice({ title: "Jarvis answered from your main computer", message: "", tone: "info", icon: "vgs-letter-j",
             actions: [{ id: "open", label: "Open answer" }] }, (action, delivery) => done(action, delivery, false));
         if (!posted) done("", "failed");
     }
@@ -1933,7 +1919,7 @@ Item {
             if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
             if (reply !== "ok") return false;
         }
-        // The Replies rows follow the home the daemon judges.
+        // The Writing style rows follow the home the daemon judges.
         return publishReplies();
     }
 
@@ -1943,7 +1929,7 @@ Item {
         const reply = shell.configure.set("home", choice.value);
         if (reply !== "ok") {
             console.warn("jarvis: home-setting " + reply);
-            notice({ title: "Jarvis home not changed", message: "The Home folder setting could not be saved.",
+            notice({ title: "Home folder not changed", message: "The Home folder setting could not be saved.",
                 tone: "danger", icon: "folder" });
         }
         return reply;
@@ -2020,7 +2006,7 @@ Item {
                     // list after a fault is a later discovery.
                     if (audioHealth.kind !== "ready") {
                         audioHealth = { kind: "ready" };
-                        const report = StatusPublication.write(shell.status, "audio", { tone: "ok", text: "Device list ready" });
+                        const report = StatusPublication.write(shell.status, "audio", { tone: "ok", text: "Ready" });
                         if (!shell.status.isOk(report)) throw new Error("jarvis: " + report);
                         if (report !== "ok") return;
                     }
@@ -2052,11 +2038,6 @@ Item {
                 if (message.type === "home-drift") {
                     driftShown = message;
                     if (!publishShellSetup()) return;
-                    continue;
-                }
-                if (message.type === "start-text") {
-                    startTextShown = message.size;
-                    if (!publishStartText()) return;
                     continue;
                 }
                 if (message.type === "replies") {
@@ -2091,7 +2072,7 @@ Item {
                 }
                 if (message.type === "memory") {
                     const reply = StatusPublication.write(shell.status, "memory", { tone: "warning", text: "Off",
-                        hint: "Memory search needs Node 22.13 or later with SQLite. Jarvis still answers without it." });
+                        hint: "To search your notes, install Node 22.13 or later. Everything else works." });
                     if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
                     if (reply !== "ok") return;
                     continue;
@@ -2215,10 +2196,10 @@ Item {
                 if (message.daemon !== (lockObservation() ? "locked" : "ready")) continue;
                 lifetime = { kind: "ready" };
                 helloDeadline.stop();
-                if (!publish("info", message.daemon === "locked" ? "Jarvis is locked; microphone is off" : "Jarvis is ready; microphone is off")) return;
+                if (!publish("info", message.daemon === "locked" ? "Locked. The microphone is off" : "Ready. The microphone is off")) return;
                 // A home text over its budget is a caution of the home step.
                 if (!publishSetup({ kind: "answered", causes: message.cautions.concat(message.causes) })) return;
-                if (!publishInstructions() || !publishStartText()) return;
+                if (!publishInstructions()) return;
                 sendTuiState();
                 queueIndicator();
                 refreshShell();
@@ -2414,7 +2395,7 @@ Item {
     // engine judges, so each reader's refresh sends the daemon a fresh
     // snapshot; hello() sends none while the child is not running or broken.
     Jarvis.Keys { id: keyReader; shell: root.shell; onRefreshed: root.hello() }
-    // Every key write, Check and removal, and the Providers and keys list.
+    // Every key write, Check and removal, and the Accounts and keys list.
     Jarvis.KeyEditor {
         id: keyEditor
         shell: root.shell

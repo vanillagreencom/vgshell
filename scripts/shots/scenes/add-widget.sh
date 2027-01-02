@@ -18,7 +18,9 @@ scene_add-widget_ships() { ships_plugin vgs.bar && [[ -f $tree/shell/plugins/vgs
 # back after the shots.
 scene_add-widget() { # MODE
   local saved="$sandbox/add-widget-scene-$1.json" x y rect key bar section title="Add widget" switches=false
-  if tree_has shell/plugins/vgs.bar/AddWidget.qml '"Enable plugin"'; then title="Manage widgets"; switches=true; fi
+  local turn_on="Turn on plugin"
+  ! tree_has shell/plugins/vgs.bar/AddWidget.qml '"Enable plugin"' || turn_on="Enable plugin"
+  if tree_has shell/plugins/vgs.bar/AddWidget.qml "\"$turn_on\""; then title="Manage widgets"; switches=true; fi
   cp -- "$home/.config/vgshell/shell.json" "$saved"
   expect "Tick is on for the chooser" ok ipc shell setPluginEnabled acme.tick true
   expect "Tick is on the bar for the chooser" ok ipc shell setPluginPlaced acme.tick true
@@ -58,7 +60,7 @@ scene_add-widget() { # MODE
   fi
   # Displays can sit partly below the scroll viewport in the open window.
   local shown display_control=(Button Settings)
-  if [[ $switches == true ]]; then display_control=(RowAction "Enable plugin"); fi
+  if [[ $switches == true ]]; then display_control=(RowAction "$turn_on"); fi
   if ! shown="$(ipc smoke revealScopedText window vgs.bar ContentRow Displays "${display_control[@]}")" \
     || [[ ! $shown =~ ^[0-9]+([.][0-9]+)?$ ]]; then
     fail "the chooser could not reveal Displays' control (${shown:-unreadable})"
@@ -66,7 +68,7 @@ scene_add-widget() { # MODE
     && [[ $rect == \[* ]] && read -r x y < <(at_centre window:Bar "$rect") \
     && [[ $x =~ ^[0-9]+$ ]] && hover "$((x - 1))" "$y" && click "$x" "$y"; then
     if [[ $switches == true ]]; then
-      expect_poll "Enable plugin turns Displays on and puts it on the bar" '"remove"' add_widget_shot_action vgs.displays
+      expect_poll "$turn_on turns Displays on and puts it on the bar" '"remove"' add_widget_shot_action vgs.displays
       read -r x y < <(window_point window:Bar window vgs.bar Label "$title") && hover "$x" "$y" || fail "the pointer did not return to the chooser's title"
       take_posed "add-widget-$1-enable"
     else

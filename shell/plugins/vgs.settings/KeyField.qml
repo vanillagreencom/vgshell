@@ -17,10 +17,10 @@ import qs.Ui
 // Hyprland bind holds one of the keys, the conflict line under the field
 // names the file and line that bind sits on, as a link that opens that line
 // in the user's editor, and three buttons under that line resolve it in one
-// click: Remove my line asks the page to confirm, then the key capture
+// click: Remove the Hyprland shortcut asks the page to confirm, then the key capture
 // takes that line out of the user's file and reloads Hyprland, so the
 // plugin's bind keeps the key; Pick another key starts a capture for that
-// key; Use my binding removes that key from the shortcut, unbinding it when
+// key; Keep the Hyprland shortcut removes that key from the shortcut, unbinding it when
 // it was the only one, so the user's own bind keeps the key. After a
 // removal the line under the field says which line went, and Undo puts it
 // back. The field then shows what the configuration holds again. The
@@ -61,12 +61,12 @@ BindField {
     readonly property var holderResets: found === null ? [] : (found.resolutions || []).filter(holder => holder.reset)
     readonly property var linkedHolder: found === null || userHolds ? null : (found.resolutions || []).find(holder => !holder.reset) || null
     // The one user line that binds the key as a whole `hl.bind` call, which
-    // Remove my line takes out; null when there is none or more than one.
+    // Remove the Hyprland shortcut takes out; null when there is none or more than one.
     readonly property var userLine: {
         const rows = found === null || !userHolds ? [] : (found.userBinds || []).filter(row => row.removable);
         return rows.length === 1 ? rows[0] : null;
     }
-    // { token, place, line } of the line Remove my line took out, which
+    // { token, place, line } of the line Remove the Hyprland shortcut took out, which
     // Undo puts back; null before a removal and after the undo. The
     // capture keeps the token's record until the undo or the field's
     // destruction releases it.
@@ -181,7 +181,7 @@ BindField {
         },
         RowAction {
             objectName: "removeUserLine"
-            text: "Remove my line"
+            text: "Remove the Hyprland shortcut"
             disabledReason: root.liveReason
             visible: root.editable && root.userLine !== null && root.removed === null
             onClicked: root.removalAsked(root.userLine)
@@ -194,7 +194,7 @@ BindField {
         },
         RowAction {
             objectName: "useMyBinding"
-            text: "Use my binding"
+            text: "Keep the Hyprland shortcut"
             visible: root.editable && root.userHolds
             onClicked: root.remove(root.keys.indexOf(root.found.key))
         },

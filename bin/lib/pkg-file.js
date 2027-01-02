@@ -178,7 +178,7 @@ function fetchRelease(id, name, dir) {
     if (current !== null && newer(id, current, release.version))
         refuse("version=older name=" + name + " installed=" + current + " offered=" + release.version, undefined, 1, "VGS offers " + name + " " + release.version + ", older than the installed " + current + ". VGS does not install an older version, so it installed nothing.");
     const url = release.url + asset.file;
-    process.stderr.write("Fetching " + asset.file + " from " + release.url + ", then checking it against the digest VGS pins.\n");
+    process.stderr.write("Downloading " + asset.file + " from " + release.url + ", then checking that it is the file that VGS expects.\n");
     const fetched = download(url, path.join(dir, asset.file), name);
     const refused = "VGS refused it, so it installed nothing.";
     if (crypto.createHash("sha256").update(fs.readFileSync(fetched)).digest("hex") !== asset.sha256)
@@ -236,7 +236,7 @@ function fetch(id, name, dir) {
     const current = installed(id, name);
     if (current !== null && newer(id, current, entry.version))
         refuse("version=older name=" + name + " installed=" + current + " offered=" + entry.version, undefined, 1, source.name + " offers " + name + " " + entry.version + ", older than the installed " + current + ". VGS does not install an older version, so it installed nothing.");
-    process.stderr.write("Fetching " + entry.filename + " and its signature from " + source.name + ", then checking them against the key VGS ships.\n");
+    process.stderr.write("Downloading " + entry.filename + " from " + source.name + ", then checking that " + source.name + " signed it.\n");
     const fetched = download(entry.url, path.join(dir, entry.filename), name);
     const fetchedSig = download(entry.url + ".sig", path.join(dir, entry.filename + ".sig"), name + "'s signature");
     const refused = "VGS refused it, so it installed nothing.";

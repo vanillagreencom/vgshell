@@ -532,7 +532,7 @@ Item {
                 Button {
                     width: parent.width
                     variant: "secondary"
-                    text: "Add from URL"
+                    text: "Add from a web address"
                     iconName: "package-plus"
                     onClicked: root.addFromUrl()
                 }

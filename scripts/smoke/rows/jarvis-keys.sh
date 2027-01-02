@@ -145,7 +145,7 @@ jarvis_key_notes_on() { # LABEL
 jarvis_key_mic_notices() {
   ipc vgs.notifications invoke panel-state '' | py_reply '
 import json,sys
-print(sum(r["app"]=="Jarvis" and r["summary"]=="Jarvis Voice" and "Microphone closes during replies" in r["body"]
+print(sum(r["app"]=="Jarvis" and r["summary"]=="Jarvis Voice" and "It does not hear you while it speaks" in r["body"]
           for r in json.load(sys.stdin)["rows"]))
 '
 }

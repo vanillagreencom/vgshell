@@ -8,7 +8,7 @@ Printers adds, changes and removes your printers. It has a Printers section in t
 
 - Your printers, each with its state: Ready, Printing, Paused, Offline, or Stopped with the printer's own reason. The default printer is marked.
 - A page for each printer, with its waiting jobs and Cancel job for each.
-- Paper size, two-sided printing, color and quality on that page. They apply to everyone on the computer, and an app's own print choices come first.
+- Paper size, two-sided printing, color and quality on that page. They apply to everyone who uses the computer, and an app can still choose something else.
 - Add printer searches your network and adds a printer in one press, or adds one by its name or address, such as `printer.local`.
 - Set as default, Resume for a printer that is paused or stopped, and Remove, which asks first.
 - Printer changes use the system's permission checks. When a password is needed, type it in the system's prompt. One change asks once.

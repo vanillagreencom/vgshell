@@ -437,8 +437,8 @@ expect_poll "the dismissed panel is gone" absent updates_offer
 updates_visit
 expect_poll "the unanswered offer returns on the next page visit" '""' updates_offer
 forget_record
-click_in vgs:panel panel vgs.updates Button 'Keep CachyOS notices' || fail "the Keep choice was not pressed"
-expect_poll "Keep CachyOS notices is stored" true updates_answered
+click_in vgs:panel panel vgs.updates Button 'CachyOS and VGS' || fail "the Keep choice was not pressed"
+expect_poll "the choice of CachyOS and VGS is stored" true updates_answered
 expect_poll "Keep closes the offer" absent updates_offer
 expect "Keep starts no system step" absent recorded
 updates_visit
@@ -448,7 +448,7 @@ updates_visit
 expect "the saved Keep survives the service rebuild" absent updates_offer
 expect "resetting the fixture's answer is allowed" ok ipc smoke invokeInstance window vgs.settings applySetting '{"id":"vgs.updates","key":"rebootNoticeAnswered","value":false}'
 expect_poll "the unanswered hook offers the choice again" '""' updates_offer
-click_in vgs:panel panel vgs.updates Button 'Use VGS only (recommended)' || fail "the VGS only offer was not pressed"
+click_in vgs:panel panel vgs.updates Button 'VGS only (recommended)' || fail "the VGS only offer was not pressed"
 expect_poll "the offer starts the unchanged reboot-notice system step" \
   "$(core_words core/system "System setup" org.vgs.tui system apply reboot-notice)" recorded
 expect_poll "accepting closes the offer" absent updates_offer
@@ -489,8 +489,8 @@ for answer in both vgsOnly dismiss; do
     expect "closing the run-time offer is allowed" ok ipc shell hide panel vgs.updates
     expect "dismissal saves no answer" false updates_answered
   else
-    label="Keep CachyOS notices"
-    [[ $answer != vgsOnly ]] || label="Use VGS only (recommended)"
+    label="CachyOS and VGS"
+    [[ $answer != vgsOnly ]] || label="VGS only (recommended)"
     click_in vgs:panel panel vgs.updates Button "$label" || fail "the $answer choice was not pressed"
     expect_poll "the $answer choice is saved" true updates_answered
   fi

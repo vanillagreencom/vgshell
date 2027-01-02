@@ -122,7 +122,7 @@ PassivePopup {
         HoverHandler { id: hover }
         // A fault's one action is its link; an answer takes the click.
         PointerCursor { enabled: row.mode !== "fault" }
-        // keyboard-path: the Open Jarvis console shortcut runs the same
+        // keyboard-path: the Open the Jarvis window shortcut runs the same
         // Service.summonConsole, which opens the console at this answer
         TapHandler {
             enabled: row.mode !== "fault"

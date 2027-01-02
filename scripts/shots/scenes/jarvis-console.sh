@@ -129,7 +129,9 @@ jarvis_console_approved_sheets() { # MODE
   jarvis_console_tip_open() { ipc smoke itemValues window vgs.jarvis Tooltip text,opened | py_reply 'import json,sys; print(str(any(r.get("text")==sys.argv[1] and r.get("opened") is True for r in json.load(sys.stdin))).lower())' "$1"; }
   point_item "scoped:Jarvis" window vgs.jarvis MessageRow "Review the console design" IconButton Snooze >/dev/null \
     || fail "resting the pointer on the task's Snooze failed"
-  expect_poll "Snooze says what it does" true jarvis_console_tip_open "Hide this task until a time you choose. Nothing is sent."
+  local snooze_tip="Hides this until a time you choose. Nobody is told."
+  ! tree_has shell/plugins/vgs.jarvis/OwnerTasks.qml "Hide this task until a time you choose." || snooze_tip="Hide this task until a time you choose. Nothing is sent."
+  expect_poll "Snooze says what it does" true jarvis_console_tip_open "$snooze_tip"
   take_posed "jarvis-console-$1-owner-tasks-tooltip"
   park_pointer
   jarvis_console_unread_sheet "$1"
@@ -202,7 +204,9 @@ jarvis_console_editor_sheets() { # MODE
   jarvis_asks_action "$jarvis_asks_fleet" Reply || fail "opening the Reply page for images failed"
   expect_poll "the Reply page opens" reply jarvis_console_page
   expect_poll "the Reply page gives its field keyboard focus" true ipc smoke activeFocusWithin window vgs.jarvis TextArea
-  expect "the empty Reply page explains its disabled Send" '"Write your reply first."' jarvis_asks_button_reason "Send reply"
+  local empty_reply='"Write something first."'
+  ! tree_has shell/plugins/vgs.jarvis/TaskReply.qml "Write your reply first." || empty_reply='"Write your reply first."'
+  expect "the empty Reply page explains its disabled Send" "$empty_reply" jarvis_asks_button_reason "Send reply"
   park_pointer
   take_posed "jarvis-console-$1-reply-empty"
   type_keys "px13 is back after its restart." || fail "typing the Reply draft for its image failed"
@@ -255,7 +259,7 @@ jarvis_console_recovery_sheet() { # MODE
   expect_poll "the confirmed Done leaves nothing to say" false jarvis_console_unconfirmed
 }
 
-# A list that could not be read whole: the warning, Retry's read running,
+# A list that could not be read whole: the warning, its button's read running,
 # and the same failure again. Ready mode restores the whole read.
 jarvis_console_unread_sheet() { # MODE
   jarvis_console_reading() { ipc smoke itemValues window vgs.jarvis Callout objectName,visible,text | py_reply 'import json,sys; print(str(any(r.get("objectName")=="taskTrouble" and r.get("visible") and r.get("text", "").startswith("Reading ") for r in json.load(sys.stdin))).lower())'; }
@@ -266,10 +270,12 @@ jarvis_console_unread_sheet() { # MODE
   park_pointer
   take_posed "jarvis-console-$1-owner-tasks-unread"
   jarvis_asks_control --mode partial-slow || fail "slowing the package read for the reading image failed"
-  click_item window:Jarvis window vgs.jarvis RowAction Retry || fail "pressing Retry for the reading image failed"
-  expect_poll "Retry shows that a read runs" true jarvis_console_reading
+  local read_again="Try again"
+  ! tree_has shell/plugins/vgs.jarvis/OwnerTasks.qml '"Retry"' || read_again=Retry
+  click_item window:Jarvis window vgs.jarvis RowAction "$read_again" || fail "pressing $read_again for the reading image failed"
+  expect_poll "$read_again shows that a read runs" true jarvis_console_reading
   take_posed "jarvis-console-$1-owner-tasks-reading"
-  expect_poll "a Retry that failed says so" true jarvis_asks_tried_again
+  expect_poll "a second read that failed says so" true jarvis_asks_tried_again
   park_pointer
   take_posed "jarvis-console-$1-owner-tasks-unread-again"
   jarvis_asks_control --mode ready || fail "restoring the whole package read after the unread image failed"

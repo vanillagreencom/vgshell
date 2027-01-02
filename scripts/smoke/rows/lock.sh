@@ -54,7 +54,7 @@
 # NameAcquired at once and announces one PrepareForSleep once the row
 # creates its trigger file, or ends as a failed listener once the row
 # creates its stop file. The sandbox's system bus holds no logind.
-# Temporary access uses the installed runner's IPC path. Every accepted
+# A temporary unlock uses the installed runner's IPC path. Every accepted
 # request outlives that client process and keeps the runner-selected shell
 # PID. Renewals span five minutes of real timer operation. An isolated
 # displayOff watch and a plain observer test the scope without device access.

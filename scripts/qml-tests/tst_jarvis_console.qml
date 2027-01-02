@@ -28,7 +28,7 @@ Item {
     // AI model the daemon names beside it.
     function values(regions) {
         const s = Object.assign(JSON.parse(JSON.stringify(Session.initial())), { gate: { kind: "up" } }, regions);
-        return { daemon: { tone: "info", text: "Jarvis is ready; microphone is off" }, audio: { tone: "ok", text: "Device list ready" },
+        return { daemon: { tone: "info", text: "Ready. The microphone is off" }, audio: { tone: "ok", text: "Ready" },
             detail: { phase: Session.phaseOf(s), seq: 1, state: s, brain: "Claude Opus 5.5", conversationId: "fixture:" + s.history.epoch } };
     }
 
@@ -312,8 +312,8 @@ Item {
             showOwnerTasks(jarvisConsole, { active: active });
             const icon = header("tasksAction"), badge = findChild(icon, "icon-button-count");
             compare(badge.active, data.count > 0);
-            compare(icon.Accessible.name, data.count > 0 ? "Owner Tasks, " + data.count : "Owner Tasks");
-            compare(icon.tooltip, "Owner Tasks");
+            compare(icon.Accessible.name, data.count > 0 ? "Your tasks, " + data.count : "Your tasks");
+            compare(icon.tooltip, "Your tasks");
             if (data.count === 0) return;
             compare([badge.item.displayedText, badge.item.size, badge.item.variant], [data.drawn, "corner", "unread"]);
             const at = badge.mapToItem(icon, badge.width / 2, badge.height / 2);
@@ -349,7 +349,7 @@ Item {
             world.locked = true;
             const row = ownerTaskRow(jarvisConsole, "long");
             clickWords(named(row, "taskText"), "More");
-            compare(displayedText(collect(named(jarvisConsole, "taskProblem"), n => n instanceof Label && n.visible, [])[0]), "Unlock your session first.");
+            compare(displayedText(collect(named(jarvisConsole, "taskProblem"), n => n instanceof Label && n.visible, [])[0]), "Unlock the screen first.");
             compare(named(row, "taskText").plain, "Choose one.\u00a0More");
             placesOf(row)[0].clicked();
             taskAction(row, "reply").clicked();
@@ -522,7 +522,7 @@ Item {
             const world = showOwnerTasks(jarvisConsole, { active: [task, held("other", "Choose the title")] });
             taskAction(ownerTaskRow(jarvisConsole, "cover"), "reply").clicked();
             const field = header("replyField");
-            compare(header("taskSend").disabledReason, "Write your reply first.");
+            compare(header("taskSend").disabledReason, "Write something first.");
             tryCompare(field, "activeFocus", true);
             for (const key of [Qt.Key_B, Qt.Key_L, Qt.Key_U, Qt.Key_E]) keyClick(key);
             header("taskSend").clicked();
@@ -673,7 +673,7 @@ Item {
         function test_the_actions_wait_while_the_list_settles() {
             const tasks = [held("cover", "Choose the cover", { askType: "task" }), held("other", "Choose the title")];
             const world = showOwnerTasks(jarvisConsole, { active: tasks }, (shell, world) => { world.change = { trouble: { kind: "failed", places: [], at: "2026-12-20T12:41:00Z", again: false } }; });
-            const wait = "Wait for the list to update.";
+            const wait = "The list is loading.";
             const settle = settling => { world.change = Object.assign({}, world.change, { settling: settling }); world.show({ active: tasks }); };
             settle(true);
             for (const id of ["reply", "done", "later"]) {
@@ -922,7 +922,7 @@ Item {
             jarvisConsole.shell = shell;
             verify(jarvisConsole.working);
             const line = findChild(jarvisConsole, "mainReachLine");
-            verify(line.visible && line.text === "Waiting for Jarvis main");
+            verify(line.visible && line.text === "Waits for your main computer");
             const stop = collect(jarvisConsole, n => n.visible && n.label === "Stop Jarvis", [])[0];
             verify(stop.enabled);
             compare(stop.tooltip, "Stop Jarvis", "Stop's tooltip names no key, though the Stop key is set");
@@ -941,7 +941,7 @@ Item {
                 verify(focusWithin(jarvisConsole.initialFocus) && jarvisConsole.initialFocus.visible && jarvisConsole.initialFocus !== composerControls().entry, "the answer's page has the keys");
             }
             compare([jarvisConsole.page, jarvisConsole.pages.length], ["conversation", 2]);
-            compare(displayedText(header("pageTitle")), "Answer from Jarvis main");
+            compare(displayedText(header("pageTitle")), "From your main computer");
             verify(collect(jarvisConsole, n => n instanceof MessageRow && n.visible && n.bodyText === answer, []).length === 1);
             wait(0);
             header("backAction").clicked();
@@ -1241,6 +1241,28 @@ Item {
             compare(controls.send.disabledReason, "", "system microphone mute cannot refuse typed input");
         }
 
+        // A compositor can widen the window after its first frame, as a tiled
+        // one. The lines keep the width of the window the console opens in,
+        // so the notice breaks at the same words in both.
+        function test_a_wider_window_keeps_the_lines_it_opened_with() {
+            const values = root.values({ engine: { kind: "duplex" } });
+            values.voiceRoute = { text: "This computer" };
+            const shell = root.shellWith(values);
+            shell.settings.holdToTalk = false;
+            const opened = createTemporaryObject(sizedConsoleComponent, root, { shell: shell, height: 700 });
+            opened.width = opened.implicitWidth;
+            const notice = collect(opened, n => n.plate === true && n.text === opened.speechOnlyText, [])[0];
+            const words = collect(notice, n => n instanceof LinkText && n.drawn.indexOf("Talk key") !== -1 || n instanceof LinkText && n.drawn.indexOf("Talk\nkey") !== -1, [])[0];
+            verify(words !== undefined, "the notice draws its sentence");
+            const first = { width: notice.width, lines: words.drawn };
+            for (const wider of [opened.implicitWidth + 60, 1400]) {
+                opened.width = wider;
+                compare(JSON.stringify({ width: notice.width, lines: words.drawn }), JSON.stringify(first), "the notice in a window " + wider + " wide");
+            }
+            opened.width = opened.implicitWidth - 100;
+            verify(notice.width < first.width, "a narrower window still narrows it");
+        }
+
         // Under a voice that takes speech only, the locked message box's
         // reason measures from the box's frame, which fills the window's
         // width under the speech-only notice, and so opens inside the box,
@@ -1407,7 +1429,7 @@ Item {
         function test_every_page_keeps_the_one_header_data() {
             return [
                 { tag: "chat", page: "chat", title: "Jarvis", lit: "" },
-                { tag: "tasks", page: "tasks", title: "Owner Tasks", lit: "tasksAction" },
+                { tag: "tasks", page: "tasks", title: "Your tasks", lit: "tasksAction" },
                 { tag: "reply", page: "reply", title: "Reply to the vgs overseer", lit: "tasksAction" },
                 { tag: "snooze", page: "snooze", title: "Snooze", lit: "tasksAction" },
                 { tag: "history", page: "history", title: "History", lit: "historyAction" },
@@ -1528,7 +1550,7 @@ Item {
         function test_the_limits_open_their_help_from_plain_entries() {
             const menu = collect(header("moreButton"), n => n instanceof Menu, [])[0];
             const help = collect(header("moreButton"), n => n instanceof InfoButton, [])[0];
-            for (const [name, words] of [["Message limits", "characters"], ["History limits", "failures"]]) {
+            for (const [name, words] of [["How long a message can be", "characters"], ["What History keeps", "problems"]]) {
                 const entry = menu.items().find(item => item.text === name);
                 verify(entry !== undefined && entry.opensDialog);
                 entry.triggered();
@@ -1558,7 +1580,7 @@ Item {
                 { tag: "all", index: 0, kinds: ["conversation", "task", "problem"], empty: "Nothing in history yet" },
                 { tag: "conversations", index: 1, kinds: ["conversation"], empty: "No conversations yet" },
                 { tag: "coding-tasks", index: 2, kinds: ["task"], empty: "No coding tasks" },
-                { tag: "problems", index: 3, kinds: ["problem"], empty: "No recent failures" }
+                { tag: "problems", index: 3, kinds: ["problem"], empty: "No problems" }
             ];
         }
         function test_each_history_filter_shows_only_its_kind(data) {
@@ -1790,7 +1812,7 @@ Item {
             shell.surfaces.openPage = (page, tab) => { calls.push(["page", page, tab]); return "ok"; };
             shell.tui = { run: name => { calls.push(["tui", name]); return "ok"; } };
             shell.status.act = key => { calls.push(["status", key]); return "ok"; };
-            const value = data.route === "status" ? { tone: "warning", text: "To do", action: "setup" }
+            const value = data.route === "status" ? { tone: "warning", text: "Not set up", action: "setup" }
                 : { tone: "ok", text: "Done" };
             values[data.key] = value;
             shell.status.rows = [{ key: data.key, label: "Step", type: "state", setup: "required", report: "reported",
@@ -1900,7 +1922,7 @@ Item {
             jarvisConsole.shell = root.shellWith(values);
             const warning = findChild(jarvisConsole, "mainReachNotice");
             verify(warning.visible && !findChild(jarvisConsole, "mainReachLine").visible);
-            verify(warning.text.includes("Waiting for Jarvis main") && warning.text.includes(data.cause));
+            verify(warning.text.includes("Waits for your main computer") && warning.text.includes(data.cause));
         }
 
         function test_main_unreachable_tailscale_data() {
@@ -1935,8 +1957,8 @@ Item {
             const verifyUnavailable = () => {
                 verify(warning.visible && !findChild(jarvisConsole, "mainReachLine").visible);
                 compare(warning.title, "");
-                const previous = data.waiting ? "Waiting for Jarvis main · fixture-main is unreachable."
-                    : "Requests that need your main Jarvis go to fixture-main. It did not answer. Requests wait here.";
+                const previous = data.waiting ? "Waits for your main computer · fixture-main is unreachable."
+                    : "Some requests go to fixture-main. It did not answer. Requests wait here.";
                 compare(warning.text, previous);
                 compare(warning.firstStop, null);
             };
@@ -1946,8 +1968,8 @@ Item {
             // and reaches the same explicit keyboard action in this console.
             tailscaleHandoff.targets = [connect];
             verify(warning.visible && !findChild(jarvisConsole, "mainReachLine").visible);
-            compare(warning.title, data.waiting ? "Waiting for Jarvis main" : "");
-            compare(warning.text, "Tailscale is off. Requests for your main Jarvis wait here.");
+            compare(warning.title, data.waiting ? "Waits for your main computer" : "");
+            compare(warning.text, "Tailscale is off, so requests for your main computer wait here.");
             compare(warning.linkText, "Turn on Tailscale");
             compare(opened, []);
             compare(rechecks, []);

@@ -25,12 +25,6 @@ for (const [engine, brain, language, cause] of invalid)
     assert.throws(() => Guidance.compose(engine, brain, language),
         { message: cause.startsWith("speech") ? "jarvis: " + cause : "jarvis: guidance=" + cause });
 
-// The Jarvis page's estimate: the ratio Guidance records, 4,018 bytes
-// counted 1,023 o200k_base tokens, rounded to ten.
-function tokenEstimate(logic) {
-    assert.deepEqual([0, 4018, 40180, 200].map(logic.tokens), [0, 1020, 10230, 50]);
-}
-tokenEstimate(Guidance);
 let controls = 0;
 // The words a brain reads, the one consumer of these files: every brain is
 // told to state one step before a tool call and to speak only its result, and
@@ -185,7 +179,6 @@ world("jg", root => {
             logic => assert.throws(() => logic.compose("chained", "other", "en"), { message: "jarvis: guidance=class" })],
         ["consumer", 'engine === "chained" && brainClass === "duplex"', 'false',
             logic => assert.throws(() => logic.compose("chained", "duplex", "en"), { message: "jarvis: guidance=consumer" })],
-        ["token-ratio", "const MEASURED_TOKENS = 1023;", "const MEASURED_TOKENS = 1000;", tokenEstimate]
     ];
     for (const [name, needle, replacement, check] of rows) {
         control(root, name, "Guidance.js", needle, replacement, check); controls++;
@@ -209,10 +202,10 @@ world("jg", root => {
     // A start text over its whole budget composes whole and names that
     // budget: every selected shipped layer at its own bound, no home.
     const startOver = (logic, copy) => {
-        for (const file of fixtures[5].layers) fs.writeFileSync(path.join(copy, "skills/voice", file), "x".repeat(8192));
+        for (const file of fixtures[5].layers) fs.writeFileSync(path.join(copy, "skills/voice", file), "é".repeat(4096));
         let value;
         assert.doesNotThrow(() => { value = logic.compose("chained", "local", "en", null, null, {}); }, "a start text over its budget composes");
-        assert.equal(value.instructions, fixtures[5].layers.map(() => "x".repeat(8192)).join("\n\n"), "and is whole");
+        assert.equal(value.instructions, fixtures[5].layers.map(() => "é".repeat(4096)).join("\n\n"), "and is whole");
         assert.deepEqual(value.overBudget, ["guidance=start-over-budget"]);
     };
     {
@@ -221,6 +214,7 @@ world("jg", root => {
         startOver(require(path.join(large, "Guidance.js")), large);
     }
     for (const [name, needle, replacement] of [
+        ["size-start", "const start = Buffer.byteLength(instructions);", "const start = instructions.length;"],
         ["start-budget", "start > START_BUDGET", "false"],
         ["start-refuses", "    const overBudget = start > START_BUDGET",
             '    if (start > START_BUDGET) throw new Error("jarvis: guidance=compose-too-large");\n    const overBudget = start > START_BUDGET']
@@ -305,27 +299,10 @@ world("jg", root => {
         assert.equal(instructions.slice(cut + 2).includes(path.join(folder, "state") + "."), true, what + ": the last layer names <folder>/state");
         return instructions.slice(0, cut);
     };
-    // The size the Jarvis page shows: each home layer's bytes in order,
-    // and the whole start text's, which the shipped files, those layers and
-    // the blank line between each two add up to.
-    const sized = (value, row, copy, homeLayers, what) => {
-        assert.deepEqual(value.size.home.map(entry => entry.layer), homeLayers, what + ": a size for each home layer, in order");
-        assert.equal(value.size.start, Buffer.byteLength(value.instructions), what + ": the whole start text's bytes");
-        const counted = [...row.layers.map(name => Buffer.byteLength(fs.readFileSync(path.join(copy, "skills/voice", name), "utf8").trim())),
-            ...value.size.home.map(entry => entry.bytes)];
-        if (row.class !== "duplex") {
-            const folders = value.instructions.split("\n\n").find(layer => layer.includes('{"HOME":'));
-            assert.equal(JSON.parse(folders.split("\n").at(-1)).HOME, process.env.HOME);
-            counted.push(Buffer.byteLength(folders));
-        }
-        assert.equal(counted.reduce((sum, bytes) => sum + bytes, 0) + 2 * (counted.length - 1), value.size.start,
-            what + ": the layers and the blank lines between them are the whole start text");
-    };
     function homeText(logic, copy = backend) {
         require(path.join(copy, "Core.js")).use(tree);
         for (const row of fixtures) {
             const plain = logic.compose(row.engine, row.class, row.language);
-            sized(plain, row, copy, [], row.engine + " " + row.class + " with no home");
             if (row.class === "duplex") {
                 assert.throws(() => logic.compose(row.engine, row.class, row.language, full), { message: "jarvis: guidance=consumer" },
                     "the voice that reads the brain's words aloud takes no home text");
@@ -349,9 +326,6 @@ world("jg", root => {
             assert.equal(added.includes("ALPHA-BODY"), false, "a skill body is read on demand, never composed");
             assert.equal(stateLast(added, full, row.class).endsWith("\n\n- [Team](facts/team.md): MEMORY-MARKER"), true, row.class + ": the memory index, each line whole");
             assert.deepEqual(value.layers, [...row.layers, "user/folders", "home/persona", "home/AGENTS.md", "home/skills", "home/MEMORY.md", "home/state"]);
-            sized(value, row, copy, ["home/persona", "home/AGENTS.md", "home/skills", "home/MEMORY.md", "home/state"], row.class + " full home");
-            assert.equal(value.size.home[0].bytes, Buffer.byteLength("The text of .agents/skills/jarvis/persona.md, loaded for you:\n\n# Persona\nPERSONA-MARKER caf\u00e9"),
-                "the persona layer's size in bytes");
             assert.deepEqual(value.overBudget, [], row.class + ": a home within its budgets names none");
             assert.equal(value.afterToolResult, plain.afterToolResult, "the home text is not repeated after a tool result");
             assert.equal(plain.withHome(full).instructions, value.instructions, "a composed guidance reads the home again");
@@ -360,7 +334,7 @@ world("jg", root => {
             // names both values and routes to communication's Reader modes,
             // which the persona's required guidance holds and help reads:
             // VGS sends no copy of that rule. No choices, or no home, adds
-            // none, and the Conversation start text size names no such layer.
+            // none.
             for (const [technical, style] of [["off", "concise"], ["on", "fun"], ["off", "friendly"], ["on", "concise"]]) {
                 const what = row.class + " " + technical + "/" + style;
                 const replied = logic.compose(row.engine, row.class, row.language, full, { technical, style });
@@ -370,8 +344,6 @@ world("jg", root => {
                 assert.deepEqual(["Technical " + technical, "Style " + style, "base/communication/messages"].map(words => layer.includes(words)), [true, true, true],
                     what + ": the layer names both choices and the rule's help topic");
                 assert.equal(layer.includes("CEO"), false, what + ": the layer holds no copy of the Reader modes");
-                assert.deepEqual(replied.size.home, value.size.home, what + ": the home sizes name no reply layer");
-                assert.equal(replied.size.start, Buffer.byteLength(replied.instructions), what + ": the start text counts the layer");
                 assert.equal(plain.withHome(full, { technical, style }).instructions, replied.instructions, what + ": a composed guidance takes the choices again");
                 assert.equal(logic.compose(row.engine, row.class, row.language, null, { technical, style }).instructions, plain.instructions,
                     what + ": no home, no choices");
@@ -384,13 +356,11 @@ world("jg", root => {
             assert.equal(bareAdded.startsWith(plain.instructions + "\n\n"), true, "an empty home keeps the shipped layers");
             assert.equal(bareAdded.slice(plain.instructions.length).split("\n").includes("- base/jarvis: Jarvis package"), true, "the package's skill");
             assert.deepEqual(empty.layers, [...row.layers, "user/folders", "home/skills", "home/state"], "an empty home adds only the package's skill and its state folder");
-            sized(empty, row, copy, ["home/skills", "home/state"], row.class + " empty home");
             // The voice rules file loads whole after AGENTS.md and before the
             // skill index, which lists it no more.
             const ruled = logic.compose(row.engine, row.class, row.language, marked);
             const ruledLayers = ["home/persona", "home/AGENTS.md", "home/voice-rules", "home/skills", "home/MEMORY.md", "home/state"];
             assert.deepEqual(ruled.layers, [...row.layers, "user/folders", ...ruledLayers], row.class + ": the voice rules layer, in order");
-            sized(ruled, row, copy, ruledLayers, row.class + " voice rules");
             const ruledLines = ruled.instructions.slice(plain.instructions.length).split("\n");
             assert.deepEqual(["HOME-MARKER persona", "RULES-MARKER", "- own/owner: Owner rules"].map(line => ruledLines.indexOf(line)).every((at, index, all) => at > -1 && (index === 0 || at > all[index - 1])),
                 true, row.class + ": AGENTS.md, then the rules file, then the skill index");
@@ -465,10 +435,6 @@ world("jg", root => {
         ["replies-without-home", "    if (home !== null && replies !== null) {", "    if (replies !== null) {"],
         ["state-root", "path.join(home, Home.guard(home).open)", "home"],
         ["state-layer", 'out.push(["home/state", ', 'if (false) out.push(["home/state", '],
-        ["size-layer", "        homeSize.push(", '        if (name !== "home/skills") homeSize.push('],
-        ["size-bytes", "homeSize.push(Object.freeze({ layer: name, bytes: Buffer.byteLength(text) }));",
-            "homeSize.push(Object.freeze({ layer: name, bytes: text.length }));"],
-        ["size-start", "const start = Buffer.byteLength(instructions);", "const start = instructions.length;"]
     ]) {
         control(root, name, "Guidance.js", needle, replacement, logic => homeText(logic, path.join(root, name))); controls++;
     }

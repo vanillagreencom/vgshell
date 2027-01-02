@@ -467,7 +467,7 @@ function errorText(error, references, toast) {
     if (error.operation === "exports") return "The Google document download did not finish. Check the separate copies and Kept copies; the ordinary-file sync may have finished.";
     if (error.operation === "initialize") text = "Setup did not finish. Compare the folders again and review the preview before new consent. " + (hasOwn(ERROR_TEXT, error.kind) ? ERROR_TEXT[error.kind] : "");
     if (error.mayHaveChanged === true) text += " Some files can already have changed. Review the active folders and Kept copies before retrying.";
-    else if (error.mayHaveChanged === false) text += " This attempt changed no active sync file.";
+    else if (error.mayHaveChanged === false) text += " The step that stopped changed none of your files.";
     return text;
 }
 

@@ -69,7 +69,7 @@ while :; do
       ;;
     steps)
       slack_steps
-      slack_action="$(vgs_tui_choose -- 'Return to Notifications' 'Open Slack again' 'App approval needed' 'Cancel')" || slack_action=Cancel
+      slack_action="$(vgs_tui_choose -- 'Return to Notifications' 'Open Slack again' 'An administrator must approve the app' 'Cancel')" || slack_action=Cancel
       ;;
     open-failed)
       vgs_tui_text 'VGS could not open Slack in your browser.'
@@ -99,7 +99,7 @@ while :; do
   case "$slack_action" in
     'Open Slack'|'Open Slack again'|'Retry opening') slack_state=opening ;;
     'Continue in browser'|'Back to steps') slack_state=steps ;;
-    'App approval needed') slack_state=approval ;;
+    'An administrator must approve the app') slack_state=approval ;;
     'Return to Notifications') slack_state=return ;;
     Cancel) slack_state=cancelled ;;
     Close)

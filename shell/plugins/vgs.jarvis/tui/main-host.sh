@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Jarvis main row's Change: which computer runs Jarvis, as the Jarvis
+# The Main computer row's Change: which computer runs Jarvis, as the Jarvis
 # package in the Home folder keeps it (its session command's main-host
 # verb, session.py main_host). VGS keeps no copy of it. The screen shows
 # the package's value (--get), offers This computer or another computer's
@@ -15,7 +15,7 @@ lib="$VGS_TUI_LIB"
 tree="${lib%/bin/lib/tui.sh}"
 [[ $tree != "$lib" && -n ${VGS_PLUGIN_ID:-} && -n ${VGS_PLUGIN_DIR:-} ]] ||
   vgs_tui_refuse "$log" 2 "jarvis: main-host=tui=missing" \
-    "Open Change from the Jarvis main step on the Jarvis page in Settings." || exit
+    "Open Change from the Main computer step on the Jarvis page in Settings." || exit
 settings="$(vgs_tui_logged "$log" "$tree/bin/vgshell" plugin settings "$VGS_PLUGIN_ID")" ||
   vgs_tui_refuse "$log" 1 "jarvis: main-host=settings-unreadable" \
     "VGS could not read the Jarvis settings." "Close this window and try again." || exit
@@ -28,14 +28,14 @@ process.stdout.write(value);
     "VGS could not read the Jarvis settings." "Close this window and try again." || exit
 backend="$VGS_PLUGIN_DIR/backend/fleet-setup.js"
 
-vgs_tui_header "Choose Jarvis main" "Jarvis, your long-running session, runs on one computer: Jarvis main." \
-  "Every other computer sends requests that need Jarvis there."
+vgs_tui_header "Choose the main computer" "Jarvis works on one computer." \
+  "Your other computers send their requests there."
 # Home.js judges the setting and finds the home's session command.
 folder="$(vgs_tui_logged "$log" node "$backend" --tree "$tree" folder "$home")" &&
   session="$(vgs_tui_logged "$log" node "$backend" --tree "$tree" session "$home")" ||
   vgs_tui_refuse "$log" 1 "jarvis: main-host=no-home" \
-    "This computer keeps the name of Jarvis main in its Jarvis home, and there is none here yet." \
-    "Use Set up on the Home folder step: it asks whether Jarvis runs on another computer and copies that computer's home." || exit
+    "This computer keeps the name of the main computer in its home folder, and there is none here yet." \
+    "Use Set up on the Home folder step: it asks whether Jarvis runs on another computer and copies that computer's home folder." || exit
 
 # The package's value: "" for Jarvis main, else NAME:/path of the main's home.
 stored() {
@@ -54,28 +54,28 @@ current="$(stored)" ||
     "Repair the home on the Home folder step, then try again." || exit
 name="${current%%:*}"
 if [[ -z $current ]]; then
-  vgs_tui_text "This computer is Jarvis main."
+  vgs_tui_text "This is the main computer."
 else
-  vgs_tui_text "This computer sends requests to Jarvis main on $name."
+  vgs_tui_text "This computer sends its requests to $name."
 fi
 
-here="This computer is Jarvis main"
+here="This is the main computer"
 other="Jarvis runs on another computer"
 choice="$(vgs_tui_choose --header "Which computer runs Jarvis?" "$here" "$other")" || exit 130
 if [[ $choice == "$here" ]]; then
   if [[ -z $current ]]; then
-    vgs_tui_success "Nothing changed: this computer is already Jarvis main."
+    vgs_tui_success "Nothing was changed: this is the main computer already."
     exit 0
   fi
-  vgs_tui_confirm "Make this computer Jarvis main in place of $name?" --affirmative "Make main" --negative "Cancel" || exit 130
+  vgs_tui_confirm "Make this the main computer? It then sends no more requests to $name. Nothing changes on $name." --affirmative "Make main" --negative "Cancel" || exit 130
   wanted=""
   write=(--clear)
 else
-  wanted="$(vgs_tui_input --header "The computer where Jarvis runs, a colon, and the path of its Jarvis home there" \
+  wanted="$(vgs_tui_input --header "The name of the computer, a colon, and the path of the home folder there" \
     --placeholder "for example jarvis:$folder" --value "$current")" || exit 130
   [[ -n $wanted ]] || exit 130
   if [[ $wanted == "$current" ]]; then
-    vgs_tui_success "Nothing changed: Jarvis main is already $name."
+    vgs_tui_success "Nothing was changed: $name is the main computer already."
     exit 0
   fi
   write=(--set "$wanted")
@@ -91,9 +91,9 @@ if ! reason="$("$session" main-host --home "$folder" "${write[@]}" 2>&1 >/dev/nu
   fi
   if [[ ${write[0]} == --set ]]; then
     vgs_tui_failed "$log" "The Jarvis package did not keep that choice. Its reason is above." \
-      "Enter the computer's name, a colon and the full path of its Jarvis home, such as jarvis:/home/you/Jarvis."
+      "Enter the computer's name, a colon and the full path of its home folder, such as jarvis:/home/you/Jarvis."
   else
-    vgs_tui_failed "$log" "The Jarvis package did not make this computer Jarvis main. Its reason is above." \
+    vgs_tui_failed "$log" "The Jarvis package did not make this the main computer. Its reason is above." \
       "Repair the home on the Home folder step, then try again."
   fi
   exit 1
@@ -105,7 +105,7 @@ kept="$(stored)" ||
   vgs_tui_refuse "$log" 1 "jarvis: main-host=unkept" \
     "The Jarvis package did not keep that choice." "Close this window and try again." || exit
 if [[ -z $wanted ]]; then
-  vgs_tui_success "This computer is now Jarvis main."
+  vgs_tui_success "This is the main computer now."
 else
-  vgs_tui_success "Jarvis main is now ${wanted%%:*}. Requests that need Jarvis go there."
+  vgs_tui_success "${wanted%%:*} is the main computer now. Requests go there."
 fi

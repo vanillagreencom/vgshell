@@ -80,7 +80,7 @@ FocusScope {
     ].filter(row => row.value !== "") : [
         { label: "Job", value: facts.unit },
         { label: "Name", value: facts.name },
-        { label: "Engine", value: facts.engine },
+        { label: "Copies with", value: facts.engine },
         { label: "From", value: facts.from },
         { label: "To", value: facts.to },
         { label: "Last error", value: facts.error }

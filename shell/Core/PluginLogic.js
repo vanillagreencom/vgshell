@@ -151,7 +151,7 @@ var IDLE_STAGE_WITH = { lock: "screensaver" };
 // saying what it is for, for a command the `floor`, the lowest version
 // the plugin works with, and `install`, how the package recipes carry its
 // package. The states a probed requirement is reported in.
-var REQUIREMENT_KEYS = ["command", "library", "dbus", "nmVpn", "packages", "optional", "purpose", "floor", "install", "drmDriver", "requestOnly", "setting", "group"];
+var REQUIREMENT_KEYS = ["command", "library", "label", "dbus", "nmVpn", "packages", "optional", "purpose", "floor", "install", "drmDriver", "requestOnly", "setting", "group"];
 // The one `install` value: the requirement stays required, and its package
 // is an optional dependency of every recipe, which its plugin's
 // page installs (scripts/check-packaging.js).
@@ -266,7 +266,10 @@ var STATUS_CHOICE_KEYS = ["label", "value", "link"];
 // these keys: an `id`, unique in the list, which a row action hands its
 // TUI as its one argument, so it is one argument tuiArgsValid admits; a
 // printable `label` of at most STATUS_LABEL_MAX characters; an optional
-// printable `secondary` line of at most STATUS_TEXT_MAX; an optional
+// printable `secondary` line of at most STATUS_TEXT_MAX; on a row with that
+// line an optional `namedBySecondary: true`, whose actions then name the row
+// by its label and that line together, where the label alone does not tell
+// it from another; an optional
 // `state`, STATUS_ROW_STATE_KEYS, a tone of STATUS_STATE_TONES and a
 // printable `text` of at most STATUS_LABEL_MAX; and optional `actions`,
 // the names of the entry's `rowActions` this row offers, each once. A
@@ -275,7 +278,7 @@ var STATUS_CHOICE_KEYS = ["label", "value", "link"];
 // choice value it was made with, which Edit keeps fixed, and `confirm`,
 // per row action that declares `confirm`, the one sentence its in-page
 // question adds, such as what a removal stops.
-var STATUS_ROW_KEYS = ["id", "label", "secondary", "state", "actions", "choice", "confirm"];
+var STATUS_ROW_KEYS = ["id", "label", "secondary", "namedBySecondary", "state", "actions", "choice", "confirm"];
 var STATUS_ROW_STATE_KEYS = ["tone", "text"];
 // The tones of a state that need the user: a `plain` state draws as text
 // only while its tone is none of these (statusRowTone).
@@ -1615,7 +1618,8 @@ function statusValueFits(type, value, folderProperty, choiceLimit) {
 // Whether ROW is one row of a `rows` value: plain JSON holding only
 // STATUS_ROW_KEYS and the entry's optional FOLDER_PROPERTY, an `id` the core may hand a TUI as one argument
 // (tuiArgsValid), a printable `label` of at most STATUS_LABEL_MAX, and when
-// present a printable `secondary` of at most STATUS_TEXT_MAX, a `state` of
+// present a printable `secondary` of at most STATUS_TEXT_MAX, on a row with
+// one a `namedBySecondary` of true, a `state` of
 // STATUS_ROW_STATE_KEYS with a tone of STATUS_STATE_TONES and a printable
 // `text` of at most STATUS_LABEL_MAX, and `actions`, a list of distinct
 // STATUS_KEY_PATTERN names. Unique ids are a list-level rule in
@@ -1629,6 +1633,7 @@ function statusRowFits(row, folderProperty) {
     return typeof row.id === "string" && tuiArgsValid([row.id])
         && isPrintableLine(row.label, STATUS_LABEL_MAX)
         && (row.secondary === undefined || isPrintableLine(row.secondary, STATUS_TEXT_MAX))
+        && (row.namedBySecondary === undefined || row.namedBySecondary === true && row.secondary !== undefined)
         && (state === undefined || (isPlainObject(state) && Object.keys(state).every(function (key) { return STATUS_ROW_STATE_KEYS.indexOf(key) !== -1; })
             && typeof state.tone === "string" && hasOwn(STATUS_STATE_TONES, state.tone) && isPrintableLine(state.text, STATUS_LABEL_MAX)))
         && (row.actions === undefined || (Array.isArray(row.actions) && row.actions.every(function (name, index) {
@@ -1928,7 +1933,7 @@ function statusTone(type, value) {
 // access }, `hint`, `info` and `secret` "" when the item omits them, `tone`
 // its presence's, and `access` what the page offers for its secret,
 // SECRET_ACCESS by its presence, "" for an item without one; a `rows`
-// value's rows each as { id, label, secondary, folder, state, tone, choice, actions },
+// value's rows each as { id, label, secondary, namedBySecondary, folder, state, tone, choice, actions },
 // `folder` the declared folder property's path or "" while absent,
 // `secondary` and `state`, the state's text, "" when the row omits them,
 // `tone` the state's badge tone, "" for none, `choice` the editor choice it
@@ -1945,6 +1950,7 @@ function statusRowValue(entry, value) {
             id: row.id,
             label: row.label,
             secondary: row.secondary === undefined ? "" : row.secondary,
+            namedBySecondary: row.namedBySecondary === true,
             folder: entry.folderProperty !== undefined && hasOwn(row, entry.folderProperty) ? row[entry.folderProperty] : "",
             state: row.state === undefined ? "" : row.state.text,
             tone: tone === "" ? "" : STATUS_STATE_TONES[tone],
@@ -2840,12 +2846,16 @@ function requirementIdentity(requirement, at) {
     var hasNmVpn = hasOwn(requirement, "nmVpn");
     if (Number(hasCommand) + Number(hasLibrary) + Number(hasDbus) + Number(hasNmVpn) !== 1)
         return { ok: false, error: at + " must name exactly one of command, library, dbus or nmVpn" };
+    if (!hasLibrary && requirement.label !== undefined)
+        return { ok: false, error: at + ".label needs a library" };
     if (hasLibrary) {
         var library = requirement.library;
         if (typeof library !== "string" || library.length > 255 || !/^lib[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*\.so(?:\.[0-9]+)*$/.test(library))
             return { ok: false, error: at + ".library must be a shared library name without a path or wildcard" };
         if (requirement.optional !== true)
             return { ok: false, error: at + ".library needs an optional entry" };
+        if (!isPrintableLine(requirement.label, REQUIREMENT_LABEL_MAX))
+            return { ok: false, error: at + ".label must be a printable line of 1 to " + REQUIREMENT_LABEL_MAX + " characters" };
         return { ok: true, at: at + ".library", name: library };
     }
     if (hasCommand) {
@@ -2890,10 +2900,10 @@ function requirementIdentity(requirement, at) {
 // the core's own config/requirements.json both pass through here. Each
 // entry is an object of REQUIREMENT_KEYS and names exactly one identity:
 // `command`, a bare command name PackageManagers.validCommand accepts,
-// `library`, an optional shared library by filename alone, or
-// `dbus`, a well-known name on the system or session bus with the `label`
-// a page lists it by, one printable line of 1 to REQUIREMENT_LABEL_MAX
-// characters; or `nmVpn`, a NetworkManager VPN `service` with that same
+// `library`, an optional shared library by filename alone, with the `label`
+// a page lists it by beside it, one printable line of 1 to
+// REQUIREMENT_LABEL_MAX characters, or `dbus`, a well-known name on the
+// system or session bus with that same `label`; or `nmVpn`, a NetworkManager VPN `service` with that same
 // short `label`, present when a .name file declares it. The identity is
 // declared once, and never names a plugin (D005). `packages`, when present,
 // is an object whose keys are manager ids of PackageManagers.MANAGERS and
@@ -2987,13 +2997,13 @@ function requirementsError(requirements) {
 }
 
 // A `requirements` list requirementsError accepted, each entry with every
-// key: `name`, `title`, the command or the service `label` a page lists it
+// key: `name`, `title`, the command or the `label` a page lists it
 // by, `bus`, `packages` {}, `optional` false, `floor` null and `onRequest`
 // false, `drmDriver` null, `requestOnly` false, and `setting` and `group`
 // "" when absent.
 function normalRequirements(requirements) {
     return requirements.map(function (entry) {
-        var title = entry.dbus !== undefined ? entry.dbus.label : entry.nmVpn !== undefined ? entry.nmVpn.label : requirementName(entry);
+        var title = entry.dbus !== undefined ? entry.dbus.label : entry.nmVpn !== undefined ? entry.nmVpn.label : entry.library !== undefined ? entry.label : requirementName(entry);
         return { name: requirementName(entry), title: title, bus: entry.dbus === undefined ? null : entry.dbus.bus, packages: entry.packages === undefined ? {} : clone(entry.packages), optional: entry.optional === true, purpose: entry.purpose, floor: entry.floor === undefined ? null : entry.floor, onRequest: entry.install === REQUIREMENT_ON_REQUEST, drmDriver: entry.drmDriver === undefined ? null : entry.drmDriver, requestOnly: entry.requestOnly === true,
             setting: entry.setting === undefined ? "" : entry.setting, group: entry.group === undefined ? "" : entry.group };
     });

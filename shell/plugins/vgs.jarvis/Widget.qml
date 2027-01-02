@@ -28,7 +28,7 @@ BarWidget {
 
     // The tasks that wait on the owner, the number the console's Owner Tasks says.
     readonly property int openTasks: shell === null ? 0 : View.openTasks(shell.status.values)
-    readonly property string openTasksText: openTasks === 0 ? "" : openTasks + (openTasks === 1 ? " Owner Task" : " Owner Tasks")
+    readonly property string openTasksText: openTasks === 0 ? "" : openTasks + (openTasks === 1 ? " task for you" : " tasks for you")
     implicitWidth: item.implicitWidth
     implicitHeight: barSize
     readonly property var detail: shell === null || shell.status.values.detail === undefined ? null : shell.status.values.detail

@@ -1065,7 +1065,7 @@ printf 'frame %s\n' "$$"
                     assert.deepEqual([card.grantable, card.label], [false, ""], profile + ": no Always allow");
                     assert.deepEqual([card.text.split("\n")[0], card.text.includes(TASK), card.details.split("\n").slice(1).join("\n"), card.verb], [CALL.name + "?", false, TASK, "Start"],
                         "the card asks the task's name and leaves its words to details");
-                    assert.deepEqual(card.text.split("\n").slice(1), ["OpenAI sees this screen (FIX-1) while Skydive works.", "Jarvis can’t tell if Skydive types in a password field."],
+                    assert.deepEqual(card.text.split("\n").slice(1), ["Skydive, an AI of OpenAI, sees this display (FIX-1) and clicks and types on it until it is done or you stop it.", "Jarvis can’t tell if Skydive types in a password field."],
                         "the card says what OpenAI sees and what Jarvis cannot tell");
                     assert.equal(card.details.split("\n").length, TASK.split("\n").length + 1, "how Skydive works leads the details");
                     assert.equal(Session.validate(w.runner.state), true, "details cross the state wire");
@@ -1487,7 +1487,7 @@ printf 'frame %s\n' "$$"
                     assert.equal(argv.find(arg => arg.startsWith("--monitors=")), "--monitors=" + monitor);
                     assert.deepEqual(JSON.parse(monitors[1]).map(output => output.name), displays === "all" ? ["FIX-1", "FIX-2"] : ["FIX-1"]);
                     assert.equal(argv[argv.indexOf("--timeout") + 1], "3610");
-                    assert.match(card.text, displays === "all" ? /OpenAI sees all displays \(FIX-1, FIX-2\)/ : /OpenAI sees this screen \(FIX-1\)/);
+                    assert.match(card.text, displays === "all" ? /sees all displays \(FIX-1, FIX-2\) and clicks and types on them / : /sees this display \(FIX-1\) and clicks and types on it /);
                 }
             });
         }],
@@ -1904,7 +1904,7 @@ printf '%s\\n' frame
         ["not-started", async folder => {
             const invalid = { folder: root, pins: { ["provider-secret-text".repeat(20)]: "" } };
             for (const [end, options, clients, words] of [["crashed", { installed: invalid }, [plain()], /before it did anything/],
-                ["never", { cloudVision: "never" }, [plain()], /Screen to cloud/],
+                ["never", { cloudVision: "never" }, [plain()], /Screen sharing with AI/],
                 ["private", {}, [plain(), secret({ hidden: true })], /could not be hidden/],
                 ["private", { hides: false }, [plain(), secret()], /could not be hidden/]]) {
                 show(clients);

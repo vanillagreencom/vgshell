@@ -18,7 +18,7 @@ const TIMEOUT_MS = 120000;
 
 /**
  * create({router, state, refused}) owns the router's "harness" executor and
- * pending requests. state reads Session; refused presents a Safety level
+ * pending requests. state reads Session; refused presents a Permissions
  * explanation from the router's refusal.
  */
 function create({ router, state, refused }) {

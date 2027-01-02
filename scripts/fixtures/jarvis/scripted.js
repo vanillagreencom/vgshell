@@ -150,7 +150,7 @@ function ports(root, engine, state, input = () => {}) {
                     const file = path.join(__dirname, "ToolRouter.js");
                     const owner = require("node:vm").runInNewContext(fs.readFileSync(file, "utf8") + "\n({sentence, canonical})",
                         { require: require("node:module").createRequire(file), module: { exports: {} }, Buffer });
-                    const { text, verb, details } = call === null ? { text: "Send file text to Claude Code?", verb: "Yes", details: "" }
+                    const { text, verb, details } = call === null ? { text: "Let Claude Code get file text until this conversation ends?", verb: "Yes", details: "" }
                         : owner.sentence(call, undefined);
                     const destructive = call !== null && require("./Tools.js").TABLE[call.id].effect === "destructive";
                     const digest = call === null ? "a".repeat(64) : crypto.createHash("sha256").update(call.id + "\n" + owner.canonical(call.args)).digest("hex");

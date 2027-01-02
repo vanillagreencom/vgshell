@@ -187,7 +187,7 @@ print("missing" if not rows else "locked" if rows[0].get("disabledReason") else 
 jarvis_console_speech_line() {
   ipc smoke itemTexts window vgs.jarvis DisplayedText | py_reply '
 import json,sys
-print("shown" if any("takes speech only." in text and "Talk key" in text and "Super+J" not in text for row in json.load(sys.stdin) for text in row) else "missing")
+print("shown" if any("only hears." in text and "Talk key" in text and "Super+J" not in text for row in json.load(sys.stdin) for text in row) else "missing")
 '
 }
 jarvis_console_engine_kind() {
@@ -378,7 +378,7 @@ expect_poll "the console sees independent voice mute" on jarvis_key_state voiceM
 expect_poll "the preceding reply is still playing" playing jarvis_key_state playback
 type_keys "typed from console" || fail "typing under voice mute failed"
 type_keys -k Return || fail "pressing Enter during playback failed"
-expect_poll "playback refusal reaches the composer" shown jarvis_console_hint_has "Jarvis is speaking. Wait for it to finish, or press Stop."
+expect_poll "playback refusal reaches the composer" shown jarvis_console_hint_has "Jarvis is speaking. Wait, or choose Stop."
 expect "Stop takes Send's place while Jarvis speaks" absent jarvis_console_send_reason
 expect "the message box shows Stop while Jarvis speaks" 1 jarvis_console_stop_shown
 expect "playback refusal keeps the typed text" '"typed from console"' jarvis_console_field_text

@@ -63,7 +63,7 @@ Column {
     // before it, which the package refuses.
     readonly property bool settling: list.settling === true
     readonly property string busyReason: pending ? "Wait for your last action to finish." : unconfirmed ? "Send your last action again first."
-        : !ready ? "Wait for Jarvis to be ready." : settling ? "Wait for the list to update." : ""
+        : !ready ? "Wait for Jarvis to be ready." : settling ? "The list is loading." : ""
 
     readonly property bool locked: shell === null || shell.session === undefined || shell.session.locked !== false
 
@@ -140,7 +140,7 @@ Column {
         return null;
     }
     function refusalText(reply) {
-        return reply === "refused: owner-ask=locked" ? "Unlock your session first."
+        return reply === "refused: owner-ask=locked" ? "Unlock the screen first."
             : reply === "refused: owner-ask=changed" ? "This task changed. Try again in a moment." : "Jarvis could not open this task.";
     }
     // ROW's whole text from the service: { ok, text } or { ok, reason }.
@@ -193,8 +193,8 @@ Column {
         const asker = askerInSentence(row.asker), answered = section === "answered";
         return [
             { id: "reply", iconName: "reply", label: "Reply", tooltip: answered ? "Add to your answer to " + asker + "." : "Send your answer to " + asker + "." },
-            { id: "done", iconName: "check", label: "Mark done", tooltip: "Tell " + asker + " it is done. The task closes once they confirm it." },
-            { id: "later", iconName: "alarm-clock", label: "Snooze", tooltip: "Hide this task until a time you choose. Nothing is sent." }
+            { id: "done", iconName: "check", label: "Mark done", tooltip: asker.charAt(0).toUpperCase() + asker.slice(1) + " is told that it is done, and confirms it." },
+            { id: "later", iconName: "alarm-clock", label: "Snooze", tooltip: "Hides this until a time you choose. Nobody is told." }
         ].filter(offer => offer.id === "reply" || !answered && (offer.id === "later" || row.kind === "jarvis-ask" && row.askType === "task"))
             .map(offer => Object.assign(offer, { disabledReason: busyReason !== "" ? busyReason : row.actions[offer.id] }));
     }
@@ -244,7 +244,7 @@ Column {
     // go now.
     function sendAgain() {
         if (!unconfirmed) return;
-        if (locked || !ready) { waitProblem = locked ? "Unlock your session first." : "Wait for Jarvis to be ready."; return; }
+        if (locked || !ready) { waitProblem = locked ? "Unlock the screen first." : "Wait for Jarvis to be ready."; return; }
         sendRequest(operation.request);
     }
     function sendRequest(request) {
@@ -277,7 +277,7 @@ Column {
     readonly property var topNotice: {
         if (operation === null) return null;
         const row = rowOf(operation.request.id);
-        const notice = noticeOf(row === null ? { id: operation.request.id, asker: "the asker" } : row);
+        const notice = noticeOf(row === null ? { id: operation.request.id, asker: "the person who asked" } : row);
         if (notice === null || !notice.retry && current.rows.some(entry => entry.id === operation.request.id)) return null;
         const said = row !== null ? row.text : operation.request.text;
         return Object.assign(notice, { text: (said === "" ? "" : "“" + said + "”\n") + notice.text });
@@ -380,11 +380,11 @@ Column {
             tone: "warning"
             plain: root.trouble === null || root.trouble.kind !== "home"
             text: root.trouble === null ? "Your tasks cannot be shown at the moment." : root.troubleText(root.trouble, root.list.reading)
-            linkText: retries ? "Retry" : ""
+            linkText: retries ? "Try again" : ""
             onActivated: root.refresh()
             onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
         }
-        // The callout's first stop is Retry itself, as its text holds no
+        // The callout's first stop is its link itself, as its text holds no
         // link then. The daemon starts no read while an action runs.
         Binding {
             target: troubleNotice.retries ? troubleNotice.firstStop : null
@@ -522,7 +522,7 @@ Column {
         visible: !root.current.read && (root.trouble === null || root.trouble.kind === "unread") && ["ready", "reading"].indexOf(root.list.kind) !== -1
         spacing: Theme.stack.inline
         Spinner { anchors.verticalCenter: parent.verticalCenter }
-        Label { role: "hint"; color: Theme.color.textMuted; text: "Reading your tasks…" }
+        Label { role: "hint"; color: Theme.color.textMuted; text: "Loading your tasks…" }
     }
     Label {
         objectName: "taskHidden"

@@ -30,7 +30,7 @@
       "optionsFrom": "agents",
       "placeholder": "No agent",
       "description": "You get messages about crashes after you choose one",
-      "info": "The agent looks at what failed on this computer, and asks before it runs a command. Install agents in [Dev Tools](page:vgs.devtools)."
+      "info": "The agent reads the details of the failure and can send them to its AI provider. It asks before it runs a command. Install agents in [Dev Tools](page:vgs.devtools)."
     }
   },
   "tui": {

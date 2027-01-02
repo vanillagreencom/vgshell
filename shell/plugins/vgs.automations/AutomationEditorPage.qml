@@ -81,7 +81,6 @@ FocusScope {
                 // they make, which the job runs.
                 Section {
                     title: "Copy folders"
-                    description: "VGS makes an automation that copies the folder."
                     headerInset: 0
                     width: parent.width
                     visible: page.draft.sync !== undefined
@@ -150,7 +149,9 @@ FocusScope {
                             label: "Command"
                             width: parent.width
                             visible: page.draft.command !== ""
-                            hint: "The job runs this command. It deletes nothing in the To folder."
+                            hint: page.draft.sync !== undefined && page.draft.sync.engine === "unison"
+                                ? "Changes and deletions in one folder are made in the other folder too"
+                                : "Files with the same name in the To folder are replaced. No other file there is deleted."
                             CodeLine { width: parent.width; text: page.draft.command; copyLabel: "Copy command" }
                         }
                     }
@@ -175,7 +176,7 @@ FocusScope {
 
                     Field {
                         label: "Command"
-                        hint: page.draft.saved ? "" : "Save first"
+                        hint: page.draft.saved ? "" : "To test this command, save the automation first"
                         error: page.validation.errors.command || ""
                         width: parent.width
                         TextArea {
@@ -249,7 +250,7 @@ FocusScope {
                             width: parent.width
                             label: "Needs the internet"
                             inline: true
-                            hint: page.pending === null ? "When on, a run waits until the computer is online." : [View.networkExplanation(page.pending), "Saving cancels the run that is waiting now."].filter(text => text !== "").join(". ")
+                            hint: page.pending === null ? "A run waits until the computer is online." : [View.networkExplanation(page.pending), "Saving cancels the run that is waiting now."].filter(text => text !== "").join(". ")
                             Switch {
                                 size: "sm"
                                 Accessible.name: networkField.label
@@ -265,7 +266,7 @@ FocusScope {
                             width: parent.width
                             label: "Notify me"
                             inline: true
-                            hint: "Send notifications for every run."
+                            hint: "Also tells you when a run starts or succeeds. You always hear about failures."
                             Switch {
                                 size: "sm"
                                 Accessible.name: notifyField.label

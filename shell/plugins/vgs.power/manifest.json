@@ -358,17 +358,17 @@
       "icon": "battery-medium"
     },
     "power-profile.saver": {
-      "label": "Use power saver",
+      "label": "Use the power saver profile",
       "icon": "leaf",
       "shortcut": "power-saver"
     },
     "power-profile.balanced": {
-      "label": "Use balanced",
+      "label": "Use the balanced profile",
       "icon": "gauge",
       "shortcut": "balanced"
     },
     "power-profile.performance": {
-      "label": "Use performance",
+      "label": "Use the performance profile",
       "icon": "zap",
       "shortcut": "performance"
     }

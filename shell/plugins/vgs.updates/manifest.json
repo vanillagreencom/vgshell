@@ -14,21 +14,21 @@
   "systemSteps": ["reboot-notice"],
   "defaultSection": "right",
   "requirements": [
-    {"command": "busctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": false, "purpose": "Reads internet connectivity before checking for updates"},
+    {"command": "busctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": false, "purpose": "Checks the internet connection"},
     {"command": "systemd-inhibit", "packages": {"pacman": "systemd"}, "optional": true, "setting": "autoUpdate", "purpose": "Keeps the computer awake during Auto update"},
-    {"dbus": {"bus": "system", "name": "org.freedesktop.UPower", "label": "UPower"}, "packages": {"pacman": "upower"}, "optional": true, "setting": "autoUpdate", "purpose": "Checks for battery power before Auto update"},
-    {"dbus": {"bus": "system", "name": "org.freedesktop.NetworkManager", "label": "NetworkManager"}, "packages": {"pacman": "networkmanager", "apt": "network-manager", "dnf": "NetworkManager", "nix": "networkmanager"}, "optional": false, "purpose": "Reports internet connectivity before checking for updates"},
-    {"command": "checkupdates", "packages": {"pacman": "pacman-contrib"}, "optional": true, "purpose": "Checks Arch system updates"},
-    {"command": "pacman-conf", "packages": {"pacman": "pacman"}, "optional": true, "setting": "rebootNotice", "purpose": "Finds Arch's restart rules"},
-    {"command": "findmnt", "packages": {"pacman": "util-linux"}, "optional": true, "setting": "rebootNotice", "purpose": "Checks which file systems are in use for restart notices"},
-    {"command": "snapper", "packages": {"pacman": "snapper", "apt": "snapper"}, "optional": true, "setting": "snapshot", "purpose": "Saves a system snapshot before updates"},
-    {"command": "timeshift", "packages": {"pacman": "timeshift", "apt": "timeshift"}, "optional": true, "setting": "snapshot", "purpose": "Saves a system snapshot when Snapper is unavailable"},
+    {"dbus": {"bus": "system", "name": "org.freedesktop.UPower", "label": "UPower"}, "packages": {"pacman": "upower"}, "optional": true, "setting": "autoUpdate", "purpose": "Checks if the computer runs on battery"},
+    {"dbus": {"bus": "system", "name": "org.freedesktop.NetworkManager", "label": "NetworkManager"}, "packages": {"pacman": "networkmanager", "apt": "network-manager", "dnf": "NetworkManager", "nix": "networkmanager"}, "optional": false, "purpose": "Checks the internet connection"},
+    {"command": "checkupdates", "packages": {"pacman": "pacman-contrib"}, "optional": true, "purpose": "Finds updates for Arch"},
+    {"command": "pacman-conf", "packages": {"pacman": "pacman"}, "optional": true, "setting": "rebootNotice", "purpose": "Finds out which updates need a restart"},
+    {"command": "findmnt", "packages": {"pacman": "util-linux"}, "optional": true, "setting": "rebootNotice", "purpose": "Finds out which updates need a restart"},
+    {"command": "snapper", "packages": {"pacman": "snapper", "apt": "snapper"}, "optional": true, "setting": "snapshot", "purpose": "Makes a copy of the system before an update"},
+    {"command": "timeshift", "packages": {"pacman": "timeshift", "apt": "timeshift"}, "optional": true, "setting": "snapshot", "purpose": "Makes a copy of the system if Snapper is missing"},
     {"command": "less", "packages": {"pacman": "less", "apt": "less", "dnf": "less", "nix": "less"}, "optional": false, "purpose": "Shows the last update log"}
   ],
   "tui": {
     "update": { "script": "tui/update.sh", "title": "Update all", "size": "tall" },
-    "update-source": { "script": "tui/update-source.sh", "title": "Update one source", "size": "tall", "requires": [] },
-    "prepared": { "script": "tui/prepared.sh", "title": "Install prepared packages", "size": "tall", "requires": [] },
+    "update-source": { "script": "tui/update-source.sh", "title": "Update one part", "size": "tall", "requires": [] },
+    "prepared": { "script": "tui/prepared.sh", "title": "Install packages that wait", "size": "tall", "requires": [] },
     "log": { "script": "tui/log.sh", "title": "Last update log", "size": "tall", "presentation": "plain" }
   },
   "menu": {
@@ -52,18 +52,18 @@
     "rebootNoticeAnswered": false
   },
   "schema": {
-    "intervalHours": {"page": "vgs.packages", "type": "number", "label": "Check interval", "min": 1, "max": 48, "step": 1, "unit": "hours", "group": "Schedule"},
+    "intervalHours": {"page": "vgs.packages", "type": "number", "label": "Time between checks", "min": 1, "max": 48, "step": 1, "unit": "hours", "group": "Schedule"},
     "autoUpdate": {
       "page": "vgs.packages",
       "type": "boolean", "label": "Auto update", "group": "Schedule",
-      "description": "Runs the updates you turn on below each day",
-      "info": "Turning this on starts no update. Auto update never restarts the computer or VGS."
+      "description": "Each day, VGS updates what you turn on below",
+      "info": "The first update starts at the time you choose. Auto update never restarts the computer or VGS."
     },
     "autoTime": {
       "page": "vgs.packages",
       "type": "enum", "label": "Daily time", "group": "Schedule",
       "shownWhen": {"setting": "autoUpdate", "in": [true]},
-      "info": "Runs while this computer is on. A missed run waits until the next day.\nVGS uses local time and skips the update on battery power.",
+      "info": "Runs only while the computer is on and not on battery. A missed update waits until the next day.",
       "options": [
         {"value": "00:00", "label": "12:00 am"},
         {"value": "01:00", "label": "1:00 am"},
@@ -91,20 +91,19 @@
         {"value": "23:00", "label": "11:00 pm"}
       ]
     },
-    "autoSystem": {"page": "vgs.packages", "type": "boolean", "label": "System packages", "description": "A change may ask for your password", "group": "Schedule", "shownWhen": "systemSchedule", "info": "On Arch, turning on Auto update with System packages lets any program in your account start a full system upgrade without a password.\nThe right lasts across restarts. Only VGS checks the schedule and power.\nA separate full sudo grant still gives full access."},
+    "autoSystem": {"page": "vgs.packages", "type": "boolean", "label": "System packages", "group": "Schedule", "shownWhen": "systemSchedule", "info": "While this is on, any program you run can start a full system update at any time without your password. This stays after a restart, until you turn it off."},
     "autoMise": {
       "page": "vgs.packages",
       "type": "boolean", "label": "Developer tools (mise)", "group": "Schedule",
-      "info": "Mise updates your tools each day.\nIf you use Herdr from mise, its engine moves to the new version too and your terminals keep running. This covers the default session. The update log shows the result.",
       "shownWhen": {"setting": "autoUpdate", "in": [true]}
     },
-    "autoAur": {"page": "vgs.packages", "type": "boolean", "label": "AUR packages", "description": "Builds them and waits for you to install them", "group": "Schedule", "shownWhen": "systemSchedule"},
-    "autoVgs": {"page": "vgs.packages", "type": "boolean", "label": "VGS", "description": "Builds it and waits for you to install it", "group": "Schedule", "shownWhen": "systemSchedule"},
-    "hideWhenCurrent": {"type": "boolean", "label": "Hide icon when up to date", "description": "Hides the icon only after a recent check finds no updates", "group": "Display"},
-    "aurCommand": {"page": "vgs.packages", "type": "string", "label": "AUR command", "info": "Automatic lets VGS choose the command to update AUR packages.", "group": "Update options", "shownWhen": "aurOptions", "allowCustom": true, "presets": [{"value": "", "label": "Automatic"}, {"value": "paru -Sua"}, {"value": "yay -Sua"}]},
-    "snapshot": {"page": "vgs.packages", "type": "enum", "label": "System snapshot", "description": "Keeps a copy of system files to restore after a failed update", "info": "Automatic saves a snapshot only if Snapper or Timeshift is installed and set up.\nOff skips the snapshot.", "options": [{"value": "auto", "label": "Automatic"}, {"value": "off", "label": "Off"}], "group": "Update options", "shownWhen": "snapshotOptions"},
-    "trustPluginUpdates": {"page": "vgs.packages", "type": "boolean", "label": "Trust plugin and theme updates", "description": "Applies plugin and theme updates without asking you to confirm", "group": "Update options"},
-    "rebootNotice": {"page": "vgs.packages", "type": "string", "label": "Reboot notice", "info": "VGS asks for a restart only when an update needs one.\nCachyOS and VGS also keeps CachyOS notices, including for updates outside VGS. VGS only (recommended) turns off CachyOS notices.\nA terminal asks you to confirm the change and may ask for your password.", "group": "Update options", "optionsFrom": "rebootNotices", "hideEmpty": true}
+    "autoAur": {"page": "vgs.packages", "type": "boolean", "label": "AUR packages", "description": "They are prepared each day and wait until you install them", "group": "Schedule", "shownWhen": "systemSchedule"},
+    "autoVgs": {"page": "vgs.packages", "type": "boolean", "label": "VGS", "description": "It is prepared each day and waits until you install it", "group": "Schedule", "shownWhen": "systemSchedule"},
+    "hideWhenCurrent": {"type": "boolean", "label": "Hide icon when up to date", "group": "Display"},
+    "aurCommand": {"page": "vgs.packages", "type": "string", "label": "AUR command", "group": "Update options", "shownWhen": "aurOptions", "allowCustom": true, "presets": [{"value": "", "label": "Automatic"}, {"value": "paru -Sua"}, {"value": "yay -Sua"}]},
+    "snapshot": {"page": "vgs.packages", "type": "enum", "label": "System snapshot", "description": "A copy of the system that you can go back to", "info": "Automatic works only if Snapper or Timeshift is set up. Auto update does not start a snapshot itself.", "options": [{"value": "auto", "label": "Automatic"}, {"value": "off", "label": "Off"}], "group": "Update options", "shownWhen": "snapshotOptions"},
+    "trustPluginUpdates": {"page": "vgs.packages", "type": "boolean", "label": "Update plugins without asking", "description": "When you update, plugins and themes change without a question, and a plugin can do everything on this computer that you can", "group": "Update options"},
+    "rebootNotice": {"page": "vgs.packages", "type": "string", "label": "Restart messages", "info": "VGS asks for a restart only when an update needs one. CachyOS shows its own message, also for updates outside VGS.", "group": "Update options", "optionsFrom": "rebootNotices", "hideEmpty": true}
   },
   "hyprland": {
     "binds": [
@@ -117,19 +116,19 @@
     "aurOptions": {"type": "presence", "label": "AUR options", "hidden": true},
     "snapshotOptions": {"type": "presence", "label": "Snapshot options", "hidden": true},
     "autoSupport": {"type": "state", "label": "System updates", "setup": "optional", "setting": "autoUpdate"},
-    "autoAccess": {"type": "state", "label": "System update access", "setup": true, "actions": {"retry": {"label": "Set up access", "handler": true}, "remove": {"label": "Remove access", "handler": true, "tone": "danger", "icon": "shield-off"}}},
-    "accessState": {"type": "state", "label": "System update access", "setup": "optional", "setting": "autoUpdate", "info": "This access covers one full Arch system upgrade. A separate full sudo grant stays in effect.\nIf VGS cannot check access, you can retry the saved choice. Removing access may ask for your password."},
+    "autoAccess": {"type": "state", "label": "Permission for system updates", "setup": true, "actions": {"retry": {"label": "Allow", "handler": true}, "remove": {"label": "Take back", "handler": true, "tone": "danger", "icon": "shield-off"}}},
+    "accessState": {"type": "state", "label": "Permission for system updates", "setup": "optional", "setting": "autoUpdate", "info": "Any program you run can start a full system update without your password. This permission allows nothing else."},
     "pending": {"type": "count", "label": "Updates available"},
     "lastCheck": {"type": "time", "label": "Last checked"},
     "checkState": {"type": "state", "label": "Check"},
     "checking": {"type": "data", "label": "Checking"},
-    "admission": {"type": "data", "label": "Internet access"},
-    "sources": {"type": "data", "label": "Sources"},
+    "admission": {"type": "data", "label": "Internet"},
+    "sources": {"type": "data", "label": "Parts"},
     "lastRun": {"type": "data", "label": "Last update"},
     "lastAuto": {"type": "data", "label": "Last Auto update"},
     "restartReading": {"type": "data", "label": "Restart needed"},
-    "rebootNotices": {"type": "choices", "label": "Reboot notices"},
-    "rebootNoticeOwner": {"type": "state", "label": "Reboot notice"},
-    "rebootNotice": {"type": "state", "label": "Reboot notice", "hidden": true, "actions": {"vgsOnly": {"label": "Turn off CachyOS notices", "system": "reboot-notice"}, "both": {"label": "Turn on CachyOS notices", "undo": "reboot-notice"}}}
+    "rebootNotices": {"type": "choices", "label": "Restart messages"},
+    "rebootNoticeOwner": {"type": "state", "label": "Restart messages"},
+    "rebootNotice": {"type": "state", "label": "Restart messages", "hidden": true, "actions": {"vgsOnly": {"label": "Turn off CachyOS messages", "system": "reboot-notice"}, "both": {"label": "Turn on CachyOS messages", "undo": "reboot-notice"}}}
   }
 }

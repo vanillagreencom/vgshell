@@ -244,12 +244,50 @@ Item {
             compare(labelOf(label).text, label, "the key's line draws on the card");
         }
 
+        // A model writes a command, so words inside it never stand in for the
+        // line of Always allow: an action's card always draws that line.
+        function test_a_command_cannot_hide_the_line_of_always_allow() {
+            const label = "Run any command in /home/u/p";
+            put(root.session({ approval: { kind: "held", id: "posed", gen: 1, digest: "d", purpose: "action", tool: "shell.line",
+                physical: false, verb: "Confirm", destructive: false, grantable: true, always: false, label: label,
+                text: "Run these commands?\ndate # " + label + "\nin /home/u/p\nThey cannot use the internet." } }));
+            verify(findChild(bubble, "alwaysAllow").visible, "the card offers Always allow");
+            const line = findChild(bubble, "requestScope");
+            compare(line.text, label);
+            verify(line.visible && bubble.drawn(line), "the line stands on the card by itself");
+        }
+
+        // What Always allow saves stands whole on the card, as long as a line
+        // can be: it wraps, nothing of it is elided or cut, and its end, who
+        // receives it or the path's last part, is on the layer.
+        function test_the_longest_line_of_always_allow_shows_whole_data() {
+            const sources = "Send clipboard text, file text, screen content, web page text, command output and Jarvis answers and coding agent messages to ";
+            return [{ tag: "every source", purpose: "release", tool: "release", label: sources + "GitHub Copilot, llama-server and Claude Code" },
+                { tag: "words", purpose: "action", tool: "shell.line", label: "Run any command in /home/fixture/" + "Work in progress ".repeat(12).slice(0, 156) + "/last one" },
+                { tag: "one word", purpose: "action", tool: "shell.line", label: "Run any command in /" + "W".repeat(175) + "/last" }];
+        }
+
+        function test_the_longest_line_of_always_allow_shows_whole(data) {
+            verify(data.label.length > 160 && data.label.length <= 200, "the line's length: " + data.label.length);
+            const layer = presentedOn(root.width, root.height, root.session({ approval: Object.assign({}, root.asked.approval,
+                { id: "long", purpose: data.purpose, tool: data.tool, grantable: true, always: false, label: data.label, text: "May Jarvis?" }) }));
+            tryVerify(() => acknowledgedOn(layer, "long"), 2000, "the card is acknowledged whole");
+            const line = findChild(layer, "requestScope");
+            compare(line.text, data.label);
+            compare(line.elide, Text.ElideNone);
+            verify(line.visible && !line.truncated, "nothing of the line is cut");
+            verify(line.lineCount > 1, "the line wraps");
+            verify(line.contentWidth <= line.width && line.contentHeight <= line.height, "every row of it has its room: "
+                + JSON.stringify([line.contentWidth, line.width, line.contentHeight, line.height]));
+            verify(inside(layer, line), "the whole line stands on the layer");
+        }
+
         // A refused spoken Yes on a physical request says so on the card,
         // where a user who answered by voice sees it: its one muted line.
         function test_a_refused_spoken_yes_shows_on_the_card() {
             const state = root.session({ approval: Object.assign({}, root.held.approval, { pressNeeded: true }) });
             put(state);
-            const note = labelOf("Use the button or shortcut to approve.");
+            const note = labelOf("Answer with the button or the shortcut, not by voice.");
             verify(note.mapToItem(bubble, 0, note.height).y <= answer("Cancel").mapToItem(bubble, 0, 0).y, "the line stands above the answers");
         }
 
@@ -257,7 +295,7 @@ Item {
         // so the card shows them once and offers no More.
         function test_a_tainted_screen_task_shows_its_details_once() {
             const details = "Skydive clicks and types until it is done or you stop it.\nFill in the expense form from the receipts folder.";
-            const text = "Fill in the expense form?\nOpenAI sees this screen while Skydive works.\nJarvis can’t tell if Skydive types in a password field.\n" + details;
+            const text = "Fill in the expense form?\nSkydive, an AI of OpenAI, sees this display (DP-1) and clicks and types on it until it is done or you stop it.\nJarvis can’t tell if Skydive types in a password field.\n" + details;
             put(root.session({ approval: { kind: "held", id: "t", gen: 1, digest: "d", purpose: "action", tool: "screen.task",
                 physical: false, verb: "Start", destructive: false, grantable: false, label: "", details: details, text: text } }));
             compare(findChild(bubble, "requestMore").visible, false, "no More opens the same words again");
@@ -289,7 +327,7 @@ Item {
             const details = "Skydive clicks and types until it is done or you stop it.";
             put(root.session({ approval: { kind: "held", id: "m", gen: 1, digest: "d", purpose: "action", tool: "screen.task",
                 physical: false, verb: "Start", destructive: false, grantable: false, label: "", details: details,
-                text: "Fill in the expense form?\nOpenAI sees this screen while Skydive works.\nJarvis can’t tell if Skydive types in a password field." } }));
+                text: "Fill in the expense form?\nSkydive, an AI of OpenAI, sees this display (DP-1) and clicks and types on it until it is done or you stop it.\nJarvis can’t tell if Skydive types in a password field." } }));
             const more = findChild(bubble, "requestMore");
             verify(shown(more) && more.linked, "More draws as a link");
             compare(String(more.linkColor), String(step.linkColor), "More draws in the link ink");

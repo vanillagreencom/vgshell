@@ -1,13 +1,9 @@
 // Session guidance for the J33 chained engine and J37 duplex delegation.
 // compose(engine, brainClass, language, home, replies, environment) returns { instructions, layers,
-// afterToolResult, overBudget, size, withHome }. Engines are "chained" or "duplex";
+// afterToolResult, overBudget, withHome }. Engines are "chained" or "duplex";
 // classes are "duplex" (the voice model), "text" or "local" (a brain). The
 // local chained consumer appends afterToolResult as instructions after EACH
-// tool result. overBudget holds the causes of the texts over their budget,
-// which the Conversation start text row names. size is { home, start }: home each home
-// layer's { layer, bytes } in layer order, start the bytes of the whole
-// instructions, which the Jarvis page shows as tokens(). home is
-// the user's Jarvis home folder or null: a brain gets the base package's
+// home is the user's Jarvis home folder or null: a brain gets the base package's
 // persona and the home's whole AGENTS.md, the user's instructions, after the
 // shipped layers and the system account's folder locations, then the whole voice rules file an own skill names, which
 // wins over the shipped speech.md, then the index of its skills, the package's and the
@@ -37,13 +33,7 @@ const MAX_LAYER_BYTES = 8192;
 const PERSONA_BUDGET = 3072;
 const AGENTS_BUDGET = 8192;
 const SKILLS_BUDGET = 8192;
-// MEMORY.md's, about 1,000 tokens: a synthetic index of 62 lines and 4,018
-// bytes counted 1,023 tokens under tiktoken 0.14.0's o200k_base encoding
-// (VGS-1256, 2026-10-10).
 const MEMORY_BUDGET = 4096;
-const MEASURED_BYTES = 4018;
-const MEASURED_TOKENS = 1023;
-// The voice rules file's, about 1,000 tokens at the ratio above.
 const VOICE_RULES_BUDGET = 4096;
 // The whole start text's: the shipped layers and the home's together.
 const START_BUDGET = 32768;
@@ -192,15 +182,6 @@ function homeLayers(home) {
     return { layers: out, over };
 }
 
-/**
- * About how many tokens BYTES of start text cost, at the ratio measured
- * above and rounded to ten, since no tokenizer runs here and each model
- * counts its own way: an estimate, never a count.
- */
-function tokens(bytes) {
-    return Math.round(bytes * MEASURED_TOKENS / MEASURED_BYTES / 10) * 10;
-}
-
 /** Compose only the layers assigned to this consumer by the voice contract. */
 function compose(engine, brainClass, language, home = null, replies = null, environment = process.env) {
     if (engine !== "chained" && engine !== "duplex") throw new Error("jarvis: guidance=engine");
@@ -226,14 +207,12 @@ function compose(engine, brainClass, language, home = null, replies = null, envi
         }
     }
     const read = home === null ? { layers: [], over: [] } : homeLayers(home);
-    const homeSize = [];
     for (const [name, text] of read.layers) {
         names.push(name);
         content.push(text);
-        homeSize.push(Object.freeze({ layer: name, bytes: Buffer.byteLength(text) }));
     }
     // The choices are the home's settings, so a consumer with no home text
-    // gets none; the start-text reading names no such layer.
+    // gets none.
     if (home !== null && replies !== null) {
         if (typeof replies.technical !== "string" || typeof replies.style !== "string") throw new Error("jarvis: guidance=replies");
         names.push("home/replies");
@@ -249,9 +228,8 @@ function compose(engine, brainClass, language, home = null, replies = null, envi
     // The same core rule reaches the model again, not a second spelling of it.
     const afterToolResult = engine === "chained" && brainClass === "local" ? content[0] + "\n\n" + content[4] : null;
     return Object.freeze({ instructions, layers: Object.freeze(names), afterToolResult, overBudget: Object.freeze(overBudget),
-        size: Object.freeze({ home: Object.freeze(homeSize), start }),
         /** This consumer's guidance with the text of the home FOLDER as it reads now, and its reply CHOICES or null. */
         withHome: (folder, choices = null) => compose(engine, brainClass, language, folder, choices, environment) });
 }
 
-module.exports = { AGENTS_BUDGET, compose, tokens };
+module.exports = { AGENTS_BUDGET, compose };

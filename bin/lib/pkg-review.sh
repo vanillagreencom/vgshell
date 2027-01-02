@@ -60,29 +60,29 @@ case "$kind" in
     vgs_pkg_review_settings "$1" ;;
   # Review questions retain the caller's plan and log above their blocks.
   offer) # SELECTED PACKAGES
-    vgs_tui_step 'Review AUR packages' >&2
+    vgs_tui_step 'Check AUR packages' >&2
     vgs_tui_text "${2:-Package source information is unavailable.}" >&2
-    vgs_pkg_review_choose 'Review before installation?' --selected "$1" -- Review 'Install without review' ;;
+    vgs_pkg_review_choose 'Should an AI check them first?' --selected "$1" -- Review 'Install without review' ;;
   result)
-    vgs_tui_step 'Review result' >&2
+    vgs_tui_step 'Result of the check' >&2
     vgs_tui_text "$1" >&2 ;;
   # The result opens a block of its own: it may follow the agent's output.
   unavailable)
-    vgs_tui_step 'Review result' >&2
+    vgs_tui_step 'Result of the check' >&2
     vgs_tui_text "$1" >&2
-    vgs_pkg_review_choose 'Continue without a review?' --selected No -- No Yes ;;
+    vgs_pkg_review_choose 'Install the AUR packages without a review?' --selected No -- No Yes ;;
   # A review program's own warnings and errors, or a save that failed.
   messages) # HEADING LINES
     vgs_tui_step "$1" >&2
     vgs_tui_warn "$2" >&2 ;;
   agent-failed) # WHY NO_AGENT SIGN_IN_NOTE SELECTED [OFFER...]
-    vgs_tui_step 'Review result' >&2
+    vgs_tui_step 'Result of the check' >&2
     vgs_tui_warn "$1" >&2
     [[ -z $2 ]] || vgs_tui_warn "$2" >&2
     [[ -z $3 ]] || vgs_tui_text "$3" >&2
     selected="$4"
     shift 4
-    vgs_pkg_review_choose 'Review AUR packages' --selected "$selected" -- "$@" 'Install without review' 'Skip AUR packages' ;;
+    vgs_pkg_review_choose 'Check AUR packages' --selected "$selected" -- "$@" 'Install without review' 'Skip AUR packages' ;;
   # A sign-in can show a code the user pastes, so no log may keep it.
   unrecorded) # COMMAND...
     vgs_tui_unrecorded "$@" ;;
@@ -95,11 +95,11 @@ case "$kind" in
     set -m
     setpriv --pdeathsig TERM -- "$@" ;;
   save-account) # ACCOUNT
-    vgs_pkg_review_choose "Use $1 for later reviews?" --selected No -- No Yes ;;
+    vgs_pkg_review_choose "Use $1 next time too?" --selected No -- No Yes ;;
   flagged) # NAMES CONCERNS
-    vgs_tui_step 'Review result' >&2
+    vgs_tui_step 'Result of the check' >&2
     vgs_tui_warn "$2" >&2
-    vgs_pkg_review_choose 'Install flagged packages?' --selected "Skip $1" -- "Skip $1" 'Install anyway' Stop ;;
+    vgs_pkg_review_choose 'Install flagged packages?' --selected "Skip $1" -- "Skip $1" 'Install anyway' 'Install no AUR packages' ;;
   # A build whose own tests alone failed (PackageReview.classifyInstallFailure):
   # the one retry without them, which the helper also applies to every
   # dependency it builds, or Stop.

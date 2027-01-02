@@ -1378,7 +1378,7 @@ Path(sys.argv[2]).unlink()
                 self.plant_machine(gpu, ram, threads)
                 offers = self.offered()
                 pick = offers["pick"]
-                named = f"{tiers[pick]['name']} local voice, {size(tiers[pick]['downloadBytes'])}"
+                named = f"{tiers[pick]['name']} voice, {size(tiers[pick]['downloadBytes'])}"
                 self.assertTrue(offers["choices"][0]["label"].startswith(f"Auto: {tiers[pick]['name']}, "), label)
                 result = self.run_command("plan")
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -1808,7 +1808,7 @@ Path(sys.argv[2]).unlink()
         """Whether the screen clears after the second consent question and
         before the download step."""
         clear = stdout.find("\x1b[H\x1b[2J")
-        return stdout.find("permission?") < clear < stdout.find("Downloading the model")
+        return stdout.find("permission?") < clear < stdout.find("Downloading what it needs")
 
     def clone_tui_pty(self, source, gum_exit="1", closed=False):
         """Run the setup TUI on a pseudo-terminal; when CLOSED, followed by
@@ -1917,7 +1917,7 @@ Path(sys.argv[2]).unlink()
         proc, pty_fd = self.clone_tui_pty(source)
         try:
             output = self.read_pty_until(proc, pty_fd, "Press any key to close")
-            self.assertIn("Nothing was downloaded or stored.", output)
+            self.assertIn("Nothing was downloaded or saved.", output)
             self.assertIn("Press any key to close", output)
             self.assertIsNone(proc.poll(), "the TUI exited before the user could read the No sentence")
             os.write(pty_fd, b"x")
@@ -1931,7 +1931,7 @@ Path(sys.argv[2]).unlink()
         self.assertEqual([call[0] for call in self.calls() if call[0] == "curl"], [])
         self.assertEqual(self.tree_without_clone_log(), before, "a No writes no model or recording")
 
-        control = source.replace('vgs_tui_cancelled "Nothing was downloaded or stored."', 'printf "Nothing was downloaded or stored.\\n"')
+        control = source.replace('vgs_tui_cancelled "Nothing was downloaded or saved."', 'printf "Nothing was downloaded or saved.\\n"')
         self.assertNotEqual(control, source)
         proc, pty_fd = self.clone_tui_pty(control)
         try:
@@ -1993,8 +1993,8 @@ Path(sys.argv[2]).unlink()
         count = len(row["files"])
         self.assertIn(f"Downloading the model: file 1 of {count}.", output)
         self.assertIn(f"Downloading the model: file {count} of {count}.", output)
-        recording = "Recording now: read the text aloud. Recording stops after 10 seconds."
-        probe = "Testing the cloned voice on this computer."
+        recording = "Recording. Read the text aloud, for 10 seconds."
+        probe = "Testing Own voice on this computer."
         self.assertIn(recording, output)
         self.assertLess(output.index(recording), output.index(probe))
         log = self.state / "clone-voice.log"
@@ -2026,7 +2026,7 @@ Path(sys.argv[2]).unlink()
                         "must-fail control: split did not hide keyed lines")
 
         no_recording_line = source.replace(
-            'vgs_tui_step "Recording now: read the text aloud. Recording stops after $seconds seconds."',
+            'vgs_tui_step "Recording. Read the text aloud, for $seconds seconds."',
             ':')
         self.assertNotEqual(no_recording_line, source)
         result = self.clone_tui_real(no_recording_line)
@@ -2040,7 +2040,7 @@ Path(sys.argv[2]).unlink()
         self.assertEqual(result.returncode, 1)
         self.assertFalse(any(line.startswith("jarvis-setup:") for line in output.splitlines()), output)
         self.assertNotIn("exit code", output)
-        self.assertIn("Removed the cloned voice's downloads and runtime.", output)
+        self.assertIn("Removed the downloads and runtime of Own voice.", output)
         self.assertIn("The details are in", output)
 
         self.config.pop("curl_exit")
@@ -2052,15 +2052,15 @@ Path(sys.argv[2]).unlink()
         result = self.clone_tui_real(source)
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 69)
-        self.assertIn("The cloned voice runs beside the Large local voice model", output)
+        self.assertIn("Own voice runs beside the Large local voice model", output)
         self.assertNotIn("Have you read", output)
-        self.assertNotIn("Downloading the model", output)
+        self.assertNotIn("Downloading what it needs", output)
         late_check = source.replace('python3 -I "$VGS_PLUGIN_DIR/setup-local" clone check', "true")
         self.assertNotEqual(late_check, source)
         result = self.clone_tui_real(late_check)
         late_output = result.stdout + result.stderr
         self.assertIn("Have you read", late_output, "must-fail control: the question was not asked before refusal")
-        self.assertIn("Downloading the model", late_output, "must-fail control: the download heading was not shown before refusal")
+        self.assertIn("Downloading what it needs", late_output, "must-fail control: the download heading was not shown before refusal")
         (self.plugin / "tui/clone-voice.sh").write_text(source)
 
     def test_clone_tui_keeps_state_private_and_control(self):
@@ -2211,7 +2211,7 @@ Path(sys.argv[2]).unlink()
         # clone one its next probe refuses, so any change asks for setup again.
         self.spec["runtimes"]["onnxruntime-gpu"]["versions"].append("1.31.0")
         (self.plugin / "artifacts.json").write_text(json.dumps(self.spec))
-        self.assertEqual(self.clone_status(), {"tone": "warning", "text": "Setup needs verification", "action": "remove",
+        self.assertEqual(self.clone_status(), {"tone": "warning", "text": "Choose Record to check it again", "action": "remove",
                                                "recording": True, "tierReady": True})
 
     def clone_v1_marker(self, memory, local_lock):
@@ -2715,7 +2715,7 @@ esac""", self.root / "bin")
                 self.assertEqual([line.split("\t")[1] for line in options if "\t" in line], ids)
                 self.assertEqual(sum("Recommended" in line for line in options), int(recommended))
                 self.assertIn("free now", options[0])
-                self.assertIn("reserve", options[1])
+                self.assertIn("to spare", options[1])
                 self.assertTrue(all("test requests right" in line for line in options[2:]))
                 self.assertEqual("No model for this card" in options[2], total < 32607)
         for total, free, reason in [(None, 0, "model=no-card"), (8187, 8187, "model=no-fit"), (32607, 1, "model=card-busy")]:
@@ -2731,7 +2731,7 @@ esac""", self.root / "bin")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.server.sent("POST", "/api/pull")[0]["model"], "mid:q4")
         self.assertEqual(self.ready(), self.module.copy_name(self.ROWS[1]))
-        self.assertIn("This model can get a request wrong", result.stdout)
+        self.assertIn("It got some test requests wrong", result.stdout)
         self.card(32607, 100)
         self.refused(self.verb("model_install", self.judge, self.value, self.state, self.data, "mid", "keep")[0], "model=card-busy")
         self.assertEqual(len(self.server.sent("POST", "/v1/chat/completions")), 1)
@@ -2756,7 +2756,7 @@ esac""", self.root / "bin")
         self.module.model_settings = lambda *_: {"active": {"ollama": True, "model": self.BIG},
                                                   "backups": [{"brain": "openai", "ollama": False, "known": True, "text": "OpenAI · GPT", "local": False}]}
         question = self.module.model_removal(self.state, self.BIG, self.vgshell)
-        self.assertIn("OpenAI · GPT in the cloud", question)
+        self.assertIn("OpenAI · GPT, which gets your requests over the internet", question)
         self.assertFalse(self.server.sent("DELETE", "/api/delete"))
 
     def test_plan_refuses_before_the_question(self):
@@ -3314,9 +3314,11 @@ esac""", self.root / "bin")
         result, _ = self.window("setup-model.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         question = (self.root / "questions").read_text().splitlines()[0]
-        self.assertLess(result.stdout.index("Provider and key"), result.stdout.index(question))
-        self.assertLess(result.stdout.index("License: Apache 2.0"), result.stdout.index(question))
-        self.assertLess(result.stdout.index(question), result.stdout.index("Downloading Big"))
+        # The window breaks long lines; the words are read across the breaks.
+        words, question = " ".join(result.stdout.split()), " ".join(question.split())
+        self.assertLess(words.index("Ollama under AI account"), words.index(question))
+        self.assertLess(words.index("License: Apache 2.0"), words.index(question))
+        self.assertLess(words.index(question), words.index("Downloading Big"))
 
     def test_the_setup_log_holds_only_the_last_run(self):
         self.card(32607, 100)

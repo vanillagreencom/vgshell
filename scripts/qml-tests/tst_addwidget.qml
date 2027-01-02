@@ -6,7 +6,7 @@ import qs.Unit
 import "../../shell/plugins/vgs.bar" as BarPlugin
 
 // The Manage widgets chooser over a stub shell: one content row per
-// widget, its one control the row's action, a Switch or an Enable plugin
+// widget, its one control the row's action, a Switch or a Turn on plugin
 // link, on the row's trailing edge. A placed widget's Switch is on and
 // asks the manager to unplace it, an unplaced one's is off and asks to
 // insert it at the clicked point, a widget-only plugin that is off shows
@@ -213,7 +213,7 @@ Item {
             const control = row.control;
             verify(data.link ? control instanceof RowAction : control instanceof Switch, "the row ends in its " + (data.link ? "link" : "switch"));
             verify(control.visible);
-            if (data.link) compare(control.text, "Enable plugin");
+            if (data.link) compare(control.text, "Turn on plugin");
             else compare(control.checked, data.checked, "the switch is on while the widget is on the bar");
             compare(row.secondary, row.modelData.description, "every row keeps its description");
             mouseClick(control);

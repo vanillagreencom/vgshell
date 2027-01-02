@@ -102,7 +102,7 @@ function sleepLine(line) {
 // start.
 function sleepStatus(state, detail) {
     switch (state) {
-    case "off": return { tone: "info", text: "Off: the screen is not locked before sleep" };
+    case "off": return { tone: "info", text: "The screen stays unlocked when the computer sleeps" };
     case "missing": return { tone: "warning", text: "Tools to lock before sleep are missing. Install them in Needs attention." };
     case "held": return { tone: "ok", text: "The screen locks before sleep" };
     // The chip holds a short reading; the wait goes in the line under it.

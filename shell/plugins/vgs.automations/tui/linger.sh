@@ -45,6 +45,7 @@ if [[ $state == yes ]]; then
   exit 0
 fi
 vgs_tui_step "Automations run only while you are logged in."
+vgs_tui_text "Other background services of $user then also keep running after you log out."
 if ! vgs_tui_confirm "Allow automations to run while $user is logged out?"; then
   vgs_tui_step "Automations still run only while you are logged in."
   exit 0

@@ -57,7 +57,7 @@ FocusScope {
                 width: layout.contentWidth
                 spacing: Theme.stack.row
                 Label { visible: text !== ""; width: parent.width; role: "hint"; text: root.problem; wrapMode: Text.WordWrap }
-                Button { visible: root.btopPresent; width: parent.width; text: "See all"; iconName: "external-link"; variant: "tertiary"; onClicked: root.seeAll() }
+                Button { visible: root.btopPresent; width: parent.width; text: "See all processes"; iconName: "external-link"; variant: "tertiary"; onClicked: root.seeAll() }
             }
         ]
         Spinner {
@@ -94,7 +94,7 @@ FocusScope {
                 reading: root.gpu && root.gpu.state === "asleep" ? "Asleep" : root.percent(root.gpu ? root.gpu.use : null)
                 value: root.gpu && root.gpu.state !== "asleep" ? root.gpu.use : null
                 description: root.gpu ? root.gpu.name + (root.gpu.state === "unsupported" ? " · Use not available" : "") : ""
-                details: root.gpu && root.gpu.state === "asleep" ? ["The graphics card is asleep."] : ["VRAM " + root.gb(root.gpu ? root.gpu.vramUsed : null) + " of " + root.gb(root.gpu ? root.gpu.vramTotal : null), "Temperature " + root.degrees(root.gpu ? root.gpu.temperature : null)]
+                details: root.gpu && root.gpu.state === "asleep" ? ["VGS does not wake it to read it."] : ["VRAM " + root.gb(root.gpu ? root.gpu.vramUsed : null) + " of " + root.gb(root.gpu ? root.gpu.vramTotal : null), "Temperature " + root.degrees(root.gpu ? root.gpu.temperature : null)]
             }
         }
     }

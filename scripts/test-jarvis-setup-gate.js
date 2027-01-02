@@ -54,6 +54,92 @@ const SERVICE_IMPORTS = { StatusPublication: load(path.join(__dirname, "..", "sh
 // readyTier).
 const TIER_IDLE = Object.freeze({ pickSize: "", wantedTier: "", readyTier: null });
 
+// A saved line's Settings row, as the core's own judge takes it: its act is
+// the name over the rest, who receives it or where, so no word is lost and a
+// narrow window cuts no receiver off. The act ends before the first path,
+// and a path's own words never end it.
+{
+    // The service's own publication of GRANTS, as the status store holds it.
+    const source = fs.readFileSync(path.join(__dirname, "..", "shell", "plugins", "vgs.jarvis", "Service.qml"), "utf8");
+    const publication = source.match(/^    function publishGrants\(\) \{\n[\s\S]*?^    \}/m);
+    assert.ok(publication, "the service publishes the saved lines");
+    const service = (name, scope, ...args) => {
+        const found = source.match(new RegExp("^    function " + name + "\\([^)]*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
+        assert.ok(found, name);
+        return vm.runInNewContext("(" + found[0] + ")", { Protocol: protocol, console, notice: message => assert.fail("no notice: " + message.title), ...scope })(...args);
+    };
+    const published = grants => {
+        let held = null;
+        const status = { set: (key, rows) => { held = JSON.parse(JSON.stringify([key, rows])); return "ok"; }, isOk: reply => reply === "ok" };
+        vm.runInNewContext("(" + publication[0] + ")()", { Protocol: protocol, StatusPublication: SERVICE_IMPORTS.StatusPublication,
+            shell: { settings: { alwaysAllow: grants }, status } });
+        assert.equal(held[0], "alwaysAllow");
+        return held[1];
+    };
+    const grant = "shell.line:exec:/home/user/project";
+    const entry = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "shell", "plugins", "vgs.jarvis", "manifest.json"), "utf8")).status.alwaysAllow;
+    const folder = "/home/user/Work in progress/";
+    const deep = folder + "a".repeat(200 - "Write any text to ".length - folder.length);
+    for (const [line, label, secondary] of [
+        ["Send clipboard text to OpenAI and ElevenLabs", "Send clipboard text", "To OpenAI and ElevenLabs"],
+        ["Close any window", "Close any window"],
+        ["a".repeat(60), "a".repeat(60)],
+        ["Send Jarvis answers and coding agent messages to GitHub Copilot and ElevenLabs", "Send Jarvis answers and coding agent messages", "To GitHub Copilot and ElevenLabs"],
+        ["Send any request to your main computer, workstation:/home/user/Jarvis", "Send any request", "To your main computer, workstation:/home/user/Jarvis"],
+        ["Run any command without protection in " + folder + "the old files", "Run any command without protection", "In " + folder + "the old files"],
+        ["Start any Claude Code task with account work in " + folder + "x", "Start any Claude Code task with account work", "In " + folder + "x"],
+        ["Write any text to " + deep, "Write any text", "To " + deep],
+        ["Create a folder at " + folder + "at the office: new", "Create a folder", "At " + folder + "at the office: new"],
+        ["Delete " + folder + "one file to remove: today.txt", "Delete", folder + "one file to remove: today.txt"],
+        ["Move a file, from and to: " + folder + "a → " + folder + "b", "Move a file, from and to", folder + "a → " + folder + "b"],
+        ["Delete, move and write any text to files: /home/user/a; /home/user/b; /home/user/c", "Delete, move and write any text to files", "/home/user/a; /home/user/b; /home/user/c"],
+        ["Click and type anything in org.example.Editor.with.a.very.long.name.indeed", "Click and type anything", "In org.example.Editor.with.a.very.long.name.indeed"],
+        // A hand-edited line: its words part where the name is full, one
+        // word alone parts between two characters, and no part is empty.
+        ["Words ".repeat(20).trim(), "Words ".repeat(10).trim(), "Words ".repeat(10).trim()],
+        ["a".repeat(59) + "\u{1F600}" + "b".repeat(20), "a".repeat(59), "\u{1F600}" + "b".repeat(20)],
+        ["a".repeat(60) + " ", "a".repeat(60), " "]
+    ]) {
+        const rows = published([{ grant, label: line }]);
+        assert.deepEqual(rows, [{ id: grant, label, ...(secondary === undefined ? {} : { secondary, namedBySecondary: true }), actions: ["remove"] }], line);
+        assert.equal(judge.statusRowFits(rows[0]), true, "the core takes the row: " + line);
+        const drawn = settings.rowsView({ ...entry, action: null, report: "reported", value: judge.statusRowValue(entry, rows) }, jarvisOn).rows[0];
+        assert.deepEqual([drawn.text, drawn.detail], [label, secondary ?? ""], "Settings draws the act over the rest");
+        const words = text => text.replace(/[: ]/g, "").toLowerCase();
+        assert.equal(words(drawn.remove.name), words("Remove " + line), "Remove names the whole line");
+    }
+    // A line past 200 units, which only a hand-edited file holds: its row
+    // stays in Settings with its Remove, its middle cut and its end readable,
+    // and says that Jarvis asks, since the daemon never hears its key.
+    // It follows the lines in force, so it hides none of them.
+    const long = { grant: "shell.line:exec:cwd=/home/user/deep", label: "Run any command in /home/user/" + "nested/".repeat(40) + "\u{1F600}".repeat(60) + "/Invoices" };
+    const short = { grant, label: "Run any command in /home/user/project" };
+    const both = published([long, short]);
+    assert.deepEqual(both.map(row => [row.id, row.label, row.state]), [[grant, "Run any command", undefined],
+        [long.grant, "Run any command", { tone: "warning", text: "Jarvis asks before each new request" }]], "the long line has a row");
+    assert.ok(both.every(row => judge.statusRowFits(row)), "the core takes both rows");
+    const rest = both[1].secondary;
+    assert.ok(rest.startsWith("In /home/user/nested/") && rest.endsWith("\u{1F600}/Invoices") && rest.includes("…") && rest.isWellFormed()
+        && (both[1].label + " " + rest).length <= 200, rest);
+    const cutRow = settings.rowsView({ ...entry, action: null, report: "reported", value: judge.statusRowValue(entry, both) }, jarvisOn).rows[1];
+    assert.equal(cutRow.remove.name, "Remove Run any command i" + rest.slice(1));
+    assert.deepEqual(Array.from(protocol.grantList([long, short]), item => item.grant), [grant], "the daemon hears the short line's key alone");
+    assert.equal(published(Array.from({ length: 64 }, (_, i) => ({ grant: "g" + i, label: "L" + i })).concat([long])).some(row => row.id === long.grant), false,
+        "a full list shows every line in force");
+    // Another row's Remove, and a new permission, keep the long line as the
+    // file has it; its own Remove takes it out, and a Yes to the same request
+    // takes its place.
+    const write = (name, ...args) => {
+        let value = null;
+        service(name, { shell: { settings: { alwaysAllow: [long, short] }, configure: { set: (_key, next) => { value = JSON.parse(JSON.stringify(next)); return "ok"; } } } }, ...args);
+        return value;
+    };
+    assert.deepEqual(write("removeGrant", grant), [long]);
+    assert.deepEqual(write("removeGrant", long.grant), [short]);
+    assert.deepEqual(write("saveGrant", { grant: "application:a", label: "Type any text in a" }), [short, long, { grant: "application:a", label: "Type any text in a" }]);
+    assert.deepEqual(write("saveGrant", { grant: long.grant, label: "Run any command in /home/user/deep" }), [short, { grant: long.grant, label: "Run any command in /home/user/deep" }]);
+}
+
 function changedManifest(source, change) {
     const raw = JSON.parse(source);
     const before = JSON.stringify(raw);
@@ -220,7 +306,7 @@ function verifyLocalModel(gate) {
         ["removing", { tone: "info", text: "Removing the local model" }, {}, null, null],
         ["busy", { tone: "info", text: "The graphics card is busy. Close a game or another AI app and try again.", action: "setup" }, {}, "setup-model", null],
         ["failed", { tone: "warning", text: "Jarvis could not read the models in Ollama", action: "setup" }, {}, "setup-model", null],
-        ["stopped", { tone: "warning", text: "Bonsai 2 27B is downloaded but still needs a test", action: "setup", aside: true }, {}, "setup-model", "remove-model"],
+        ["stopped", { tone: "warning", text: "Bonsai 2 27B is downloaded, but not tested yet", action: "setup", aside: true }, {}, "setup-model", "remove-model"],
         ["selected", ready, selected, "setup-model", "remove-model"],
         ["another choice", ready, { brain: "other", model }, "setup-model", "remove-model"],
         ["another model", ready, { brain: ollama, model: "other" }, "setup-model", "remove-model"],
@@ -265,22 +351,22 @@ function verifyLocalModelCompletion(gate) {
 }
 
 // An extra the user may add is a step on Settings, never a fact on Details:
-// the installs and Instructions. Providers and keys, and Apps and local
-// models, are lists of their own on Settings, with Add API key and Find
-// apps and local models under them.
+// the installs and Instructions. Accounts and keys, and AI apps and models on
+// this computer, are lists of their own on Settings, with Add API key and
+// Find more under them.
 {
     const lists = judge.statusRows(manifest, { providerKeys: [], apps: [] });
     assert.deepEqual(Array.from(settings.rowsEntries(lists, "Settings").filter(entry => ["providerKeys", "apps"].includes(entry.key)), entry => [entry.key, entry.label, entry.action.label]),
-        [["providerKeys", "Providers and keys", "Add API key"], ["apps", "Apps and local models", "Find apps and local models"]], "the key and app lists stand on Settings");
+        [["providerKeys", "Accounts and keys", "Add API key"], ["apps", "AI apps and models on this computer", "Find more"]], "the key and app lists stand on Settings");
     assert.deepEqual(Array.from(settings.rowsEntries(lists, "Details"), entry => entry.key).filter(key => ["providerKeys", "apps"].includes(key)), [],
         "neither list is a Details reading");
     const OPTIONAL = [
         ["instructions", "Edit"],
-        ["input", "Check input"],
+        ["input", "Check"],
         ["browser", "Set up browser"],
         ["setupFleet", "Set up"]
     ];
-    const values = Object.fromEntries(OPTIONAL.map(([key]) => [key, { tone: "warning", text: "To do", action: true }]));
+    const values = Object.fromEntries(OPTIONAL.map(([key]) => [key, { tone: "warning", text: "Not set up", action: true }]));
     // The Agent fleet row names one of its declared routes (fleetRoute).
     values.setupFleet.action = "setup";
     values.setupVoice = { tone: "ok", text: "Ready", action: "check" };
@@ -326,7 +412,7 @@ function verifyPlacement(gate, manifest) {
     assert.equal(manifest.status.localRuntime.action === undefined && manifest.status.localRuntime.actions === undefined, true,
         "the Local voice reading declares no action");
     const values = { setup: { tone: "warning", text: "Not ready", hint: "Complete AI model" },
-        setupVoice: { tone: "warning", text: "To do", action: "setup" },
+        setupVoice: { tone: "warning", text: "Not set up", action: "setup" },
         localRuntime: plain(gate.localVoiceStep({ tone: "warning", text: "Not set up", action: true }, "local", { tone: "ok", text: "Done" })) };
     const status = judge.statusRows(manifest, values);
     assert.equal(status.some(row => row.key === "setup"), false, "the setup summary draws on no tab");
@@ -334,8 +420,8 @@ function verifyPlacement(gate, manifest) {
     const opening = setup.concat(detailActionRows(status)).filter(item => item.button !== null && item.button.name === "setup-local");
     assert.deepEqual(opening.map(item => String(item.key)), ["setupVoice"], "Set up local voice opens from the Voice step alone");
 }
-const ABSENT = { tone: "warning", text: "Browser needs setup", action: true };
-const READY = { tone: "ok", text: "Private browser ready", action: false };
+const ABSENT = { tone: "warning", text: "Not set up", action: true };
+const READY = { tone: "ok", text: "Ready", action: false };
 const INPUT_ABSENT = { tone: "warning", text: "Input tools unavailable", action: true };
 const INPUT_READY = { tone: "ok", text: "Keys ready; pointer ready", action: true };
 const LOCAL_ABSENT = { tone: "warning", text: "Not set up", action: true };
@@ -372,12 +458,12 @@ const FAILED_STARTS = [
     ["wire defect", "jarvis: protocol=identity"]];
 const LOCAL_VOICE_TASK = {
     voice: [
-        ["To do: not set up", { kind: "answered", causes: ["speech=local-not-set-up"] }],
+        ["not set up", { kind: "answered", causes: ["speech=local-not-set-up"] }],
         ["checking", { kind: "checking" }],
         ["stopped", { kind: "stopped" }],
         ["a failed start", { kind: "problem", cause: "jarvis: hello=timeout" }],
         ["done", { kind: "answered", causes: [] }],
-        ["To do: did not start", { kind: "answered", causes: ["speech=local-not-ready"] }],
+        ["did not start", { kind: "answered", causes: ["speech=local-not-ready"] }],
         ["timed out", { kind: "answered", causes: ["speech=local-ready-timeout"] }],
         ["loading", { kind: "answered", causes: ["speech=local-loading"] }],
         ["not enough memory", { kind: "answered", causes: ["speech=local-memory-insufficient"] }],
@@ -388,7 +474,7 @@ const LOCAL_VOICE_TASK = {
         ["not set up", LOCAL_ABSENT],
         ["setting up", { tone: "info", text: "Setting up", action: false }],
         ["ready", LOCAL_READY],
-        ["needs verification", { tone: "warning", text: "Setup needs verification", action: true }],
+        ["needs verification", { tone: "warning", text: "Choose Set up to check it again", action: true }],
         ["check failed", "failed"],
         ["check unreadable", "unreadable"],
         ["check timed out", "timeout"]
@@ -508,7 +594,7 @@ function verifyClonedVoice(gate, judged) {
         assert.equal(needsUser([row]), false, label + ": the row alone opens no Setup needed");
         assert.equal(settings.detailEntries([row], jarvisOn).length, 0, label + ": no fact on Details");
         const steps = stepRows(judge.statusRows(judged,
-            { setupVoice: { tone: "warning", text: "To do", action: "setup" }, clonedVoiceSetup: value })).filter(item => item.key === "clonedVoiceSetup");
+            { setupVoice: { tone: "warning", text: "Not set up", action: "setup" }, clonedVoiceSetup: value })).filter(item => item.key === "clonedVoiceSetup");
         assert.equal(steps.length, 1, label + ": one extra on Settings");
         assert.equal(steps[0].entry.setup, "optional", label + ": the step never waits on the user");
         assert.equal(steps[0].button === null ? null : String(steps[0].button.name), tui, label + ": the step offers its action");
@@ -526,8 +612,9 @@ function verifyClonedVoice(gate, judged) {
     assert.notEqual(gate.CLONE_READY_HINT, judged.status.clonedVoiceSetup.hint, "the done hint is not the declared setup instruction");
     assert.equal(oneSentence(gate.CLONE_READY_HINT), true, "the ready hint is one sentence");
     assert.equal(oneSentence(judged.status.clonedVoiceSetup.hint), true, "the declared setup hint is one sentence");
-    for (const [reason, field] of [["provider", "voiceProvider"], ["tier", "localTier"], ["notReady", "localTier"]])
+    for (const [reason, field] of [["provider", "voiceProvider"], ["tier", "localTier"]])
         assert.deepEqual(settingLinks(gate.CLONE_WITHHELD[reason].hint), [field], "a withheld cloned voice links the setting it needs: " + reason);
+    assert.equal(gate.CLONE_WITHHELD.notReady.aside, true, "a Large voice still to set up offers its setup beside the row");
     assert.equal(judged.tui["clone-voice"].requires.includes("pw-record"), true, "the setup TUI needs its recorder");
 }
 
@@ -1269,15 +1356,14 @@ function verifyVoice(gate, serviceSource, accountsSource) {
         // The API key field: no hint and no link (the hint rule); its list
         // ends with Add API key, which the plugin answers by opening the
         // key editor for the chosen cloud voice (KeyEditor.openVoice), no
-        // terminal. Its help sits behind the info button. No status row
-        // repeats the key or the preview.
+        // terminal. No status row repeats the key or the preview.
         const field = manifest.schema.voiceAccount;
         assert.deepEqual([field.label, field.description, field.link, field.addChoice === undefined ? null : plain(field.addChoice)], ["API key", undefined, undefined, { label: "Add API key", handler: true }],
             "the API key field has no hint or link and ends with Add API key");
         assert.deepEqual(plain(judge.addChoiceRequest(manifest, "vgs.jarvis", true, "voiceAccount")),
             { ok: true, kind: "handler", key: "voiceAccount", action: "add", row: "" }, "Add API key is the plugin's own press");
-        assert.deepEqual([field, manifest.schema.voice, manifest.schema.voiceProvider].map(entry => typeof entry.info === "string" && entry.info !== ""),
-            [true, true, true], "each voice entry keeps its longer help behind the info button");
+        assert.deepEqual([manifest.schema.voice, manifest.schema.voiceProvider].map(entry => typeof entry.info === "string" && entry.info !== ""),
+            [true, true], "each voice entry keeps its longer help behind the info button");
         assert.equal(manifest.schema.voice.preview, true, "the Voice list plays each voice");
         assert.deepEqual(["voiceKey", "voicePreview"].filter(key => Object.prototype.hasOwnProperty.call(manifest.status, key)), [],
             "no status row repeats the key or the preview");
@@ -1337,7 +1423,7 @@ function verifyReadiness(gate) {
     }
     const lines = BRAIN_CAUSES.map(cause => plain(readiness(gate, { kind: "answered", causes: [cause] })).setupModel.hint);
     const localNotReady = plain(readiness(gate, { kind: "answered", causes: ["speech=local-not-ready"] })).setupVoice;
-    assert.equal(localNotReady.hint, "Set up the local voice again", "local voice setup-broken words");
+    assert.equal(localNotReady.hint, "Set up the voice again", "local voice setup-broken words");
     const localReadyTimeout = plain(readiness(gate, { kind: "answered", causes: ["speech=local-ready-timeout"] })).setupVoice;
     assert.equal(gate.voiceCheck(localReadyTimeout, { kind: "ready" }).action, "setup", "local voice startup refusal keeps its setup action");
     const probeTimeout = plain(readiness(gate, { kind: "answered", causes: ["setup=probe-timeout"] }));
@@ -1411,9 +1497,8 @@ function verifyReadiness(gate) {
         assert.deepEqual([stopped[key].tone === checking[key].tone, stopped[key].action], [false, DONE_ACTION[key]], "stopped: " + key);
     assert.throws(() => readiness(gate, { kind: "answered", causes: ["voice=missing"] }), /^Error: jarvis-setup: cause=voice=missing/);
     const manifest = judge.validateManifest(JSON.parse(fs.readFileSync(path.join(path.dirname(file), "manifest.json"), "utf8")), path.dirname(file)).manifest;
-    const piFloor = manifest.requirements.find(row => row.name === "pi").floor;
     const piHint = readiness(gate, { kind: "answered", causes: ["brain=pi-update"] }).setupModel.hint;
-    assert.equal(piHint.includes(piFloor), true, "Pi recovery names the required version");
+    assert.equal(pageReference.parse(piHint).tab, "Settings/tool:pi", "Pi recovery links the row that updates Pi");
     // The Local voice row offers no action: it is a state of the
     // Voice step while that step offers Set up local voice, else keeps its
     // reading's tone under a voice that hears the user on this computer and
@@ -1438,7 +1523,7 @@ function verifyReadiness(gate) {
     }
     // The Local voice row links no field the page withholds under the voice
     // the user chose: under a voice that hears elsewhere Local voice model is
-    // withheld, so the row's hint links Voice provider instead.
+    // withheld, so the row's hint links Voice service instead.
     for (const option of manifest.schema.voiceProvider.options)
         for (const value of [LOCAL_ABSENT, LOCAL_READY]) {
             const settingsNow = { ...plain(manifest.settings), voiceProvider: option.value };
@@ -1446,7 +1531,7 @@ function verifyReadiness(gate) {
             const withheld = judge.withheldFields(manifest, values, settingsNow);
             const row = judge.statusRows(manifest, values).find(entry => entry.key === "localRuntime");
             const linked = pageReference.references(row.hint).links.map(link => link.tab.split("/")[1]).filter(key => key !== undefined);
-            assert.ok(linked.length > 0, option.value + " " + value.text + ": the Local voice row links a field");
+            assert.equal(linked.length > 0, !gate.hearsLocally(option.value), option.value + " " + value.text + ": the Local voice row links a field only to say why it is not used");
             assert.deepEqual(plain(linked.filter(key => withheld.includes(key))), [], option.value + " " + value.text + ": the Local voice row links no withheld field");
         }
     // Beside a Voice step that offers Set up local voice, a Local voice
@@ -1455,7 +1540,7 @@ function verifyReadiness(gate) {
     // says why, takes none: [label, the reading, the row's line count].
     for (const [label, value, lines] of [
         ["not set up", LOCAL_ABSENT, 1],
-        ["needs verification", { tone: "warning", text: "Setup needs verification", action: true }, 1],
+        ["needs verification", { tone: "warning", text: "Choose Set up to check it again", action: true }, 1],
         ["setting up", { tone: "info", text: "Setting up", action: false }, 0],
         ["check failed", gate.checkFailure("failed", manifest.status.localRuntime), 0],
         ["check timed out", gate.checkFailure("timeout", manifest.status.localRuntime), 0]]) {
@@ -1681,23 +1766,23 @@ function verifySatellite(gate, sessionSource) {
         ["no reading yet", null, { tone: "info", text: "Checking", action: false }, "none"],
         ["Jarvis main", { kind: "main" }, { tone: "ok", text: "This computer", action: true }, "main-host"],
         ["no home yet", unavailable("no-home"), { tone: "ok", text: "This computer", action: true,
-            hint: "Until a Jarvis home is set up here, this computer counts as Jarvis main" }, "main-host"],
+            hint: "Nothing is set up here yet, so this is the main computer" }, "main-host"],
         ["a folder Setup has yet to set up", unavailable("not-set-up"), { tone: "ok", text: "This computer", action: true,
-            hint: "Until a Jarvis home is set up here, this computer counts as Jarvis main" }, "main-host"],
+            hint: "Nothing is set up here yet, so this is the main computer" }, "main-host"],
         ["an unread package", unavailable("package-unread"), { tone: "warning", text: "Cannot read", action: true,
             hint: "The Jarvis package in your home folder did not say which computer runs Jarvis. Change reads it again." }, "main-host"],
         ["an older package", unavailable("package-old"), { tone: "ok", text: "This computer",
-            hint: "The Jarvis package in your home folder is too old to keep another computer's name. Update it on the Jarvis package step." }, "none"],
+            hint: "Jarvis is too old in this folder. [Update it](page:vgs.jarvis/Settings/setupPackage)." }, "none"],
         ["a home missing its session program", unavailable("package"), { tone: "ok", text: "This computer",
             hint: "The Jarvis package in your home folder has no session program. Repair it on the Home folder step." }, "none"],
-        ["reachable", satellite({}), { tone: "ok", text: "jarvis: reachable · checked " + clock, action: true }, "main-host"],
-        ["not reachable", satellite({ reachable: false, cause: "main-unreachable" }), { tone: "ok", text: "jarvis: not reachable · checked " + clock,
-            action: true, hint: "Requests wait on this computer until jarvis answers" }, "main-host"],
+        ["reachable", satellite({}), { tone: "ok", text: "jarvis: answers · checked " + clock, action: true }, "main-host"],
+        ["not reachable", satellite({ reachable: false, cause: "main-unreachable" }), { tone: "ok", text: "jarvis: does not answer · checked " + clock,
+            action: true, hint: "Requests wait here until jarvis answers" }, "main-host"],
         ["never checked", satellite({ reachable: null, checkedAt: null }), { tone: "ok", text: "jarvis: not checked yet", action: true }, "main-host"],
         ["unparsed name", satellite({ reachable: null, cause: "setting-invalid", checkedAt: null }), { tone: "warning", text: "Cannot read the main computer's name",
             action: true, hint: "The Jarvis package in your home folder holds a name it cannot read" }, "main-host"]]) {
         const value = plain(gate.jarvisMain(reach));
-        assert.deepEqual(value, want, label + ": the Jarvis main row");
+        assert.deepEqual(value, want, label + ": the Main computer row");
         assert.equal(judge.statusWrite(manifest, {}, "jarvisMain", value).ok, true, label + ": the judge accepts the row");
         const request = plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { jarvisMain: value }, "jarvisMain"));
         assert.equal(request.ok ? request.name : "none", change, label + ": the row's action");
@@ -1709,7 +1794,7 @@ function verifySatellite(gate, sessionSource) {
     const doneStep = { tone: "ok", text: "Done", action: false };
     const satelliteValues = { setupHome: doneStep, setupModel: doneStep, setupVoice: doneStep, jarvisMain: gate.jarvisMain(satellite({})),
         sessionStart: gate.sessionStart(true, { kind: "answer", state: "stopped", reason: "never-started", detail: "", names: null }, "satellite") };
-    for (const key of ["clonedVoiceSetup", "instructions", "browser", "screenSetup", "input", "setupFleet", "setupPackage", "startText"]) satelliteValues[key] = { hidden: true };
+    for (const key of ["clonedVoiceSetup", "instructions", "browser", "screenSetup", "input", "setupFleet", "setupPackage"]) satelliteValues[key] = { hidden: true };
     assert.deepEqual(plain(setupState.setupProblems(judge.statusRows(manifest, plain(satelliteValues)), [], jarvisOn)), [], "on a satellite whose steps are done, no row needs attention");
     const stepKeys = Object.keys(manifest.status).filter(key => manifest.status[key].setup !== undefined);
     assert.equal(stepKeys[0], "jarvisMain", "the role is the manifest's first setup step");
@@ -1909,9 +1994,9 @@ const ELEVEN_KEY_STORED = [{ value: "eleven-1", label: "ElevenLabs / personal", 
 const ELEVEN_ROWS = [
     ["another voice", { provider: "local", keys: ELEVEN_KEY_STORED, account: "eleven-1", answer: { kind: "answered", causes: [] }, voices: 3 }, "hidden"],
     ["no key chosen", { provider: "elevenlabs", keys: [], account: "", answer: { kind: "answered", causes: ["speech=live-account-unselected"] }, voices: 0 }, ["info", "No key chosen"]],
-    ["a chosen key no longer stored", { provider: "elevenlabs", keys: [], account: "eleven-1", answer: { kind: "answered", causes: ["speech=live-key-required"] }, voices: 0 }, ["info", "Key not stored"]],
-    ["the voices being read", { provider: "elevenlabs", keys: ELEVEN_KEY_STORED, account: "eleven-1", answer: { kind: "answered", causes: ["speech=elevenlabs-voices-reading"] }, voices: 0 }, ["info", "Reading voices"]],
-    ["before the daemon answers", { provider: "elevenlabs", keys: undefined, account: "eleven-1", answer: { kind: "checking" }, voices: 0 }, ["info", "Reading voices"]],
+    ["a chosen key no longer stored", { provider: "elevenlabs", keys: [], account: "eleven-1", answer: { kind: "answered", causes: ["speech=live-key-required"] }, voices: 0 }, ["info", "Key not saved"]],
+    ["the voices being read", { provider: "elevenlabs", keys: ELEVEN_KEY_STORED, account: "eleven-1", answer: { kind: "answered", causes: ["speech=elevenlabs-voices-reading"] }, voices: 0 }, ["info", "Loading voices"]],
+    ["before the daemon answers", { provider: "elevenlabs", keys: undefined, account: "eleven-1", answer: { kind: "checking" }, voices: 0 }, ["info", "Loading voices"]],
     ["a failed read", { provider: "elevenlabs", keys: ELEVEN_KEY_STORED, account: "eleven-1", answer: { kind: "answered", causes: ["speech=elevenlabs-voice"] }, voices: 0 }, ["warning", "Could not read voices"]],
     ["another cause holding the Voice step", { provider: "elevenlabs", keys: ELEVEN_KEY_STORED, account: "eleven-1", answer: { kind: "answered", causes: ["speech=local-not-set-up"] }, voices: 0 }, ["info", "Waiting for setup"]],
     ["voices listed", { provider: "elevenlabs", keys: ELEVEN_KEY_STORED, account: "eleven-1", answer: { kind: "answered", causes: [] }, voices: 12 }, ["ok", "12 voices"]],
@@ -1937,7 +2022,7 @@ function verifyElevenLabsRow(gate, serviceSource) {
         assert.deepEqual([row.tone, values.elevenLabs.text, row.action], [{ info: "info", ok: "success", warning: "warning" }[want[0]], want[1], null],
             label + ": the ElevenLabs voices row");
         assert.equal(new URL(row.link.url).hostname, "elevenlabs.io", label + ": the ElevenLabs voices row links ElevenLabs");
-        assert.equal(row.hint.includes(row.link.text), ["No key chosen", "Key not stored", "Could not read voices"].includes(want[1]),
+        assert.equal(row.hint.includes(row.link.text), ["No key chosen", "Key not saved", "Could not read voices"].includes(want[1]),
             label + ": the ElevenLabs voices row draws its link only where the user needs the key page");
         assert.equal(oneSentence(row.hint), true, label + ": the ElevenLabs voices row's hint is one sentence");
         assert.equal(facts.account !== "" && facts.keys?.length !== 0 && /Get a key/.test(row.hint), false,
@@ -1950,15 +2035,14 @@ function verifyElevenLabsRow(gate, serviceSource) {
         "the ElevenLabs voices row: a failed read uses the Voice step's hint");
 }
 
-// The voiceRoute row the service publishes from the chosen Voice
-// provider: each provider its own sentence, naming it, drawn as a fact on
-// Details.
+// The voiceRoute row the service publishes from the chosen Voice service:
+// each one its name and its own sentence, drawn as a fact on Details.
 function verifyVoiceRoute(gate, serviceSource) {
     const sentences = new Set();
     for (const option of manifest.schema.voiceProvider.options) {
         const values = {};
         const shell = { manifest, settings: { voiceProvider: option.value }, status: { isOk: judge.statusReplyOk, set: (key, value) => {
-            assert.equal(judge.statusWrite(manifest, values, key, value).ok, true, option.value + ": the Voice provider hint is accepted");
+            assert.equal(judge.statusWrite(manifest, values, key, value).ok, true, option.value + ": the Voice service hint is accepted");
             values[key] = value;
             return "ok";
         } } };
@@ -1966,10 +2050,10 @@ function verifyVoiceRoute(gate, serviceSource) {
         const status = judge.statusRows(manifest, values);
         assert.equal(settings.detailEntries(status, jarvisOn).some(entry => entry.key === "voiceRoute"), true, option.value + ": Details draws the route");
         const hint = status.find(entry => entry.key === "voiceRoute").hint;
-        assert.equal(hint.includes(option.label), true, option.value + ": the Voice provider hint names " + option.label);
+        assert.equal(values.voiceRoute.text, option.label, option.value + ": the Voice service row names " + option.label);
         sentences.add(hint);
     }
-    assert.equal(sentences.size, manifest.schema.voiceProvider.options.length, "the Voice provider hint: one sentence per provider");
+    assert.equal(sentences.size, manifest.schema.voiceProvider.options.length, "the Voice service hint: one sentence per service");
 }
 
 function verifyEchoCancellation(gate, serviceSource) {
@@ -2181,12 +2265,12 @@ function verifyHintStops(gate) {
         { kind: "done", result: "silent" }, { kind: "done", result: "not-heard" }, { kind: "ready" }])
         take("voiceCheck " + JSON.stringify(check), gate.voiceCheck(gate.DONE, check));
     for (const [, cause] of START_CAUSES) for (const retrying of [true, false]) take("startStatus " + cause, gate.startStatus(cause, retrying));
-    take("modelStep signed out", gate.modelStep({ tone: "warning", text: "To do", action: "key" }, [], { kind: "signed-out" }));
+    take("modelStep signed out", gate.modelStep({ tone: "warning", text: "Not set up", action: "key" }, [], { kind: "signed-out" }));
     for (const [label, answer, provider, [selected, ready]] of CLONED) take("clonedVoiceStep " + label, gate.clonedVoiceStep(answer, provider, selected, ready));
     for (const provider of ["realtime", "gemini", "elevenlabs"])
         for (const cause of ["speech=live-key-required", "speech=live-account-unselected", "speech=live-key-refused"])
             for (const keys of [0, 1])
-                take("voiceStep " + [provider, cause, keys].join(" "), gate.voiceStep({ tone: "warning", text: "To do", action: "key" },
+                take("voiceStep " + [provider, cause, keys].join(" "), gate.voiceStep({ tone: "warning", text: "Not set up", action: "key" },
                     { provider, voice: cloudVoice(provider), causes: [cause], talk: gate.talkHint(true, "Super+J"), keys, size: "", failure: null }));
     for (const [label, facts] of ELEVEN_ROWS) take("elevenLabsStep " + label, gate.elevenLabsStep(facts));
     for (const option of manifest.schema.voiceProvider.options) take("voiceRoute " + option.value, gate.voiceRoute(option.value, cloudVoice(option.value)));
@@ -2224,30 +2308,32 @@ function verifyHintStops(gate) {
 // beside other steps' causes too. The Instructions row the shipped service
 // publishes shows the whole AGENTS.md, with a line while it is over its
 // budget.
-const OVER_BUDGET_FILES = { "guidance=persona-over-budget": "/.agents/skills/jarvis/persona.md", "guidance=agents-over-budget": "/AGENTS.md",
-    "guidance=voice-rules-over-budget": "/skills/", "guidance=skills-over-budget": "/skills/", "guidance=memory-over-budget": "/memory/MEMORY.md",
-    "guidance=start-over-budget": "/" };
+const OVER_BUDGET_FILES = {
+    "guidance=persona-over-budget": ["persona.md", "3,072"],
+    "guidance=agents-over-budget": null,
+    "guidance=voice-rules-over-budget": ["Voice rules", "4,096"],
+    "guidance=skills-over-budget": ["skill list", "8,192"],
+    "guidance=memory-over-budget": ["MEMORY.md", "4,096"],
+    "guidance=start-over-budget": ["start text", "32,768"]
+};
 const VOICE_RULES_CAUSES = ["guidance=voice-rules-twice", "guidance=voice-rules-name", "guidance=voice-rules-missing", "guidance=voice-rules-link"];
 function verifyOverBudget(gate, serviceSource) {
     const cautions = Array.from(protocol.SETUP_CAUTIONS);
     assert.deepEqual(cautions.filter(cause => !VOICE_RULES_CAUSES.includes(cause)), Object.keys(OVER_BUDGET_FILES), "each budget caution the wire carries names its file here");
     assert.deepEqual(cautions.filter(cause => VOICE_RULES_CAUSES.includes(cause)), VOICE_RULES_CAUSES, "the wire carries each voice rules refusal");
-    const guidance = fs.readFileSync(path.join(path.dirname(file), "backend/Guidance.js"), "utf8");
-    const budgets = { "guidance=persona-over-budget": "PERSONA_BUDGET", "guidance=agents-over-budget": "AGENTS_BUDGET",
-        "guidance=voice-rules-over-budget": "VOICE_RULES_BUDGET", "guidance=skills-over-budget": "SKILLS_BUDGET",
-        "guidance=memory-over-budget": "MEMORY_BUDGET", "guidance=start-over-budget": "START_BUDGET" };
-    for (const cause of Object.keys(OVER_BUDGET_FILES)) {
-        const held = [...guidance.matchAll(new RegExp("const " + budgets[cause] + " = ([0-9]+);", "g"))];
-        assert.equal(held.length, 1, cause + ": one budget owned by Guidance");
-        assert.equal(gate.OVER_BUDGET[cause].bytes, Number(held[0][1]), cause + ": presentation uses the actual byte budget");
-    }
-    // A text over its budget leaves the Home folder step Done and clear:
-    // its caution is the optional Conversation start text row's
-    // (verifyStartTextRow).
     for (const cause of Object.keys(OVER_BUDGET_FILES)) {
         const got = plain(readiness(gate, { kind: "answered", causes: [cause] }));
-        assert.deepEqual([got.setup, got.setupHome, got.setupVoice.tone, got.setupModel.tone],
-            [{ tone: "ok", text: "Ready" }, plain(readiness(gate, { kind: "answered", causes: [] })).setupHome, "ok", "ok"], cause + ": over its budget reads Ready, the Home folder step as with none");
+        assert.deepEqual([got.setup, got.setupHome.tone, got.setupHome.text, got.setupVoice.tone, got.setupModel.tone],
+            [{ tone: "ok", text: "Ready" }, "ok", "Done", "ok", "ok"], cause + ": over its budget reads Ready");
+        assert.equal(judge.statusWrite(manifest, {}, "setupHome", got.setupHome).ok, true, cause + ": the judge accepts the Home folder step");
+        const target = OVER_BUDGET_FILES[cause];
+        if (target === null) {
+            assert.equal(got.setupHome.lines, undefined, "AGENTS.md appears only on Instructions");
+        } else {
+            assert.equal(got.setupHome.lines?.length, 1, cause + ": the warning is visible");
+            assert.ok(got.setupHome.lines[0].includes(target[0]), cause + ": the warning names the text");
+            assert.ok(got.setupHome.lines[0].includes(target[1] + " bytes"), cause + ": the warning names the target");
+        }
     }
     for (const cause of VOICE_RULES_CAUSES) {
         const got = plain(readiness(gate, { kind: "answered", causes: [cause] }));
@@ -2260,13 +2346,14 @@ function verifyOverBudget(gate, serviceSource) {
     const all = plain(readiness(gate, { kind: "answered", causes: ["setup=probe-timeout", ...cautions, "brain=unselected"] }));
     assert.deepEqual([all.setup.tone, all.setupHome.tone, all.setupHome.text, all.setupModel.tone], ["warning", "ok", "Done", "warning"],
         "texts over their budget beside a step to do: that step alone is open");
-    const set = { kind: "set", overBudget: false };
-    const empty = { kind: "empty", overBudget: false };
+    assert.equal(all.setupHome.lines.length, 5 + VOICE_RULES_CAUSES.length, "the Home folder shows all its warnings together");
+    const set = { kind: "set", bytes: 128, limit: 8192, voiceRules: "" };
+    const empty = { kind: "empty", bytes: 128, limit: 8192, voiceRules: "" };
     for (const [label, shown, want] of [
         ["a file with instructions", set, ["ok", "Set", undefined, "done"]],
-        ["a file over its budget", { ...set, overBudget: true }, ["ok", "Set", ["Over the 8,192-byte budget"], "done"]],
+        ["a file over its budget", { ...set, bytes: 8209 }, ["ok", "Set", ["AGENTS.md is 8,209 bytes. Shorten it to 8,192 bytes or less."], "done"]],
         ["an empty file", empty, ["info", "Your instructions are empty", undefined, "todo"]],
-        ["an empty file over its budget", { ...empty, overBudget: true }, ["info", "Your instructions are empty", ["Over the 8,192-byte budget"], "todo"]],
+        ["an empty file over its budget", { ...empty, bytes: 8209 }, ["info", "Your instructions are empty", ["AGENTS.md is 8,209 bytes. Shorten it to 8,192 bytes or less."], "todo"]],
         ["a missing file", { kind: "missing" }, ["info", "File is missing", undefined, "unavailable"]],
         ["no home", { kind: "none" }, ["info", "No home folder", undefined, "unavailable"]],
         ["a home Jarvis cannot read", { kind: "unreadable" }, ["info", "Cannot be read", undefined, "unavailable"]]]) {
@@ -2288,23 +2375,23 @@ function verifyOverBudget(gate, serviceSource) {
             assert.equal(pageReference.file(pageReference.parse(row.hint).page), "/home/user/Fixture/AGENTS.md", label + ": the row names the home’s AGENTS.md");
             assert.match(row.hint, /^From .+ in your Home folder$/, label + ": the hint names the source of the instructions");
         }
-        if (shown.kind === "empty") assert.equal(pageReference.file(pageReference.parse(row.hint).page), "/home/user/Fixture/AGENTS.md", label + ": the row names the empty file");
+        if (shown.kind === "empty") assert.equal(row.action, true, label + ": Edit opens the empty file");
         if (shown.kind === "none") assert.deepEqual(settingLinks(row.hint), ["home"], label + ": the row links the Home folder setting");
         if (shown.kind === "unreadable" || shown.kind === "missing") assert.deepEqual([pageReference.parse(row.hint).page, pageReference.parse(row.hint).tab], ["vgs.jarvis", "Settings/setupHome"],
             label + ": the row defers to the Home folder step");
-        if (shown.overBudget) {
-            assert.equal(typeof row.info === "string" && row.info.length > 0, true, label + ": the Instructions caution has info");
-            assert.equal(pageReference.file(pageReference.parse(row.info).page), "/home/user/Fixture/AGENTS.md", label + ": the Instructions caution links the chosen file");
-        }
     }
+    const ruled = { ...set, voiceRules: "skills/voice/references/rules.md" };
+    const voice = gate.instructionsRow(ruled, { kind: "ready", path: "/home/user/Fixture" }, null);
+    assert.equal(pageReference.file(pageReference.parse(voice.info).page), "/home/user/Fixture/skills/voice/references/rules.md");
     // On a satellite the row offers no Edit: only Jarvis main changes the
     // home, and the row says so.
-    for (const shown of [set, empty]) {
+    for (const shown of [set, empty, ruled]) {
         const row = plain(gate.instructionsRow(shown, { kind: "ready", path: "/home/user/Fixture" }, "jarvis"));
         assert.equal(judge.statusWrite(manifest, {}, "instructions", row).ok, true, shown.kind + " on a satellite: the row is accepted");
         assert.deepEqual(plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { instructions: row }, "instructions")),
             { ok: false, answer: "refused: action=instructions reason=not-offered" }, shown.kind + " on a satellite: no Edit");
         assert.equal(row.hint, COPY_SENTENCE("jarvis"), shown.kind + " on a satellite: the row says where the home changes");
+        if (shown.voiceRules) assert.equal(row.info, "Jarvis also reads Voice rules.", "the satellite names Voice rules without a link");
     }
 
 }
@@ -2331,7 +2418,7 @@ const PACKAGE_STEPS = {
 // The sentence each satellite row says (the design's decision 5, with the
 // main's name), and kendex's fix for a source copy behind the home's record
 // (KEN-5547), which writes no file.
-const COPY_SENTENCE = host => "This home is a copy of the home on " + host + ". Change it there.";
+const COPY_SENTENCE = host => "This is a copy from " + host + ". Change it there.";
 const SOURCE_REFRESH = "kendex source refresh";
 const DRIFT_HOME = { kind: "ready", path: "/home/user/Fixture" };
 function verifyHomeDrift(gate, serviceSource) {
@@ -2926,7 +3013,6 @@ function verify(gate) {
     verifyLocalSetup(gate);
     verifyHomeActions(gate, fs.readFileSync(serviceFile, "utf8"));
     verifyOverBudget(gate, fs.readFileSync(serviceFile, "utf8"));
-    verifyStartTextRow(gate, fs.readFileSync(serviceFile, "utf8"));
     verifyBrowserRow();
     verifyRepliesRows(gate, fs.readFileSync(serviceFile, "utf8"));
     verifyHomeDrift(gate, fs.readFileSync(serviceFile, "utf8"));
@@ -3069,17 +3155,17 @@ function verifyLimitPresentation(gate) {
     assert.equal(typeof skills.info === "string" && skills.info.length > 0, true, "the skill-entry refusal has a reason info");
     assert.deepEqual(plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { setupHome: skills }, "setupHome")),
         { ok: true, kind: "file", path: home.path + "/skills/" }, "the skill-entry refusal has a file action");
-    // A search that stopped at a limit says why under its row, and the
-    // list keeps Find apps and local models, its recovery action.
+    // A search that stopped at a limit says what to do under its row, and the
+    // list keeps Find more, its recovery action.
     for (const partial of ["entry-limit", "account-limit"]) {
         const value = words.appRows([], { kind: "found", partial });
         assert.equal(value.length, 1, partial + ": the search's own row");
-        assert.ok(/ so | keeps /.test(value[0].secondary), partial + ": the row says why the limit holds");
+        assert.equal(typeof value[0].secondary === "string" && value[0].secondary.length > 0, true, partial + ": the row says what to do");
         assert.equal(judge.statusWrite(manifest, {}, "apps", plain(value)).ok, true, partial + ": accepted search row");
         assert.equal(judge.statusRows(manifest, { apps: plain(value) }).find(entry => entry.key === "apps").action.offered, true, partial + ": Find stays offered");
     }
     const voice = gate.voiceCheck(gate.DONE, { kind: "recording" });
-    assert.equal(typeof voice.info === "string" && voice.info.length > 0, true, "the microphone duration has a reason info");
+    assert.equal(typeof voice.hint === "string" && voice.hint.length > 0, true, "the running check says how long the microphone stays open");
     const consoleSource = fs.readFileSync(path.join(path.dirname(file), "Console.qml"), "utf8");
     const memoryText = consoleSource.match(/^    function memoryProblemText\(problem\) \{\n[\s\S]*?^    \}/m);
     assert.ok(memoryText, "the console maps memory causes");
@@ -3100,22 +3186,12 @@ function verifyLimitPresentation(gate) {
     verifyConsoleTalk(consoleSource);
     const fileProblem = consoleSource.match(/LinkText\s*\{[^}]*text: root\.memoryProblemText\(modelData\.problem\)[^}]*onPageActivated:/);
     assert.ok(fileProblem, "the console draws memory file references with an open handler");
-    const layers = { "home/persona": "/.agents/skills/jarvis/persona.md", "home/AGENTS.md": "/AGENTS.md", "home/voice-rules": "/skills/",
-        "home/skills": "/skills/", "home/MEMORY.md": "/memory/MEMORY.md", "home/state": "/state/" };
-    for (const [layer, suffix] of Object.entries(layers)) {
-        const info = gate.startTextInfo([{ layer }], [], home);
-        assert.equal(pageReference.file(pageReference.parse(info).page), home.path + suffix, layer + ": start text info opens the actual chosen file");
-    }
-    const combinedInfo = gate.startTextInfo(Object.keys(layers).map(layer => ({ layer })), Array.from(protocol.SETUP_CAUTIONS), home);
-    const combinedLinks = Array.from(pageReference.references(combinedInfo).links, link => pageReference.file(link.page));
-    for (const suffix of Object.values(layers)) assert.ok(combinedLinks.includes(home.path + suffix), "each start text file remains a distinct link");
     // The bar's home fault links its Settings row once; that row's file links
     // open the chosen files (the home cause table above).
     const homeFault = widget.faultText({ kind: "error", reason: "home=text", category: "other" }, "dictation", {});
     assert.deepEqual(Array.from(pageReference.references(homeFault.action).links, link => [link.page, link.tab]),
         [["vgs.jarvis", "Settings/setupHome"]], "the home fault links its Setup row once");
-    assert.equal(judge.statusWrite(manifest, {}, "startText", { tone: "info", text: "Fixture", info: combinedInfo }).ok, true,
-        "the start text row accepts all file links beside every budget caution");
+
 }
 
 // The Jarvis Voice browser row (the Jarvis settings design, decision 6):
@@ -3143,7 +3219,7 @@ function verifyBrowserRow() {
 // Replies show the selected home's effective choices and the last write's outcome.
 function verifyRepliesRows(gate, serviceSource) {
     const entry = judge.statusRows(manifest, {}).find(row => row.key === "replyChoices");
-    assert.equal(entry.label, "Replies");
+    assert.equal(entry.label, "Writing style");
     assert.equal(entry.tab, "Settings");
     const reading = { kind: "read", technical: "on", style: "friendly" };
     const rowsFor = (reading, copy, writable, write = null) => {
@@ -3162,13 +3238,13 @@ function verifyRepliesRows(gate, serviceSource) {
         assert.deepEqual(plain(offered), { ok: true, kind: "handler", key: entry.key, action, row });
     }
     const satellite = rowsFor(reading, "jarvis", false);
-    assert.deepEqual(satellite.map(row => [row.secondary, row.actions]), [["Set on Jarvis main", []], ["Set on Jarvis main", []]],
+    assert.deepEqual(satellite.map(row => [row.secondary, row.actions]), [["Set on the main computer", []], ["Set on the main computer", []]],
         "a satellite: the reply choices say where they are set");
     const saving = rowsFor(reading, null, true, { kind: "saving", key: "style" });
     assert.deepEqual(saving.map(row => row.actions), [[], []]);
     assert.equal(saving[1].secondary, "Saving");
     const layered = rowsFor(reading, null, true, { kind: "saved", key: "style", written: "fun", value: "friendly", layer: "private-file" });
-    assert.deepEqual([layered[1].state.text, layered[1].secondary], ["Friendly", "Saved Fun. Private settings keep Friendly."]);
+    assert.deepEqual([layered[1].state.text, layered[1].secondary], ["Friendly", "Saved, but Jarvis still uses another choice, because of your private settings."]);
     const refused = rowsFor(reading, null, true, { kind: "refused", key: "technical", cause: "not-allowed" });
     assert.deepEqual([refused[0].state.text, refused[0].secondary], ["On", "Could not save. The Jarvis package does not allow this choice."]);
     for (const [cause, message] of [
@@ -3187,59 +3263,6 @@ function verifyRepliesRows(gate, serviceSource) {
         serviceCall(serviceSource, "publishReplies", { shell, repliesShown: { home: folder, replies: reading },
             homeMessage: { current: "~/Fixture" }, mainReach: { kind: "main" }, replyWritesReady: true }, gate);
         assert.deepEqual(plain(values.replyChoices), want, folder + ": the result belongs to the selected home");
-    }
-}
-
-// The Conversation start text row, an optional step in Settings since it left
-// Details (the Jarvis settings design, decision 5): Within its target, or
-// Longer than its target with the owner's sentence and an action that
-// opens the text, or the folder for several. It never adds a Needs attention entry.
-// On a satellite it opens nothing and says where the copy changes.
-const START_LONGER = "The text Jarvis Voice reads at the start of every conversation is longer than its target. Jarvis Voice still reads all of it. Longer text makes each answer slower and costs more.";
-function verifyStartTextRow(gate, serviceSource) {
-    assert.equal(manifest.status.startText.setup, "optional", "the row is an optional Setup step");
-    assert.equal(judge.statusRows(manifest, {}).find(entry => entry.key === "startText").placement, "setup", "the row left Details");
-    const home = DRIFT_HOME;
-    const size = { kind: "read", tokens: 41000, layers: [{ layer: "home/persona", tokens: 900 }, { layer: "home/AGENTS.md", tokens: 2400 },
-        { layer: "home/skills", tokens: 1300 }, { layer: "home/MEMORY.md", tokens: 700 }, { layer: "home/state", tokens: 60 }] };
-    const required = { ...plain(readiness(gate, { kind: "answered", causes: [] })), jarvisMain: plain(gate.jarvisMain({ kind: "main" })) };
-    const cases = [["no text over its budget", [], "done", null],
-        ...Object.keys(OVER_BUDGET_FILES).map(cause => [cause, [cause], "optional", home.path + OVER_BUDGET_FILES[cause]]),
-        ["several texts over their budget", Object.keys(OVER_BUDGET_FILES), "optional", home.path + "/"]];
-    for (const [label, causes, reading, opened] of cases) {
-        for (const copy of [null, "jarvis"]) {
-            const at = label + (copy === null ? "" : " on a satellite");
-            const value = plain(gate.startTextStep(size, causes, home, copy));
-            assert.equal(judge.statusWrite(manifest, {}, "startText", value).ok, true, at + ": the judge accepts the row");
-            const status = judge.statusRows(manifest, { ...required, startText: value });
-            assert.equal(setupState.stepReading(status.find(entry => entry.key === "startText"), jarvisOn, []), reading === "optional" ? "todo" : reading, at + ": the row's reading");
-            assert.equal(needsUser(status), false, at + ": the row raises no Setup needed");
-            assert.equal(value.text, causes.length === 0 ? "Within its target" : "Longer than its target", at + ": the row's state");
-            assert.equal(value.lines.length, size.layers.length + 1, at + ": a line for the whole text and each layer");
-            const request = plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { startText: value }, "startText"));
-            assert.deepEqual(request.ok ? request.path : null, copy === null ? opened : null, at + ": the file the row opens");
-            assert.equal(value.hint, copy !== null ? COPY_SENTENCE("jarvis") : causes.length === 0 ? undefined : START_LONGER, at + ": the row's sentence");
-            const linked = Array.from(pageReference.references(value.info).links, link => pageReference.file(link.page));
-            assert.ok(linked.includes(home.path + "/AGENTS.md") && linked.includes(home.path + "/memory/MEMORY.md"), at + ": the row's info links its texts");
-        }
-    }
-    for (const [label, value] of [["before a reading", gate.startTextStep(null, [], home, null)],
-        ["a text Jarvis cannot read", gate.startTextStep({ kind: "unreadable" }, [], home, null)],
-        ["no folder chosen", gate.startTextStep(size, [], { kind: "empty" }, null)]])
-        assert.deepEqual(plain(value), { hidden: true }, label + ": no row, the Home folder step words it");
-    // The shipped service publishes the row from the daemon's last size and
-    // causes, with the role it last read.
-    const values = {};
-    const shell = { status: { isOk: judge.statusReplyOk, set: (key, value) => {
-        assert.equal(judge.statusWrite(manifest, values, key, value).ok, true, "the service's start text row is accepted");
-        values[key] = value;
-        return "ok";
-    } } };
-    for (const [reach, copy] of [[{ kind: "main" }, null], [{ kind: "satellite", host: "jarvis", reachable: true, cause: "", checkedAt: null }, "jarvis"]]) {
-        serviceCall(serviceSource, "publishStartText", { shell, startTextShown: size, homePathRead: home, mainReach: reach,
-            setupAnswer: { kind: "answered", causes: ["guidance=agents-over-budget"] } }, gate);
-        assert.deepEqual(plain(values.startText), plain(gate.startTextStep(size, ["guidance=agents-over-budget"], home, copy)),
-            reach.kind + ": the service publishes the row for its role");
     }
 }
 
@@ -3434,7 +3457,7 @@ const CONTROLS = [
     ["check failure hidden", 'if (check.kind === "failed") return', 'if (false) return'],
     ["microphone check hides a setup cause", "if (value.tone !== \"ok\" || check === null", "if (check === null", "voice setup cause survives microphone check"],
     ["silent check is ready", 'if (check.result === "silent") return { tone: "warning"', 'if (check.result === "silent") return { tone: "ok"'],
-    ["the AI model hint links the Settings field", "[Provider and key](page:vgs.jarvis/Settings/brain)", "Provider and key", "Setup AI model hint"],
+    ["the AI model hint links the Settings field", "[Choose an AI account](page:vgs.jarvis/Settings/brain)", "Choose an AI account", "Setup AI model hint"],
     ["present keys still offer Add key", 'var absent = keys !== undefined && keys.every(function (key) { return key.value === "absent"; });', 'var absent = keys !== undefined;'],
     ["a signed-in app still offers Add key", 'access.kind === "absent"', 'access.kind !== "checking"'],
     ["a signed-out cause offers Add key", 'cause === "brain=signed-out" ? "signIn" : ', "", "a signed-out AI model: setupModel"],
@@ -3449,7 +3472,7 @@ const CONTROLS = [
     ["an optional reading keeps its open tone", 'value.tone === "ok" ? value : Object.assign({}, value, { tone: "info" })', "value", "the browser and input read optional"],
     ["Local voice reads open beside the Voice step", 'if (voice.action === "setup") {', "if (false) {", "partial under Local: the browser and input read optional"],
     ["Local voice is required under a cloud voice", "return hearsLocally(provider) ? reading : Object.assign(", "return true ? reading : Object.assign(", "partial under Realtime: "],
-    ["the Local voice row links a withheld field under a cloud voice", "Object.assign(optionalStep(reading), { hint: LOCAL_VOICE_UNUSED })", "optionalStep(reading)", "the Local voice row links no withheld field"],
+    ["the Local voice row links a withheld field under a cloud voice", "Object.assign(optionalStep(reading), { hint: LOCAL_VOICE_UNUSED })", "Object.assign(optionalStep(reading), { hint: \"Uses the [Local voice model](page:vgs.jarvis/Settings/localTier)\" })", "the Local voice row links no withheld field"],
     ["Local voice stays open beside the Voice step", 'var row = { tone: "info", text: value.text };', "var row = { tone: value.tone, text: value.text };", "partial under Local: the browser and input read optional"],
     ["Local voice does not say why the Voice step asks for it", "value.action === true && value.hint === undefined ? [LOCAL_VOICE_NEEDED] : []", "[]", "not set up: its line count"],
     ["Local voice says why the Voice step asks for it while it runs", "value.action === true && value.hint === undefined ? [LOCAL_VOICE_NEEDED] : []", "[LOCAL_VOICE_NEEDED]", "setting up: its line count"],
@@ -3484,15 +3507,15 @@ const CONTROLS = [
     ["a failed daemon offers no setup", '"speech=dictation-failed": { tone: "warning", text: TO_DO, hint: "Set up dictation again", action: "dictation" },',
         '"speech=dictation-failed": { tone: "warning", text: TO_DO, hint: "Set up dictation again" },', "the Voice step"],
     ["the ElevenLabs voices row never shows", 'if (facts.provider !== "elevenlabs") return { hidden: true };', "return { hidden: true };", "the ElevenLabs voices row"],
-    ["a stored ElevenLabs key still reads as not chosen", 'if (!chosen) return { tone: "info", text: named === "" ? "No key chosen" : "Key not stored" };', 'return { tone: "info", text: "No key chosen" };', "the ElevenLabs voices row"],
+    ["a stored ElevenLabs key still reads as not chosen", 'if (!chosen) return { tone: "info", text: named === "" ? "No key chosen" : "Key not saved" };', 'return { tone: "info", text: "No key chosen" };', "the ElevenLabs voices row"],
     ["a failed voice read reads as being read", 'if (causes.indexOf("speech=elevenlabs-voice") !== -1) return', "if (false) return", "the ElevenLabs voices row"],
     ["listed voices still link the key page", '](page:vgs.jarvis/Settings/voice)";', '](page:vgs.jarvis/Settings/voice), or open ElevenLabs API keys";',
         "draws its link only where the user needs the key page"],
     ["a failed voice read names no key page", "check under ElevenLabs API keys that it may read voices", "check that it may read voices",
         "draws its link only where the user needs the key page"],
-    ["an ElevenLabs voices hint has more than one sentence", 'var ELEVENLABS_READING = "Jarvis is reading the voices of your ElevenLabs key";',
-        'var ELEVENLABS_READING = "Jarvis is reading the voices of your ElevenLabs key. It takes a moment.";', "hint is one sentence"],
-    ["every voice provider reads as Local", "hint: VOICE_ROUTES[setting] };", "hint: VOICE_ROUTES.local };", "the Voice provider hint"],
+    ["an ElevenLabs voices hint has more than one sentence", 'var ELEVENLABS_READING = "Loading your ElevenLabs voices";',
+        'var ELEVENLABS_READING = "Loading your ElevenLabs voices. It takes a moment.";', "hint is one sentence"],
+    ["every voice provider reads as Local", "hint: VOICE_ROUTES[setting] };", "hint: VOICE_ROUTES.local };", "the Voice service hint"],
     ["the ElevenLabs voice runs no dictation", 'return provider === "local" || provider === "elevenlabs";', 'return provider === "local";', "ElevenLabs"],
     ["another device is no cause", 'return otherDevice(state) ? "speech=dictation-device" : "";', 'return "";', "another device"],
     ["the Realtime voice takes the cause", 'if (!hearsLocally(provider) || state === null) return "";', 'if (state === null) return "";', "Realtime ignores the old model: the cause"],
@@ -3516,8 +3539,8 @@ const CONTROLS = [
         "    else if (row.tone === \"ok\") row.hint = CLONE_READY_HINT;\n    if (value.lines !== undefined) row.lines = value.lines;\n    return row;",
         "a timed-out read words its state: the row draws no keyed cause"],
     ["a ready clone row keeps the setup instruction", '    else if (row.tone === "ok") row.hint = CLONE_READY_HINT;\n', "", "a ready cloned voice offers Remove and says what the recording gives"],
-    ["a ready clone hint has more than one sentence", 'var CLONE_READY_HINT = "Jarvis speaks in this voice while Cloned voice is on";',
-        'var CLONE_READY_HINT = "The recording is ready. Jarvis speaks in this voice while Cloned voice is on.";'],
+    ["a ready clone hint has more than one sentence", 'var CLONE_READY_HINT = "Jarvis uses it while Own voice is on";',
+        'var CLONE_READY_HINT = "The recording is ready. Jarvis uses it while Own voice is on.";'],
     ["a failed clone read offers a boolean", 'var action = value.action === true ? "setup" : value.action;', "var action = value.action;", "a failed read offers setup"],
     ["the fleet row shows with no home", "if (home === null)", "if (false)", "no home chosen: the row shows"],
     ["the fleet row hides once the tool is found", "if (tool !== null) return DONE;", "if (tool !== null) return { hidden: true };", "a home with the mail tool: the row shows"],
@@ -3534,23 +3557,24 @@ const CONTROLS = [
     ["a caution reads not ready", 'blocking.length === 0 ? { tone: "ok", text: "Ready", hint:', 'false ? { tone: "ok", text: "Ready", hint:', "the bar and the Setup status state one readiness"],
     ["a caution turns its step to do", 'var blocking = causes.filter(function (cause) { return !Object.prototype.hasOwnProperty.call(CAUTION, cause); });\n        var out',
         'var blocking = causes.filter(function (cause) { return !Object.prototype.hasOwnProperty.call(CAUTION, cause); });\n        REQUIRED.setup = "setupVoice"; TODO["setup=probe-timeout"] = CAUTION["setup=probe-timeout"]; blocking = causes;\n        var out'],
-    ["an over-budget text drops its sentence", "    value.hint = START_LONGER;\n", "", "the row's sentence"],
-    ["a caution loses its reason info", "        info: startTextInfo(size.layers, causes, home) };", '        info: "Byte budgets." };', "the row's info links its texts"],
-    ["a caution loses its file action", 'value.action = over.length === 1 ? OVER_BUDGET[over[0]].action : "folder";', 'value.action = "folder";', "the file the row opens"],
-    ["a satellite start text row opens a file", "        value.hint = copyText(copy);\n        return value;\n", "        value.hint = copyText(copy);\n", "on a satellite: the file the row opens"],
     ["a satellite keeps Instructions Edit", "    if (copy === undefined || copy === null || value.action !== true) return value;", "    return value;", "on a satellite: no Edit"],
     ["a satellite offers a refreshing Repair", '    if (copy !== null) return { tone: "warning", text: TO_DO, hint: copyRepairText(copy) };\n', "", "on a satellite: its action"],
     ["a satellite opens files for editing", "    if (value.action !== undefined && copy !== null) {", "    if (false) {", "on a satellite: nothing opens"],
     ["an over-budget text holds its step", 'var causes = answer.causes.filter(function (cause) { return !homeCaution(cause); });',
         "var causes = answer.causes;", "over its budget reads Ready"],
-    ["a voice rules file not loaded holds its step", "Object.prototype.hasOwnProperty.call(OVER_BUDGET, cause) || Object.prototype.hasOwnProperty.call(VOICE_RULES, cause);",
-        "Object.prototype.hasOwnProperty.call(OVER_BUDGET, cause);", "voice rules not loaded reads Ready"],
-    ["a voice rules file not loaded adds no line", "if (rules.length === 0) return value;", "return value;", "voice rules not loaded reads Ready"],
-    ["the AGENTS.md line is dropped", 'return Object.assign({}, value, { lines: ["Over the " + numberText(OVER_BUDGET["guidance=agents-over-budget"].bytes) + "-byte budget"],\n            info: budgetInfo(["guidance=agents-over-budget"], home) });', "return value;", "a file over its budget"],
+    ["a voice rules file not loaded holds its step", "|| Object.prototype.hasOwnProperty.call(VOICE_RULES, cause);",
+        ";", "voice rules not loaded reads Ready"],
+    ["a satellite links to the voice rules editor", 'var rules = copy === undefined || copy === null ? homeReference("Voice rules", home, "/" + shown.voiceRules) : "Voice rules";',
+        'var rules = homeReference("Voice rules", home, "/" + shown.voiceRules);', "the satellite names Voice rules without a link"],
+    ["the budget warnings disappear", "if (rules.length === 0 && lines.length === 0) return value;",
+        "if (rules.length === 0) return value;", "the warning is visible"],
+    ["the AGENTS.md line is dropped", "if (shown.bytes > shown.limit)", "if (false)", "a file over its budget"],
+    ["a voice rules file not loaded adds no line", "if (rules.length === 0 && lines.length === 0) return value;",
+        "if (lines.length === 0) return value;", "voice rules not loaded reads Ready"],
     ["a wire-defect title overflows the chip", 'title: "Jarvis message error"', 'title: "Jarvis and its daemon could not understand each other"', "fits the Setup status chip"],
     ["a home cause marks no step", 'if (REQUIRED[step] === "setupHome") {', 'if (false) {'],
     ["a home text cause marks the voice step", 'guidance: "setupHome", ', 'guidance: "setupVoice", '],
-    ["the home causes share one reading", "out.setupHome = homeStep(cause, home, repair, copy);", "out.setupHome = { tone: \"warning\", text: \"To do\", hint: HOME_STEP_TODO };"],
+    ["the home causes share one reading", "out.setupHome = homeStep(cause, home, repair, copy);", "out.setupHome = { tone: \"warning\", text: \"Not set up\", hint: HOME_STEP_TODO };"],
     ["the completed Home folder step disappears", 'var HOME_READY = { tone: "ok", text: "Done" };', "var HOME_READY = { hidden: true };"],
     ["the unchecked Home folder reads Done", 'var HOME_UNCHECKED = { tone: "warning", text: "Not checked" };', 'var HOME_UNCHECKED = { tone: "ok", text: "Done" };'],
     ["the home folder action loses its path", '        value.file = home.path + HOME_FILES[value.action];\n    }\n    if (home.kind === "ready")',
@@ -3560,7 +3584,7 @@ const CONTROLS = [
     ["a command below its floor reads as installed", 'if (outdated.indexOf(command) !== -1) return { tone: "warning", text: "Needs an update" };', ""],
     ["a missing command with a floor reads as installed", 'if (missing.indexOf(command) !== -1) return { tone: "warning", text: "Not installed" };', ""],
     ["a Pi older than its floor offers Add key", '            if (cause === "brain=pi-update") out[REQUIRED[step]] = noAction(out[REQUIRED[step]]);\n', ""],
-    ["a Pi older than its floor takes the step's hint", '    "brain=pi-update": ', '    "brain=pi-update-removed": ', "Pi recovery names the required version"],
+    ["a Pi older than its floor takes the step's hint", '    "brain=pi-update": ', '    "brain=pi-update-removed": ', "Pi recovery links the row that updates Pi"],
     ["the brain causes share one hint", "var hint = Object.prototype.hasOwnProperty.call(TODO, cause) ? TODO[cause] : STEP_TODO[step];", "var hint = STEP_TODO[step];"],
     ["an unknown cause has no hint", "var hint = Object.prototype.hasOwnProperty.call(TODO, cause) ? TODO[cause] : STEP_TODO[step];", "var hint = TODO[cause];"],
     ["local voice repeats its action as its hint", "var STEP_TODO = { brain:", 'var STEP_TODO = { speech: "fixture repeat", brain:'],
@@ -3587,7 +3611,7 @@ const CONTROLS = [
     ["the setting ignores what a run left ready", "if (wantedTier(wanted, pick) === ready) return null;\n    if (code", "return null;\n    if (code"],
     ["the setting follows a ready wanted tier", "if (wantedTier(wanted, pick) === ready) return null;\n    if (code", "if (code"],
     ["the ready pick is written by name", 'return ready === pick ? "auto" : ready;', "return ready;"],
-    ["a stopped session offers no Start", '{ tone: "info", text: "Starts at the next boot", hint: SESSION_BOOT, action: "start" }', '{ tone: "info", text: "Starts at the next boot", hint: SESSION_BOOT }', "the action the row offers"],
+    ["a stopped session offers no Start", '{ tone: "info", text: "Starts with the computer", hint: SESSION_BOOT, action: "start" }', '{ tone: "info", text: "Starts with the computer", hint: SESSION_BOOT }', "the action the row offers"],
     ["a failure offers no Retry", '"failed launch-failed": { tone: "danger", text: "Not started", detail: true, action: "retry" }', '"failed launch-failed": { tone: "danger", text: "Not started", detail: true }', "the action the row offers"],
     ["a missing tmux offers a step", '"blocked tmux-missing": { tone:',
         '"blocked tmux-missing": { action: "retry", tone:', "the action the row offers"],
@@ -3604,9 +3628,12 @@ const CONTROLS = [
     ["a home that holds no role reads unknown", 'if (ROLE_HELD_NOWHERE.indexOf(reach.cause) !== -1) return "main";', 'if (ROLE_HELD_NOWHERE.indexOf(reach.cause) !== -1) return "unknown";',
         "a home that cannot hold a role: no-home: the role"],
     ["a satellite offers the boot session", "return wanted && role === \"main\" ? SESSION_MODES : [];", "return wanted ? SESSION_MODES : [];", "Session at boot offers nothing on a satellite"],
-    ["the no-home hint names its Settings path", "No session can start until [Home folder](page:vgs.jarvis/Settings/home)", "No session can start until [Settings > Jarvis > Home folder](page:vgs.jarvis/Settings)", "no-home: the hint is one sentence that links the Home folder field"],
-    ["the no-home hint repeats the Instructions badge", "No session can start until [Home folder]", "No session can start without a home folder: choose one in [Home folder]", "no-home: the hint is one sentence that links the Home folder field"],
-    ["the no-home hint has more than one sentence", "No session can start until [Home folder]", "No session can start. Choose a folder in [Home folder]", "no-home: the hint is one sentence that links the Home folder field"],
+    ["the no-home hint names its Settings path", '"no-home": { text: "Optional", hint: "Choose a [Home folder](page:vgs.jarvis/Settings/home) first" }',
+        '"no-home": { text: "Optional", hint: "Choose a [Settings > Jarvis > Home folder](page:vgs.jarvis/Settings) first" }', "no-home: the hint is one sentence that links the Home folder field"],
+    ["the no-home hint repeats the Instructions badge", '"no-home": { text: "Optional", hint: "Choose a [Home folder](page:vgs.jarvis/Settings/home) first" }',
+        '"no-home": { text: "Optional", hint: "Jarvis needs a home folder: choose one in [Home folder](page:vgs.jarvis/Settings/home)" }', "no-home: the hint is one sentence that links the Home folder field"],
+    ["the no-home hint has more than one sentence", '"no-home": { text: "Optional", hint: "Choose a [Home folder](page:vgs.jarvis/Settings/home) first" }',
+        '"no-home": { text: "Optional", hint: "Jarvis cannot start. Choose a [Home folder](page:vgs.jarvis/Settings/home) first" }', "no-home: the hint is one sentence that links the Home folder field"],
     ["a choice not made reads as a fault", "var SESSION_CHOICES = [\"no-account\", \"not-app\", \"no-home\", \"not-set-up\"];", "var SESSION_CHOICES = [];", "the tone and the action"],
     ["boot choices read as optional", '!wanted && SESSION_CHOICES.indexOf(result.block)', 'SESSION_CHOICES.indexOf(result.block)', "no-account: the tone and the action"],
     ["a missing package reads optional", "var SESSION_CHOICES = [\"no-account\", \"not-app\", \"no-home\", \"not-set-up\"];", "var SESSION_CHOICES = [\"no-account\", \"not-app\", \"no-home\", \"not-set-up\", \"package\"];", "package: the tone and the action"],
@@ -3616,9 +3643,9 @@ const CONTROLS = [
         "keeps the summary and its caution"],
     ["the session's fault runs on from the summary's caution", 'hint: setup.hint === undefined ? fault : joinedHint([setup.hint, fault])', 'hint: setup.hint === undefined ? fault : setup.hint + " " + fault', "keeps the summary and its caution"],
     ["a summary that is not ready names the session", 'if (setup.tone !== "ok" || !', "if (!", "the summary is readiness's own"],
-    ["the session warning links Details", "var SESSION_FAULT = \"[Jarvis session cannot start](page:vgs.jarvis/Settings/sessionStart)\";", "var SESSION_FAULT = \"[Jarvis session cannot start](page:vgs.jarvis/Details)\";", "the session hint links its row"],
-    ["the missing tmux hint links its tool", '[install tmux](page:vgs.jarvis/Settings/tool:tmux)" }', '[install tmux](page:vgs.jarvis/Details)" }', "the session hint links its row"],
-    ["a one-sentence hint ends with a full stop", '"brain=models-reading": "Jarvis is reading the local server model list",', '"brain=models-reading": "Jarvis is reading the local server model list.",', "ends as the copy rule says"],
+    ["the session warning links Details", "var SESSION_FAULT = \"[Jarvis in the terminal cannot start](page:vgs.jarvis/Settings/sessionStart)\";", "var SESSION_FAULT = \"[Jarvis in the terminal cannot start](page:vgs.jarvis/Details)\";", "the session hint links its row"],
+    ["the missing tmux hint links its tool", '[Install tmux](page:vgs.jarvis/Settings/tool:tmux) first" }', '[Install tmux](page:vgs.jarvis/Details) first" }', "the session hint links its row"],
+    ["a one-sentence hint ends with a full stop", '"brain=models-reading": "Jarvis is loading the models",', '"brain=models-reading": "Jarvis is loading the models.",', "ends as the copy rule says"],
     ["a longer hint leaves its last full stop off", 'Add a key with Add API key to use an AI model."', 'Add a key with Add API key to use an AI model"',
         "ends as the copy rule says"],
     ["the stopped notice takes the hint's one sentence as it is", "message: sentence(problem.action),", "message: problem.action,", "notice's message ends as a sentence"],
@@ -3626,19 +3653,19 @@ const CONTROLS = [
     ["Local writes a key", "    if (voice === null) return null;\n", "", "Local"],
     ["a late drift result shows for another home", 'return message !== null && current !== "" && message.home === current ? message.drift.kind : "none";', 'return message !== null ? message.drift.kind : "none";', "a late result for an old home"],
     ["the fleet row ignores the main computer", "return Object.assign({}, value, { action: homeSetupRoute(main) });", 'return Object.assign({}, value, { action: "setup" });', "beside a main: the route the row offers"],
-    ["the fleet row offers setup before the home is ready", '    if (!homeReady) return { tone: "info", text: "Needs a Jarvis home", available: false, hint: FLEET_HOME_FIRST };\n', "", "beside a Home folder to do: the route the row offers"],
+    ["the fleet row offers setup before the home is ready", '    if (!homeReady) return { tone: "info", text: "Needs a home folder", available: false, hint: FLEET_HOME_FIRST };\n', "", "beside a Home folder to do: the route the row offers"],
     ["a package kendex never installed ignores the main computer", "var route = homeSetupRoute(main === true);", 'var route = "setup";', "a package kendex never installed beside a main: the home's setup route"],
     ["a current reading keeps a failed run's cause", 'if (value.hidden === true || value.tone === "ok" || home.kind !== "ready"', 'if (value.hidden === true || home.kind !== "ready"', "only a failed Repair of a kendex package names its cause"],
     ["a reading that is no answer drops a failed run's cause", 'if (value.hidden === true || value.tone === "ok" || home.kind !== "ready"', 'if (value.hidden === true || value.tone !== "warning" || home.kind !== "ready"', "names its cause, until a current reading"],
     ["an unknown reading reads as current", '    unknown: { tone: "warning", text: COULD_NOT_CHECK,', '    unknown: { tone: "ok", text: "Up to date",', "unknown: "],
     ["Could not check names no fix", '    unknown: { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH,', '    unknown: { tone: "warning", text: COULD_NOT_CHECK, hint: "kendex could not check",', "unknown: the row names kendex's fix"],
-    ["behind offers no Update", 'hint: "A package in this home folder has an update", action: true },', 'hint: "A package in this home folder has an update" },', "behind: the action the row offers"],
+    ["behind offers no Update", 'text: "Update available", action: true },', 'text: "Update available" },', "behind: the action the row offers"],
     ["a missing kendex reads as current", '    "kendex-missing": { tone: "warning", text: COULD_NOT_CHECK,', '    "kendex-missing": { tone: "ok", text: "Up to date",', "kendex-missing: the row's reading"],
     ["a missing kendex links no tools", '"kendex-missing": { tone: "warning", text: COULD_NOT_CHECK, hint: TOOLS_HINT,', '"kendex-missing": { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH,', "kendex-missing: the row links the required tools"],
-    ["a satellite reply row hides where it is set", '        if (copy !== null) row.secondary = "Set on Jarvis main";\n', "", "a satellite: the reply choices say where they are set"],
+    ["a satellite reply row hides where it is set", '        if (copy !== null) row.secondary = "Set on the main computer";\n', "", "a satellite: the reply choices say where they are set"],
     ["a satellite package row offers Update", "    if (copy === null) return value;\n    value.action = false;\n", "    if (copy === null) return value;\n", "on a satellite: the action the row offers"],
     ["the Home folder reads Done without a selection", 'if (home && home.kind === "empty") return { tone: "info", text: "No folder chosen", available: false,', 'if (false) return { tone: "info", text: "No folder chosen", available: false,', "no Home folder: the three rows agree"],
-    ["an empty file offers no Edit", 'text: "Your instructions are empty", hint: "Write them in " + file + " with Edit", action: true }', 'text: "Your instructions are empty", hint: "Write them in " + file + " with Edit", available: false }', "an empty file"],
+    ["an empty file offers no Edit", 'text: "Your instructions are empty", hint: "Choose Edit to write them", action: true }', 'text: "Your instructions are empty", hint: "Choose Edit to write them", available: false }', "an empty file"],
     ["a folder that is no home offers no Set up", '    "home=not-set-up": { setup: true },\n', "", "home=not-set-up"],
     ["a main's home is never offered", 'return homeSetupRoute(main) === "clone" ? { tone: "warning", text: TO_DO, action: "clone", hint: HOME_CLONE }', 'return false ? { tone: "warning", text: TO_DO, action: "clone", hint: HOME_CLONE }', "beside a main: the step's action"],
     ["a folder that is no home is a session fault", 'var SESSION_CHOICES = ["no-account", "not-app", "no-home", "not-set-up"];', 'var SESSION_CHOICES = ["no-account", "not-app", "no-home"];', "not-set-up: the tone and the action"]
@@ -3741,7 +3768,7 @@ try {
         // The defect the Jarvis package row removes: a package reading that
         // turns the Home folder step to To do.
         ["update-turns-home-to-do", "        values.setupPackage = Gate.packageStep(",
-            '        values.setupHome = Object.assign({}, values.setupHome, { tone: "warning", text: "To do" });\n        values.setupPackage = Gate.packageStep(', verifyHomeDrift],
+            '        values.setupHome = Object.assign({}, values.setupHome, { tone: "warning", text: "Not set up" });\n        values.setupPackage = Gate.packageStep(', verifyHomeDrift],
         ["replies-unbound", "repliesShown !== null && repliesShown.home === homeMessage.current ? repliesShown.replies : null", "repliesShown !== null ? repliesShown.replies : null", verifyRepliesRows],
         ["drift-settings-open-unasked", "onSettingsViewedChanged: if (settingsViewed) askDrift()", "onSettingsViewedChanged: if (settingsViewed) void 0", verifyHomeDrift],
         ["drift-any-page-open", "onPageViewedChanged: if (pageViewed) hello()", "onPageViewedChanged: if (pageViewed) { hello(); askDrift(); }", verifyHomeDrift],
@@ -3781,7 +3808,7 @@ try {
         console.log("test-jarvis-setup-gate: control=" + label + " rejected=true");
     }
     {
-        const needle = 'notice({ title: "Jarvis home not changed",';
+        const needle = 'notice({ title: "Home folder not changed",';
         assert.equal(serviceSource.split(needle).length, 2);
         const changed = serviceSource.replace(needle, 'false && ' + needle);
         const copy = path.join(temp, "home-switch-no-notice.qml");
@@ -3894,9 +3921,9 @@ try {
             assert.equal(typeof raw.schema.voiceAccount.addChoice, "object");
             delete raw.schema.voiceAccount.addChoice;
         }],
-        ["key-help-omitted", raw => {
-            assert.equal(typeof raw.schema.voiceAccount.info, "string");
-            delete raw.schema.voiceAccount.info;
+        ["voice-service-help-omitted", raw => {
+            assert.equal(typeof raw.schema.voiceProvider.info, "string");
+            delete raw.schema.voiceProvider.info;
         }],
         ["voice-preview-omitted", raw => {
             assert.equal(raw.schema.voice.preview, true);
@@ -4477,7 +4504,7 @@ function verifyDictation(gate, serviceSource) {
         }
         // A done step names the voice and how to talk; no Talk key is set here.
         else assert.deepEqual(voice_, plain({ entry: gate.DICTATION[cause], loading: gate.noAction(gate.LOADING),
-            done: { tone: "ok", text: voice === "local" ? "Local voice" : cloudVoice(voice).product, hint: gate.talkHint(true, null) } }[expect]), label + ": the Voice step");
+            done: { tone: "ok", text: voice === "local" ? "This computer" : cloudVoice(voice).product, hint: gate.talkHint(true, null) } }[expect]), label + ": the Voice step");
         assert.equal(values.setup.lines, undefined, label + ": the summary draws no cause line");
         const row = judge.statusRows(manifest, values).find(item => item.key === "setupVoice");
         assert.equal(row.action.offered && row.action.label === "Set up dictation", offered, label + ": Set up dictation");
@@ -4693,7 +4720,7 @@ function verifyOneReadiness(gate) {
 // words its state; the service log keeps the keyed cause.
 function verifyWordedText(gate) {
     const state = Object.assign(plain(session.initial()), { gate: { kind: "down", reason: "unconfigured" } });
-    const up = { daemon: { tone: "info", text: "Jarvis is ready; microphone is off" }, audio: { tone: "ok", text: "Device list ready" },
+    const up = { daemon: { tone: "info", text: "Ready. The microphone is off" }, audio: { tone: "ok", text: "Ready" },
         detail: { phase: session.phaseOf(state), seq: 1, state } };
     for (const [label, answer] of READINESS) {
         const status = plain(readiness(gate, answer));

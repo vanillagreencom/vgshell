@@ -3,7 +3,7 @@
 .import "SetupGate.js" as Gate
 .import "Session.js" as Session
 
-var FORWARD_WAIT_TEXT = "Waiting for Jarvis main";
+var FORWARD_WAIT_TEXT = "Waits for your main computer";
 
 // The Tailscale service offers Connect only while it has read an installed,
 // stopped client. Other readings and a disabled plugin have no live target.
@@ -34,8 +34,8 @@ var LOOKS = {
 var GATE_TEXT = {
     "starting": { title: "Jarvis is starting", action: "Wait for Jarvis to start." },
     "unconfigured": { title: "Jarvis is not set up", action: "Open [Jarvis settings](page:vgs.jarvis/Settings/Attention)." },
-    "node": { title: "Jarvis needs Node 22 or later", action: "Use the requirement notice to install Node." },
-    "lock-unknown": { title: "Jarvis is checking the screen lock", action: "Wait for the screen lock check." },
+    "node": { title: "Jarvis needs a newer Node", action: "Install it in the settings of Jarvis." },
+    "lock-unknown": { title: "Jarvis is starting" },
     "locked": { title: "Jarvis is off while the screen is locked", action: "Unlock the screen to use Jarvis." }
 };
 // The orb's phases and names, and the J's ink and badge for each. The
@@ -62,12 +62,12 @@ var STATES = {
 // The required steps the service publishes (SetupGate.readiness), in
 // the engine's order, and what the bar says while one is still to do.
 var SETUP_TEXT = [
-    ["setupVoice", { title: "Jarvis needs local voice", action: "Set it up under [Voice](page:vgs.jarvis/Settings/setupVoice)." }],
-    ["setupModel", { title: "Jarvis needs an AI model", action: "Set [Provider and key](page:vgs.jarvis/Settings/brain)." }]
+    ["setupVoice", { title: "Jarvis has no voice yet", action: "Set it up under [Voice](page:vgs.jarvis/Settings/setupVoice)." }],
+    ["setupModel", { title: "Jarvis has no AI yet", action: "Set the [AI account](page:vgs.jarvis/Settings/brain)." }]
 ];
 // The Voice step's state while the cloud voice has no key, or refused the
 // one it has (SetupGate.voiceStep), and what the bar says then.
-var VOICE_KEY_TEXT = { title: "Jarvis needs a voice key", action: "Add one in [API key](page:vgs.jarvis/Settings/voiceAccount)." };
+var VOICE_KEY_TEXT = { title: "Jarvis has no key for its voice", action: "Add one in [API key](page:vgs.jarvis/Settings/voiceAccount)." };
 var KEY_REFUSED_ACTION = "Add a new key in [API key](page:vgs.jarvis/Settings/voiceAccount).";
 var KEY_REFUSED_STEP = "Add a new voice key in [API key](page:vgs.jarvis/Settings/voiceAccount).";
 // What the bar says of a refused key, naming the company of VOICE, the
@@ -459,7 +459,7 @@ function presentationEntries(state) {
     var hideBlock = Session.hideRefusal(state);
     return [{ label: hidden ? "Show Jarvis" : "Hide Jarvis", icon: hidden ? "eye" : "eye-off", intent: hidden ? "show" : "hide",
         disabledReason: hidden ? "" : hideBlock === "indicator"
-            ? "Show the Jarvis widget in the bar on the focused screen first"
+            ? "Show the Jarvis icon in the bar of this display first"
             : hideBlock === "not-ready" ? "Wait for Jarvis to start" : "" }];
 }
 
@@ -480,7 +480,7 @@ function menuEntries(micMuted, voiceMuted, state, skydive) {
     if (Session.canClose(state)) entries.push(CLOSE);
     entries.push({ label: "New conversation", icon: "message-circle-plus", intent: "new-conversation" });
     return entries.concat(presentationEntries(state),
-        [{ label: "Key hints", icon: "keyboard", page: "vgs.jarvis", tab: "Settings/Keys" }]);
+        [{ label: "Keyboard shortcuts", icon: "keyboard", page: "vgs.jarvis", tab: "Settings/Keys" }]);
 }
 
 // The bar can hold this entry past the task's end. Stop is a general intent,
@@ -538,8 +538,8 @@ function conversationResetNotice(reason) {
     if (["requested", "turn-limit"].indexOf(reason) === -1) refuse("conversation-reset", reason);
     return { title: "New conversation", tone: "info", icon: "message-circle-plus",
         message: reason === "turn-limit"
-            ? "This conversation reached Jarvis's memory limit. Jarvis is still answering your new message. Earlier messages remain in the console's History."
-            : "Earlier messages remain in the console's History." };
+            ? "The conversation became too long, so Jarvis started a new one. It still answers your last message. You can still read the earlier messages in History."
+            : "You can still read the earlier messages in History." };
 }
 
 function look(state, title, action) {

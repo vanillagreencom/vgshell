@@ -55,7 +55,7 @@ keyboard_right_click() {
 }
 keyboard_controls_activate() {
   local index keyboard_index
-  index="$(ipc smoke readInstance "$(bar_key)" vgs.keyboard frameMenuEntries | py_reply 'import json,sys; rows=json.load(sys.stdin); print(rows.index("Keyboard Controls") if "Keyboard Controls" in rows else -1)')" || return 1
+  index="$(ipc smoke readInstance "$(bar_key)" vgs.keyboard frameMenuEntries | py_reply 'import json,sys; rows=json.load(sys.stdin); print(rows.index("Layouts and key repeat") if "Layouts and key repeat" in rows else -1)')" || return 1
   [[ $index =~ ^[0-9]+$ ]] || return 1
   type_keys -k Home || return 1
   for ((keyboard_index=0; keyboard_index<index; keyboard_index++)); do type_keys -k Down || return 1; done
@@ -199,8 +199,8 @@ shim_hyprctl real
 rm -- "${shim:?}/hyprctl.keyboard-stale"
 keyboard_right_click || fail "right clicking Keyboard failed"
 expect_poll "the Keyboard widget menu opens" true ipc smoke readInstance "$(bar_key)" vgs.keyboard frameMenuOpen
-expect "the widget keeps both Keyboard Controls, System settings and Readme" '["Hide","Keyboard Controls","Keyboard Settings","Readme","Settings"]' ipc smoke readInstance "$(bar_key)" vgs.keyboard frameMenuEntries
-keyboard_controls_activate || fail "activating Keyboard Controls failed"
+expect "the widget keeps both Layouts and key repeat, System settings and Readme" '["Hide","Layouts and key repeat","Keyboard Settings","Readme","Settings"]' ipc smoke readInstance "$(bar_key)" vgs.keyboard frameMenuEntries
+keyboard_controls_activate || fail "activating Layouts and key repeat failed"
 expect_poll "the menu action builds the typed Keyboard panel" '[["us", ""], ["de", "nodeadkeys"]]' keyboard_panel_sources
 expect "the opened panel has the Keyboard title" '"Keyboard"' ipc smoke readDescendant panel vgs.keyboard Pane title
 expect "the menu-opened Keyboard panel closes" ok ipc shell hide panel vgs.keyboard
@@ -520,7 +520,7 @@ expect_poll "the absent-action widget still reads US" '"US"' keyboard_active_cod
 keyboard_right_click || fail "right clicking the absent-action control failed"
 expect_poll "the absent-action widget menu opens" true ipc smoke readInstance "$(bar_key)" vgs.keyboard frameMenuOpen
 expect "the absent-action menu, an installed copy, keeps System settings and offers no Readme" '["Hide","Keyboard Settings","Settings"]' ipc smoke readInstance "$(bar_key)" vgs.keyboard frameMenuEntries
-if keyboard_controls_activate; then fail "control: an absent action still activates Keyboard Controls"
+if keyboard_controls_activate; then fail "control: an absent action still activates Layouts and key repeat"
 else ok "control: removing the action fails the same menu opener"; fi
 expect "control: the absent action builds no typed Keyboard panel" absent ipc smoke readDescendant panel vgs.keyboard KeyboardControls sources
 type_keys -k Escape || fail "closing the absent-action menu failed"

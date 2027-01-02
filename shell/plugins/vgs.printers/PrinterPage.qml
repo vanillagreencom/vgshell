@@ -114,7 +114,7 @@ Column {
     }
     Section {
         title: "Settings"
-        description: "For everyone on this computer. An app's own print choices come first."
+        description: "For everyone who uses this computer. An app can still choose something else."
         visible: root.settingsState === "read" && root.settings.list.length > 0
 
         GroupList {

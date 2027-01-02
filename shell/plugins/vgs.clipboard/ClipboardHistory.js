@@ -175,7 +175,7 @@ function removed(entries, id) {
     return entries.filter(function (entry) { return entry.id !== id; });
 }
 
-// The history after Clear all: the pinned entries.
+// The history after Clear history: the pinned entries.
 function cleared(entries) {
     return entries.filter(function (entry) { return entry.pinned; });
 }

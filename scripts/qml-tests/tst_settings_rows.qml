@@ -364,7 +364,7 @@ Item {
         function test_an_empty_unreported_or_off_list_says_so_data() {
             return [{ tag: "empty", id: "acme.empty", tab: "Settings", text: "Add a folder pair", action: "Add a folder pair" },
                 { tag: "empty with nothing to add", id: "acme.none", tab: "Settings", text: "None yet", action: "" },
-                { tag: "unreported", id: "acme.waiting", tab: "Settings", text: "Not reported", action: "" },
+                { tag: "unreported", id: "acme.waiting", tab: "Settings", text: "Not known yet", action: "" },
                 { tag: "off on Details", id: "acme.detailsoff", tab: "Details", text: "acme.detailsoff is off", action: "" }];
         }
         function test_an_empty_unreported_or_off_list_says_so(data) {

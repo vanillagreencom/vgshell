@@ -363,7 +363,7 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
         // Read at each offer: the user adds a skill without a restart.
         topics: () => shipped.concat(skills(home())),
         // And the mail tool and the Jarvis session's mailbox at each offer:
-        // the user installs the tool from Agent fleet in Settings, and the session
+        // the user installs the tool from Other agents in Settings, and the session
         // makes its mailbox when it first reads this folder's mail.
         fleet() {
             if (!main()) return false;

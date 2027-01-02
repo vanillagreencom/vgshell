@@ -63,7 +63,7 @@
     { "shortcut": "text", "key": "SUPER+CTRL+PRINT" }
   ] },
   "status": {
-    "sharing": {"type": "state", "label": "Share window", "group": "Screen sharing", "info": "Apps see only what you choose there."},
+    "sharing": {"type": "state", "label": "Window for screen sharing", "group": "Screen sharing", "info": "Apps see only what you choose there."},
     "capture": {"type": "data", "label": "Capture"},
     "recording": {"type": "state", "label": "Recording"},
     "audioSources": {"type": "choices", "label": "Sound sources"},

@@ -165,7 +165,7 @@ Item {
             maxWidth: parent.width - x
             width: implicitWidth
             height: implicitHeight
-            text: folderRow.folder === "" ? "Not readable from the job" : folderRow.folder
+            text: folderRow.folder === "" ? "Folder not known" : folderRow.folder
             onClicked: root.showFolder(folderRow.folder)
         }
     }

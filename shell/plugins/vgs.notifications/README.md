@@ -15,7 +15,7 @@ Notifications shows application notifications on each screen and keeps them in a
 - History keeps notifications for 24 hours, at most the newest 100. Clear history or a restart of the computer empties it.
 - Do Not Disturb keeps new notifications off the screen and silent. Urgent messages still show.
 - The Sound icon turns the VGS notification sound on or off. The sound plays only once you choose one in System Settings → Sounds.
-- With Sound off or Do Not Disturb on, an app's own notification sound, such as the Slack chime, is muted too.
+- While Do Not Disturb is on or the sound is muted, an app's own notification sound, such as the Slack chime, is silent too.
 - A click runs a notification's main action and brings its app into view.
 - A file notification opens the file in your editor, or in the default app for the file.
 - Slack notifications show sender initials, workspace icons and emoji. See [Slack notifications](slack.md).

@@ -26,7 +26,7 @@ A screen lock pauses access to the words. Changing the AI model or voice ends th
 
 ## Starting fresh
 
-New conversation, in the J’s menu and the Console, clears the AI model's context and leaves the conversation open or closed as it was. Jarvis Voice shows a notice that it started a fresh conversation.
+New conversation, in the J’s menu and the Jarvis window, clears the AI model's context and leaves the conversation open or closed as it was. Jarvis Voice shows a notice that it started a fresh conversation.
 
 A conversation holds at most 40 of your turns. Your next message after that starts a fresh context, and Jarvis Voice still answers it. A notice says the conversation reached its memory limit.
 
@@ -34,7 +34,7 @@ Changing the Home folder or restarting VGS or Jarvis Voice clears the earlier wo
 
 ## What stays
 
-The Console's History keeps the messages of earlier conversations. Your Jarvis home keeps your instructions, skills and memory notes, and each fresh context reads them again at its first turn.
+The History of the Jarvis window keeps the messages of earlier conversations. Your Home folder keeps your instructions, skills and notes, and each fresh context reads them again at its first turn.
 
 Jarvis, the long-running session, keeps its own conversation apart from Jarvis Voice. [How does work continue after a restart or handover?](https://github.com/vanillagreencom/kendex/blob/main/skills/jarvis/documentation/HIW-sessions.md) explains how it continues.
 

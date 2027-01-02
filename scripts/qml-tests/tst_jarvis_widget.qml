@@ -67,7 +67,7 @@ Item {
     // Status values over Session's initial record with REGIONS set.
     function ready(regions) {
         const s = Object.assign(JSON.parse(JSON.stringify(Session.initial())), { gate: { kind: "up" }, barIndicator: { kind: "present", gen: 0 } }, regions);
-        return { microphoneMute: { kind: "ready", muted: false }, daemon: { tone: "info", text: "Jarvis is ready; microphone is off" }, audio: { tone: "ok", text: "Device list ready" },
+        return { microphoneMute: { kind: "ready", muted: false }, daemon: { tone: "info", text: "Ready. The microphone is off" }, audio: { tone: "ok", text: "Ready" },
             detail: { phase: Session.phaseOf(s), seq: 1, state: s } };
     }
 
@@ -193,7 +193,7 @@ Item {
                 ["confirming", root.ready({ approval: held }), "warning", "full", "Waiting for confirmation", 0],
                 ["speaking", speaking, "", "full", "Speaking", 0],
                 ["muting", muted, "warning", "line", "Microphone muted", 0],
-                ["waiting", root.ready({ forwardWait: { kind: "waiting" } }), "info", "ring", "Waiting for Jarvis main", 0],
+                ["waiting", root.ready({ forwardWait: { kind: "waiting" } }), "info", "ring", "Waits for your main computer", 0],
                 ["offline", root.ready({ fault: { kind: "voice-connection", reason: "net=socket-not-open", category: "connection" } }), "danger", "ring", "Offline", 1],
                 ["error", root.ready({ fault: { kind: "error", reason: "brain=stream-error", category: "other" } }), "danger", "full", "Problem", 1],
                 ["down", root.ready({ gate: { kind: "down", reason: "lock-unknown" } }), "", "full", "Checking screen lock", 0],
@@ -219,7 +219,7 @@ Item {
                 compare(icon().mapToItem(button(), icon().width / 2, icon().height / 2), centre, key);
                 compare(ink.mapToItem(button(), ink.width / 2, ink.height / 2), centre, key);
                 compare(tooltip().text, "Jarvis: " + title);
-                compare(button().label, tooltip().text + ", 13 Owner Tasks");
+                compare(button().label, tooltip().text + ", 13 tasks for you");
                 compare(tooltip().details.length, actionLines + 1);
                 const count = find(button(), n => n.objectName === "bar-item-count");
                 compare(count.item.displayedText, "9+");
@@ -430,7 +430,7 @@ Item {
                 ["thinking", { turn: turn }, "Thinking"],
                 ["acting", { turn: turn, action: action }, "Running a task"],
                 ["confirming", { turn: turn, approval: held }, "Waiting for confirmation"],
-                ["waiting", { forwardWait: { kind: "waiting" } }, "Waiting for Jarvis main"]
+                ["waiting", { forwardWait: { kind: "waiting" } }, "Waits for your main computer"]
             ]) {
                 for (const capture of [{ kind: "closed" }, { kind: "open", gen: 1, op: 2, mode: "conversation" }]) {
                     const values = root.ready(Object.assign({ gen: 1, nextOp: 8, engine: { kind: "duplex" },
@@ -518,9 +518,9 @@ Item {
             return [
                 { tag: "unpublished", counts: undefined, count: "", drawn: "", words: "" },
                 { tag: "zero", counts: { open: 0, snoozed: 2 }, count: "", drawn: "", words: "" },
-                { tag: "one", counts: { open: 1, snoozed: 0 }, count: "1", drawn: "1", words: "1 Owner Task" },
-                { tag: "three", counts: { open: 3, snoozed: 0 }, count: "3", drawn: "3", words: "3 Owner Tasks" },
-                { tag: "above-corner-limit", counts: { open: 13, snoozed: 0 }, count: "13", drawn: "9+", words: "13 Owner Tasks" }
+                { tag: "one", counts: { open: 1, snoozed: 0 }, count: "1", drawn: "1", words: "1 task for you" },
+                { tag: "three", counts: { open: 3, snoozed: 0 }, count: "3", drawn: "3", words: "3 tasks for you" },
+                { tag: "above-corner-limit", counts: { open: 13, snoozed: 0 }, count: "13", drawn: "9+", words: "13 tasks for you" }
             ];
         }
         function test_count_equals_console_owner_tasks(data) {
@@ -722,7 +722,7 @@ Item {
             tryCompare(widget, "frameMenuOpen", true);
             const menu = frameMenu();
             verify(renderedFrame(menu.surface.scope));
-            const hints = menu.items().find(item => item.text === "Key hints");
+            const hints = menu.items().find(item => item.text === "Keyboard shortcuts");
             verify(hints !== undefined && hints.visible);
             mouseClick(hints);
             tryCompare(widget, "frameMenuOpen", false);
@@ -744,7 +744,7 @@ Item {
         function test_the_menu_holds_the_jarvis_menu(data) {
             widget.frame = { hide: () => "ok" };
             widget.shell = root.shellWith(root.ready({ conversation: { kind: "active", purpose: "conversation" }, turn: { kind: "thinking" } }));
-            compare(JSON.stringify(widget.frameActions.map(row => row.label)), JSON.stringify(["Mute Jarvis's voice", "Mute microphone", "Stop Jarvis", "Close Jarvis", "New conversation", "Hide Jarvis", "Key hints"]));
+            compare(JSON.stringify(widget.frameActions.map(row => row.label)), JSON.stringify(["Mute Jarvis's voice", "Mute microphone", "Stop Jarvis", "Close Jarvis", "New conversation", "Hide Jarvis", "Keyboard shortcuts"]));
             widget.frameActions[data.index].action();
             tryVerify(() => JSON.stringify(root.calls) === data.calls);
             compare(JSON.stringify(root.calls), data.calls);
@@ -811,10 +811,10 @@ Item {
                 current.microphoneMute = { kind: "ready", muted: !muted };
                 const changed = root.ready({ voiceMute: { kind: "on" }, visibility: { kind: "hidden" } });
                 changed.microphoneMute = { kind: "ready", muted: !muted };
-                const actions = ["Mute Jarvis's voice", label, "New conversation", "Hide Jarvis", "Key hints"];
+                const actions = ["Mute Jarvis's voice", label, "New conversation", "Hide Jarvis", "Keyboard shortcuts"];
                 const rows = [
                     { tag: "same labels", values: current, actions: actions },
-                    { tag: "changed labels", values: changed, actions: ["Unmute Jarvis's voice", label, "New conversation", "Show Jarvis", "Key hints"] }
+                    { tag: "changed labels", values: changed, actions: ["Unmute Jarvis's voice", label, "New conversation", "Show Jarvis", "Keyboard shortcuts"] }
                 ];
                 for (const row of rows) {
                     widget.shell = root.shellWith(row.values);

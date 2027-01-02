@@ -106,12 +106,14 @@ jarvis_asks_refresh() { ipc vgs.jarvis invoke owner-asks-refresh ''; }
 # conversation.
 jarvis_console_page() { ipc smoke readInstance window vgs.jarvis page | py_reply 'import json,sys; print(json.load(sys.stdin))'; }
 # Show Chat, Owner Tasks or History: a page by its header icon, and Chat by
-# the back button, one page at a time.
+# the back button, one page at a time. A capture of an older tree sets the
+# name its tasks icon has there (sandbox-shots.sh).
+jarvis_tasks_label="Your tasks"
 jarvis_console_view() { # chat|tasks|history
   local label page _
   case $1 in
     chat) label=Back ;;
-    tasks) label="Owner Tasks" ;;
+    tasks) label="$jarvis_tasks_label" ;;
     history) label=History ;;
     *) echo "jarvis_console_view: view=$1 unknown" >&2; return 1 ;;
   esac
@@ -208,8 +210,8 @@ else:
 jarvis_asks_needs_count() {
   ipc smoke itemValues window vgs.jarvis IconButton label,count | py_reply '
 import json,sys
-rows=[r for r in json.load(sys.stdin) if r.get("label")=="Owner Tasks"]
-print("icons="+str(len(rows)) if len(rows)!=1 else rows[0]["count"] or "absent")'
+rows=[r for r in json.load(sys.stdin) if r.get("label")==sys.argv[1]]
+print("icons="+str(len(rows)) if len(rows)!=1 else rows[0]["count"] or "absent")' "$jarvis_tasks_label"
 }
 # The action ids the shown History task row for GOAL offers, its own Open
 # and Stop, read from the row itself: no selection stands between them.
@@ -273,7 +275,7 @@ jarvis_asks_ui_path() {
   jarvis_asks_action "Choose the voice for tomorrow's briefing" Reply || fail "opening the task's Reply failed"
   expect_poll "Reply opens its page" reply jarvis_console_page
   expect_poll "Reply gives its editor keyboard focus" true ipc smoke activeFocusWithin window vgs.jarvis TextArea
-  expect "an empty reply explains why Send reply is unavailable" '"Write your reply first."' jarvis_asks_button_reason "Send reply"
+  expect "an empty reply explains why Send reply is unavailable" '"Write something first."' jarvis_asks_button_reason "Send reply"
   type_keys -k Tab || fail "tabbing from the empty reply failed"
   expect_poll "the disabled Send reply remains reachable" true jarvis_asks_button_focus "Send reply"
   type_keys -M shift -k Tab -m shift || fail "returning to the reply failed"
@@ -329,10 +331,10 @@ jarvis_asks_ui_path() {
   expect "no unread source shows" none jarvis_asks_raw_sources
   local lists
   lists="$(jarvis_asks_calls list count)" || fail "reading the package's list calls failed"
-  click_scoped_in window:Jarvis window vgs.jarvis Callout "Tasks from vg-control and vg-build are missing from this list." RowAction Retry \
-    || fail "pressing the partial notice's Retry failed"
-  expect_poll "Retry reads the tasks again" more jarvis_asks_list_calls_after "${lists:-0}"
-  expect_poll "a Retry that failed says so" true jarvis_asks_tried_again
+  click_scoped_in window:Jarvis window vgs.jarvis Callout "Tasks from vg-control and vg-build are missing from this list." RowAction "Try again" \
+    || fail "pressing the partial notice's Try again failed"
+  expect_poll "Try again reads the tasks again" more jarvis_asks_list_calls_after "${lists:-0}"
+  expect_poll "a second read that failed says so" true jarvis_asks_tried_again
   jarvis_asks_control --mode ready
   expect "the UI path clears its partial read" ok jarvis_asks_refresh
   expect_poll "a whole read drops the notice" false jarvis_asks_unread_notice

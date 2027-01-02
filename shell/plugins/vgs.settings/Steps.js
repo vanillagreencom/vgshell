@@ -173,15 +173,21 @@ function withheldHint(buttons) {
 // TONE as a chip draws it: a tag marks a problem, never good news.
 function problemChip(tone) { return tone === "warning" || tone === "danger" ? tone : ""; }
 // The words a `presence` value reads as on the page.
-var PRESENCE_WORDS = { present: "Present", absent: "Absent", locked: "Locked", unavailable: "Unavailable", unsafe: "Unsafe", "signed-out": "Signed out" };
+var PRESENCE_WORDS = { present: "Found", absent: "Not found", locked: "Locked", unavailable: "Unavailable", unsafe: "Not safe", "signed-out": "Signed out" };
 
 // What a row action does to its row: the action's verb, its first word,
-// then the row's label, then the rest of the action's label, "Remove Work
-// from Jarvis" for Remove from Jarvis on the row Work. It names the row's
-// cross and, with a question mark, is the question the action asks.
+// then ROW, the row's name (rowName), then the rest of the action's label,
+// "Remove Work from Jarvis" for Remove from Jarvis on the row Work. It names
+// the row's cross and, with a question mark, is the question the action asks.
 function actionName(label, row) {
     var space = label.indexOf(" ");
     return space === -1 ? label + " " + row : label.slice(0, space) + " " + row + label.slice(space);
+}
+
+// What an action calls ROW: its label, or for a row that says so its label
+// and its secondary line as one sentence, "Run any command in /home/me".
+function rowName(row) {
+    return row.namedBySecondary ? row.label + " " + row.secondary.charAt(0).toLowerCase() + row.secondary.slice(1) : row.label;
 }
 
 // What a page draws of ENTRY, a `rows` entry of PluginLogic.statusRows, for
@@ -199,20 +205,20 @@ function actionName(label, row) {
 // is reported and while the plugin is on, with ADD_ICON the mark of its row:
 // a plus for one that adds and a glass for one that looks for its rows. The
 // title row's switch turns a plugin on. TEXT is "<name> is off" while the plugin is off, "Not
-// reported" while the list is not reported, "None yet" while it is empty
+// known yet" while the list is not reported, "None yet" while it is empty
 // and nothing can be added here, else "": an add row says so by itself.
 function rowsView(entry, plugin) {
     var add = plugin.enabled ? Setup.stepButton(entry, []) : null;
     var addIcon = add !== null && /^Add /.test(add.label) ? "plus" : "search";
     if (!plugin.enabled) return { rows: [], add: null, addIcon: addIcon, text: plugin.name + " is off" };
-    if (entry.report !== "reported") return { rows: [], add: add, addIcon: addIcon, text: "Not reported" };
+    if (entry.report !== "reported") return { rows: [], add: add, addIcon: addIcon, text: "Not known yet" };
     return {
         rows: entry.value.map(function (row) {
             var buttons = [];
             var removing = [];
             row.actions.forEach(function (action) {
                 var removes = action.tone === "danger" && action.icon === "";
-                (removes ? removing : buttons).push({ kind: "row", key: action.name, action: action.name, row: row.id, name: actionName(action.label, row.label),
+                (removes ? removing : buttons).push({ kind: "row", key: action.name, action: action.name, row: row.id, name: actionName(action.label, rowName(row)),
                     text: action.label, iconName: removes ? "trash" : action.icon, confirm: action.confirm, question: action.question });
             });
             return { key: row.id, text: row.label, iconName: entry.icon, status: row.state, statusTone: row.tone, detail: row.secondary, folder: row.folder,
@@ -288,7 +294,7 @@ function statusView(entry, timeText) {
     case "presence": out.text = PRESENCE_WORDS[entry.value]; return out;
     case "presenceList":
         out.items = itemsKeyed(entry.value);
-        out.text = entry.value.length === 0 ? "None detected" : "";
+        out.text = entry.value.length === 0 ? "None found" : "";
         out.muted = true;
         return out;
     case "state":
@@ -317,7 +323,7 @@ function statusView(entry, timeText) {
 var KEY_WORDS = { present: "Saved", absent: "", locked: "Keyring locked", unavailable: "Keyring unavailable", unsafe: Setup.UNSAFE_KEY, "signed-out": "Signed out" };
 function keyNote(value, plugin) {
     if (value === "locked") return "Saving may ask you to unlock your keyring";
-    if (value === "unavailable" && plugin.keyTool !== "") return "[Install " + KEY_TOOL + "](page:" + plugin.id + "/Settings/" + plugin.keyTool + ") to read this key";
+    if (value === "unavailable" && plugin.keyTool !== "") return "[Install " + KEY_TOOL + "](page:" + plugin.id + "/Settings/" + plugin.keyTool + ") so that VGS can read this key";
     if (value === "unavailable") return "Restore the keyring, then turn " + plugin.name + " off and on to read its keys again";
     return "";
 }
@@ -351,18 +357,18 @@ var WRITE_WORDS = { store: "Saving\u2026", clear: "Removing\u2026" };
 // none, attached under the field: while the plugin is off, that turning it
 // on lists them; while it could not start, why; while it is starting, that
 // it is finding them; and once it lists none, the entry's hint, which says
-// how keys come to be listed, or "None detected" for an entry without one.
+// how keys come to be listed, or "None found" for an entry without one.
 // A disabled setting with its own hint already explains the empty list.
 // An item without a hint or an info of its own reads the entry's, which
 // explain each key of a list whose head is not drawn. No published item is
 // drawn while the plugin is off.
 function keyListView(entry, plugin, hasFieldHint) {
-    if (!plugin.enabled) return { items: [], note: "Turn on " + plugin.name + " to load " + entry.label };
+    if (!plugin.enabled) return { items: [], note: "Turn on " + plugin.name + " to see " + entry.label };
     if (entry.report !== "reported") return { items: [], note: plugin.startState === "failed" ? plugin.failureExplanation : "Finding " + entry.label + "\u2026" };
     if (entry.value.length === 0) {
         // The setting already explains the empty list while its switch is off.
         if (hasFieldHint) return { items: [], note: "" };
-        return { items: [], note: entry.hint !== "" ? entry.hint : "None detected" };
+        return { items: [], note: entry.hint !== "" ? entry.hint : "None found" };
     }
     return { items: itemsKeyed(entry.value).map(function (item) {
         return Object.assign({}, item, { hint: item.hint !== "" ? item.hint : entry.hint, info: item.info !== "" ? item.info : entry.info });

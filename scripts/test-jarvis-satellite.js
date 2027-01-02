@@ -1009,7 +1009,7 @@ except forward.Refusal as refusal:
             // the row grantList admits in the user shell.json.
             const own = { ref: "vgs-audit:2026-11-30T08:10:36.642Z#7:3", at: "2026-11-30T08:10:36.642Z", method: "voice" };
             const allow = Protocol.accept(JSON.stringify({ v: 1, type: "allow", gen: 7, revision: "a".repeat(64), grant: key,
-                label: "Forward any request to Jarvis main at " + main, confirmation: own }), "daemon");
+                label: "Send any request to your main computer, " + main, confirmation: own }), "daemon");
             const settings = path.join(config, "vgshell/shell.json");
             fs.mkdirSync(path.dirname(settings), { recursive: true });
             const saveRows = rows => fs.writeFileSync(settings, JSON.stringify({ version: 1,

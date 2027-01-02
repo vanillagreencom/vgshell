@@ -30,9 +30,9 @@ Item {
             shell: ({ manifest: { status: { setupFleet: entry } }, requirements: { missing: [], revision: 0 },
                 tui: { state: {} }, status: { isOk: PluginLogic.statusReplyOk, set: (key, value) => runtime.write(key, value) } })
 
-            // The Agent fleet row: the key whose retired write reached the
+            // The Other agents row: the key whose retired write reached the
             // shell log.
-            readonly property var entry: ({ type: "state", label: "Agent fleet", actions: { setup: { label: "Set up", tui: "setup-home" } } })
+            readonly property var entry: ({ type: "state", label: "Other agents", actions: { setup: { label: "Set up", tui: "setup-home" } } })
 
             function write(key, value) {
                 writes = writes.concat([{ key: key, value: value }]);

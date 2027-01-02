@@ -18,6 +18,7 @@ A Hyprland desktop shell built on Quickshell 0.3.1. A small fixed core starts th
 - Signal only a PID you started or whose `/proc` cwd is in your worktree. Never signal a PID found by name or command-line search, or any agent session, including your own. Follow [runtime.md § Process](docs/architecture/runtime.md#process) for live-session safety.
 - Before writing or changing code, load the code-quality skill. Before writing a plugin, load the vgs-plugin skill and follow its [validation-row requirements](.agents/skills/vgs-plugin/workflows/new-plugin.md).
 - Before writing or changing Markdown or documentation HTML, load the docs-writing skill.
+- Before writing or changing any text a person sees, in any file, load the ux-copy skill. This includes command output, notices and questions in JavaScript, QML, Python and shell.
 - Report package or workflow failures through `kendex report`. Use temporary consumer-side workarounds without editing Kendex-owned files.
 
 ## Read when

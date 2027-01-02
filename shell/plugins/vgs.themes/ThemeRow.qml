@@ -107,7 +107,7 @@ Column {
                     Badge { visible: root.applying; text: "Applying"; tone: "info" }
                     Badge { visible: root.definitionUpdate; text: "Update"; tone: "warning" }
                     Badge { visible: root.imageryUpdate; text: "Wallpaper update"; tone: "warning" }
-                    Badge { visible: root.packageState === "shadowed"; text: "Another copy is used"; tone: "neutral" }
+                    Badge { visible: root.packageState === "shadowed"; text: "Another theme with this name is used"; tone: "neutral" }
                     Badge { visible: root.packageState === "refused"; text: "Unavailable"; tone: "danger" }
                     Row {
                         visible: root.busyText !== ""

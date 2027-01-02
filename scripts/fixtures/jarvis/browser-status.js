@@ -6,6 +6,6 @@ const mode = fs.readFileSync(process.argv[2], "utf8").trim();
 if (mode === "failed") process.exitCode = 77;
 else if (mode === "invalid") console.log("not JSON");
 else console.log(JSON.stringify({
-    absent: { tone: "warning", text: "Browser needs setup", action: true },
-    ready: { tone: "ok", text: "Private browser ready", action: false }
+    absent: { tone: "warning", text: "Not set up", action: true },
+    ready: { tone: "ok", text: "Ready", action: false }
 }[mode]));

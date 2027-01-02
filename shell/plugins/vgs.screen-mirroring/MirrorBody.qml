@@ -23,7 +23,7 @@ Column {
     readonly property bool fillVisible: !extend && mirror.canFill === true && castTvs.length > 0
     readonly property int fillIndex: shell && shell.settings.fill ? 1 : 0
     readonly property string sharingNotice: Logic.sharingNotice(mirror.extending, mirror.survivesLock)
-    readonly property string fillNotice: mirror.fill === "airplay" ? "Fill works with Google Cast TVs only"
+    readonly property string fillNotice: mirror.fill === "airplay" ? "The picture keeps its shape. Only Google Cast TVs can be filled."
         : mirror.fill === "skipped" ? "Fill the TV was unavailable. The picture keeps its original shape." : ""
     readonly property int bestIndex: shell && Logic.bestFor(shell.settings, extend) === "desktop" ? 1 : 0
     readonly property int soundIndex: shell && shell.settings.sound === "local" ? 1 : 0
@@ -35,7 +35,7 @@ Column {
     readonly property bool receiving: receiver.phase === "on" || receiver.phase === "starting"
     readonly property string receiverBlock: release === null ? "unavailable" : Logic.receiverBlock()
     readonly property var receiverTools: missing.filter(name => name === "uxplay" || tools.includes(name))
-    readonly property string message: Logic.message(mirror)
+    readonly property string message: Logic.message(mirror, tools)
     spacing: Theme.stack.group
 
     function open(panel) {
@@ -130,7 +130,7 @@ Column {
             width: parent.width
             visible: root.discoveryOff || root.tools.length > 0
             tone: "warning"
-            text: root.tools.length ? "To share to a TV, install what is missing." : "The service that finds devices is off."
+            text: root.tools.length ? "To share to a TV, install " + Logic.toolNames(root.tools) + "." : "The service that finds devices is off."
             linkText: root.tools.length ? "Install" : "Turn on"
             onActivated: {
                 if (root.tools.length) root.shell.requirements.offer(root.tools);
@@ -315,7 +315,7 @@ Column {
         hint: root.receiver.phase === "on" ? "Shows as " + root.receiver.name + " on your iPhone, iPad or Mac"
             : root.receiver.phase === "starting" ? "Starting AirPlay"
             : root.receiver.phase === "stopping" ? "Stopping AirPlay"
-            : block === "tools" ? "To use AirPlay, install one more program. " + action
+            : block === "tools" ? "To show an iPhone, iPad or Mac here, install " + Logic.toolNames(root.receiverTools) + ". " + action
             : block === "discovery" ? action ? "The service that finds devices is off. " + action : root.values.discovery?.hint || "Check the discovery service on this computer"
             : block === "firewall" ? action ? "Your firewall blocks AirPlay to this computer. " + action : root.values.receiverFirewall?.hint || "Check the firewall on this computer"
             : block === "offline" ? root.receiver.phase === "ended" ? "AirPlay stopped. Reconnect to Wi-Fi or Ethernet." : "Connect to Wi-Fi or Ethernet."

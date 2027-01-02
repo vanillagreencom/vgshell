@@ -1140,11 +1140,10 @@ FocusScope {
                             width: parent.width
                             title: "Keys"
                             referenced: page.revealedRow === keysSection
-                            description: page.row !== null && page.row.binds.length > 0 ? "Activate a shortcut field, then press the new keys" : ""
                             // design-system.md § Copy: a line that states a time
                             // says why the limit exists.
                             info: page.row === null || page.row.binds.length === 0 || page.panel === null || !page.panel.capture ? ""
-                                : "Other shortcuts stop working while this field listens.\nIt stops after " + Math.round(page.panel.capture.timeoutMs / 1000) + " seconds so your shortcuts work again."
+                                : "While VGS waits for the new keys, your other shortcuts do nothing. It stops waiting after " + Math.round(page.panel.capture.timeoutMs / 1000) + " seconds."
 
                             GroupList {
                                 rowStyle: "settings"
@@ -1416,7 +1415,6 @@ FocusScope {
                                 label: "Manage"
                                 inline: true
                                 visible: about.added
-                                hint: "You can review changes before you apply them"
                                 RowActions {
                                     RowAction {
                                         text: "Update"

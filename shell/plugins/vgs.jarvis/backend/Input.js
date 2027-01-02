@@ -210,7 +210,7 @@ function create({ request, environment, commands, runtime, find, timeoutMs = 200
                 : { outcome: "failed", content: error.message }));
         } };
     const textRecord = { ...record, timeoutMs: 60000, cancellable: true,
-        withheld: "Jarvis could not start its typing keyboard. Check input in Jarvis Setup.",
+        withheld: "Jarvis could not start its typing keyboard. Check Typing and clicking in the Jarvis settings.",
         cancel(call) {
             if (typing?.call === call) typing.child.kill("SIGKILL");
         } };

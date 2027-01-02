@@ -36,8 +36,8 @@
   },
   "settings": { "mode": "mirror", "bestFor": "film", "extendBestFor": "desktop", "fill": false, "sound": "tv" },
   "schema": {
-    "bestFor": { "page": "vgs.screen-mirroring", "type": "enum", "label": "Use Mirror for", "options": [{ "value": "film", "label": "Film" }, { "value": "desktop", "label": "Work" }] },
-    "extendBestFor": { "page": "vgs.screen-mirroring", "type": "enum", "label": "Use Extend for", "options": [{ "value": "film", "label": "Film" }, { "value": "desktop", "label": "Work" }] },
+    "bestFor": { "page": "vgs.screen-mirroring", "type": "enum", "label": "Mirroring is best for", "options": [{ "value": "film", "label": "Film" }, { "value": "desktop", "label": "Work" }] },
+    "extendBestFor": { "page": "vgs.screen-mirroring", "type": "enum", "label": "Extending is best for", "options": [{ "value": "film", "label": "Film" }, { "value": "desktop", "label": "Work" }] },
     "sound": { "page": "vgs.screen-mirroring", "type": "enum", "label": "Sound", "options": [{ "value": "tv", "label": "On the TV" }, { "value": "local", "label": "Here" }] }
   },
   "menu": {

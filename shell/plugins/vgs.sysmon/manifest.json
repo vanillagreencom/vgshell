@@ -53,14 +53,14 @@
   "schema": {
     "layout": {"type": "enum", "label": "Layout", "options": [{"value": "Stacked", "label": "Two lines"}, {"value": "One line", "label": "One line"}], "group": "Readings"},
     "labelStyle": {"type": "enum", "label": "Labels", "options": [{"value": "icons", "label": "Icons"}, {"value": "text", "label": "Text"}], "group": "Readings"},
-    "refreshSeconds": {"type": "number", "label": "Speed", "min": 1, "max": 10, "step": 1, "unit": "seconds", "group": "Readings"},
+    "refreshSeconds": {"type": "number", "label": "Update every", "min": 1, "max": 10, "step": 1, "unit": "seconds", "group": "Readings"},
     "temperatureUnit": {"type": "enum", "label": "Temperature unit", "options": [{"value": "Celsius", "label": "Celsius"}, {"value": "Fahrenheit", "label": "Fahrenheit"}], "group": "Readings"},
     "showCpu": {"type": "boolean", "label": "CPU", "group": "CPU"},
     "cpuTemperature": {"type": "boolean", "label": "CPU temperature", "group": "CPU"},
     "cpuSensor": {"type": "string", "label": "CPU temperature sensor", "optionsFrom": "cpuSensors", "group": "CPU"},
     "showMemory": {"type": "boolean", "label": "Memory", "group": "Memory"},
     "showSwap": {"type": "boolean", "label": "Swap use", "group": "Memory"},
-    "memoryUnit": {"type": "enum", "label": "Memory unit", "group": "Memory", "options": [{"value": "percent", "label": "Percent"}, {"value": "used", "label": "Used"}]},
+    "memoryUnit": {"type": "enum", "label": "Memory unit", "group": "Memory", "options": [{"value": "percent", "label": "Percent"}, {"value": "used", "label": "GB used"}]},
     "showGpu": {"type": "boolean", "label": "GPU", "group": "GPU"},
     "gpuTemperature": {"type": "boolean", "label": "GPU temperature", "group": "GPU"},
     "gpu": {"type": "string", "label": "Graphics card", "optionsFrom": "gpus", "group": "GPU"}

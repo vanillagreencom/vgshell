@@ -463,8 +463,8 @@ function checkState(snapshot, checking, now, intervalMs, checkFailure, admission
     if (snapshot.error !== null && snapshot.error !== "") return { tone: "danger", text: "Failed", hint: errorText(snapshot.error) };
     var source = firstSourceError(snapshot);
     if (source !== null) return { tone: "warning", text: ((source.label || source.source) + " failed").slice(0, 200), hint: errorText(source.error) };
-    if (snapshot.sources.some(function (row) { return row.unchecked > 0; })) return { tone: "warning", text: "AUR check incomplete" };
-    if (typeof now === "number" && intervalMs > 0 && now - snapshot.checkedAt >= 2 * intervalMs) return { tone: "warning", text: "Check is old", hint: checkText(CHECK_OLD[0], CHECK_OLD[1]) };
+    if (snapshot.sources.some(function (row) { return row.unchecked > 0; })) return { tone: "warning", text: "AUR is only partly checked" };
+    if (typeof now === "number" && intervalMs > 0 && now - snapshot.checkedAt >= 2 * intervalMs) return { tone: "warning", text: "Last check is old", hint: checkText(CHECK_OLD[0], CHECK_OLD[1]) };
     if (pendingCount(snapshot) > 0) return { tone: "ok", text: "Updates available" };
     return { tone: "ok", text: newVersionNoted(snapshot.sources) ? "New VGS version" : "Up to date" };
 }
@@ -655,12 +655,12 @@ function scheduleAccess(available, enabled, rightDue, grant, operation) {
     if (available === false) {
         access.step = { tone: "ok", text: "Nothing to set up" };
         access.reading = { hidden: true };
-        support = { tone: "info", text: "Unavailable", available: false, hint: "Your system installs these itself. VGS does not install them." };
+        support = { tone: "info", text: "Unavailable", available: false, hint: "Auto update can install system packages only on Arch. On this computer, it updates only developer tools." };
     } else if (available !== true) {
-        support = { tone: "info", text: "VGS could not check your package manager.", hint: "Turn off Auto update to remove system update access" };
+        support = { tone: "info", text: "VGS could not check your package manager.", hint: "Turn off Auto update to take back the permission for system updates" };
         if (operation && !operation.pending && grant !== "checking" && grant !== "inactive") {
-            access.step = { tone: "warning", text: grant === "active" ? "Access active" : "Access unknown",
-                hint: "VGS could not check your package manager. You can still remove system update access.", action: "remove" };
+            access.step = { tone: "warning", text: grant === "active" ? "Allowed" : "Not known",
+                hint: "VGS could not check your package manager. You can still take back this permission.", action: "remove" };
             access.reading = { hidden: true };
         }
     }
@@ -673,19 +673,19 @@ function autoAccess(enabled, grant, operation) {
     function quiet(reading) { return { step: settled, reading: reading }; }
     if (!operation || grant === "unread") return quiet({ hidden: true });
     if (operation.pending || grant === "checking")
-        return quiet({ tone: "info", text: "Checking access", pending: true });
+        return quiet({ tone: "info", text: "Checking", pending: true });
     var failed = ["failed", "stale", "unconfirmed"].indexOf(operation.result) !== -1;
     var known = grant === "active" || grant === "inactive";
     var matches = known && enabled === (grant === "active");
     if (matches && !failed && !enabled) return quiet({ hidden: true });
     var row = {
         tone: matches ? "ok" : "info",
-        text: !known ? "Access unknown" : grant === "active" ? "Access active" : enabled ? "Access needed" : "Access off"
+        text: !known ? "Not known" : grant === "active" ? "Allowed" : enabled ? "Needs your permission" : "Not allowed"
     };
     if (failed) row.hint = "The change did not finish. Try again.";
-    else if (!known) row.hint = "VGS could not verify system update access";
-    else if (!matches && !enabled) row.hint = "System packages no longer update daily, but the right to start a system upgrade remains";
-    else if (!matches) row.hint = "System packages wait for access. Developer tools can still update.";
+    else if (!known) row.hint = "VGS could not check this permission";
+    else if (!matches && !enabled) row.hint = "System packages do not update each day any more, but any program you run can still start a system update without your password";
+    else if (!matches) row.hint = "System packages wait for your permission. Developer tools can still update.";
     // A normal account may need a password even to list its rules. Only
     // a confirmed grant or an unfinished change warrants a removal offer.
     if (matches || !(enabled || grant === "active" || failed)) return quiet(row);
@@ -922,8 +922,8 @@ function rebootNoticeValue(step) {
 // Details explains a foreign hook; the actionable notice stays with Settings.
 function rebootNoticeOwnerValue(step) {
     if (!step || step.state !== "denied") return { hidden: true };
-    return { tone: "warning", text: "Set by another file",
-        hint: "Another file controls CachyOS reboot notices. VGS leaves it in place." };
+    return { tone: "warning", text: "Not set by VGS",
+        hint: "A file that VGS did not write controls the restart messages of CachyOS. VGS does not change it." };
 }
 
 // The `rebootNotices` choices of the Reboot notice setting for VALUE, the
@@ -1152,7 +1152,7 @@ function autoPackageLines(packages) {
         var pkg = packages[i];
         var cause = typeof pkg.cause === "string" ? pkg.cause.replace(/\s+/g, " ").trim() : "";
         if (!cause) cause = pkg.result === "unattempted" ? "The update stopped before installation."
-            : "The package manager left this package unchanged.";
+            : "This package was not changed.";
         rows.push(pkg.name + ": " + cause.slice(0, 200));
     }
     return { rows: rows, more: packages.length - rows.length };
@@ -1163,7 +1163,7 @@ function autoPackageLines(packages) {
 function autoMiseNotice(step) {
     if (step === undefined) return null;
     if (!isPlainObject(step) || typeof step.cause !== "string")
-        return { tone: "warning", text: "The result is unavailable." };
+        return { tone: "warning", text: "The result is not known." };
     if (step.status === "finished" && step.exit === 0)
         return { tone: "info", text: "The update finished." };
     if (step.status === "skipped" && step.exit === null) return null;
@@ -1173,7 +1173,7 @@ function autoMiseNotice(step) {
         var cause = step.cause.replace(/\s+/g, " ").trim().slice(0, 200);
         return { tone: "danger", text: "The update failed." + (cause ? " " + cause : "") };
     }
-    return { tone: "warning", text: "The result is unavailable." };
+    return { tone: "warning", text: "The result is not known." };
 }
 
 // bin/vgshell-pkg publishes the run and its immutable log together. A
@@ -1236,8 +1236,8 @@ function compatibleEngine(done, output, errors) {
 }
 
 // The notice's own links beside See log.
-var ACCESS_LINK = "Set up access in Updates";
-var PREPARED_LINK = "Show prepared packages";
+var ACCESS_LINK = "Allow system updates in Updates";
+var PREPARED_LINK = "Show packages that wait";
 
 function autoNotice(outcome, now, timeText, restartReading) {
     if (!isPlainObject(outcome)) return null;
@@ -1251,12 +1251,12 @@ function autoNotice(outcome, now, timeText, restartReading) {
     } else if (outcome.status === "failed") {
         notice.tone = "danger";
         notice.title = "Auto update failed";
-        lines.push(autoAccessNeeded(outcome) ? "System updates need permission." : outcome.cause || "Refresh to check which updates are available.");
+        lines.push(autoAccessNeeded(outcome) ? "System updates need your permission." : outcome.cause || "Refresh to check which updates are available.");
         if (outcome.restartHeld && (!restartReading || restartReading.held !== false))
-            lines.push("Run Update all before restarting VGS.");
+            lines.push("Choose Update all before you restart VGS.");
     } else if (outcome.status === "incomplete") {
         notice.tone = "warning";
-        notice.title = "Auto update incomplete";
+        notice.title = "Auto update finished only in part";
         lines.push("Some updates could not be checked. " + (outcome.updated > 0
             ? "Updated " + countText(outcome.updated, "package") + "." : "Refresh to see what is still available."));
     } else if (outcome.unchanged > 0) {
@@ -1346,7 +1346,7 @@ function widgetTooltip(values, now, timeText) {
 // new are commit ids.
 function packageLine(pkg) {
     if (typeof pkg.behind === "number") return pkg.name + ": " + countText(pkg.behind, "commit") + " behind";
-    var next = pkg.new !== null && /-git$/.test(pkg.name) ? "latest commit" : pkg.new;
+    var next = pkg.new !== null && /-git$/.test(pkg.name) ? "newest version" : pkg.new;
     if (pkg.old !== null && next !== null) return pkg.name + " " + pkg.old + " → " + next;
     if (next !== null) return pkg.name + " → " + next;
     return pkg.name;
@@ -1358,9 +1358,9 @@ function packageLine(pkg) {
 // package reads behind from GitHub's latest release, which its package
 // manager may not offer yet, so the `package-manager` text promises no time.
 var SELF_REASON_TEXT = {
-    "package-manager": "Your package manager may not offer it yet. Update all installs it when it does.",
-    "nix": "Nix manages VGS on this computer. Update the VGS input of your flake to get it.",
-    "no-aur-helper": "This computer needs an AUR helper, paru or yay, to update VGS."
+    "package-manager": "Your package manager may not have it yet. Update all installs it as soon as it does.",
+    "nix": "On NixOS, update the VGS input of your flake to get it.",
+    "no-aur-helper": "To update VGS, install paru or yay, which install packages from the AUR."
 };
 
 // A VGS note names a new build even when it does not add to the pending total.
@@ -1368,7 +1368,7 @@ function sourceChipCount(row) {
     return row.count !== null && row.note ? Math.max(1, row.count) : row.count;
 }
 
-var SYSTEM_FIRST_TEXT = "System packages update first so package versions stay compatible.";
+var SYSTEM_FIRST_TEXT = "System packages come first, so that everything fits together.";
 
 // The pipeline asks once with candidate sources to admit the system step,
 // then again with the accepted sources and the snapshot probe's result.
@@ -1398,10 +1398,10 @@ function updatePlan(input) {
     var snapshot = replaces && input.snapshotSetting === "auto" && !!input.snapshotTool && !!input.elevator;
     var snapshotLine = "";
     if (replaces) {
-        if (input.snapshotSetting === "off") snapshotLine = "Snapshot: off in the plugin's settings";
-        else if (!input.snapshotTool) snapshotLine = "Snapshot: none, no snapper or timeshift found";
-        else if (!input.elevator) snapshotLine = "Snapshot: unavailable because administrator access is not available";
-        else snapshotLine = "Snapshot: " + input.snapshotTool + " through " + input.elevator + ", first";
+        if (input.snapshotSetting === "off") snapshotLine = "Snapshot: turned off in the settings";
+        else if (!input.snapshotTool) snapshotLine = "Snapshot: none, because neither Snapper nor Timeshift is installed";
+        else if (!input.elevator) snapshotLine = "Snapshot: none, because VGS has no administrator rights";
+        else snapshotLine = "Snapshot: made first, with " + input.snapshotTool;
     }
 
     var after = aur ? "after AUR updates" : "after the system upgrade";
@@ -1413,13 +1413,13 @@ function updatePlan(input) {
     case "aur-upgrade":
         label = "the AUR updates install the new VGS package";
         label += input.buildVersion ? " (" + input.buildVersion + ")." : ". The build version could not be checked.";
-        label += " paru's list shows the recipe's stored version, which may be older.";
+        label += " paru may show an older number.";
         break;
     case "none":
         switch (reason) {
-        case "no-aur-helper": label = "the " + input.packageName + " package is behind, and no AUR helper is here to update it"; break;
-        case "package-manager": label = "the " + input.packageName + " package updates with its package manager"; break;
-        case "nix": label = "its flake updates it"; break;
+        case "no-aur-helper": label = "a new version is out, but this computer has no paru or yay to install it"; break;
+        case "package-manager": label = "your package manager updates it"; break;
+        case "nix": label = "your flake updates it"; break;
         default: label = "current";
         }
         break;
@@ -1428,7 +1428,7 @@ function updatePlan(input) {
     if (input.systemBlocked && (rebuild || step === "aur-upgrade"))
         label = "skip the package update because the system upgrade is unavailable";
     var snapshotDetail = vgs && rebuild && input.snapshotSetting === "auto"
-        ? "This update takes a snapshot first if Snapper or Timeshift is set up." : "";
+        ? "Makes a snapshot first if Snapper or Timeshift is set up." : "";
     return {
         sources: sources, fileSources: files, step: step, upgrades: upgrades, rebuild: rebuild, replaces: replaces,
         systemText: systemFirst ? SYSTEM_FIRST_TEXT : "", snapshot: snapshot, snapshotLine: snapshotLine,
@@ -1485,7 +1485,7 @@ function rowReading(row, snapshotSetting) {
     if (note !== null) {
         switch (note.kind) {
         case "installHelper": return Object.assign(badge, { updatable: updatable, actionText: "Install paru and update",
-            detail: ["VGS needs an AUR helper to update.", detail, "The update window asks for your password if needed."].filter(Boolean).join(" ") });
+            detail: ["To update, VGS needs paru or yay.", detail, "The update window asks for your password if needed."].filter(Boolean).join(" ") });
         case "reason":
             if (!hasOwn(SELF_REASON_TEXT, note.reason)) throw new Error("updates: self reason " + JSON.stringify(note.reason) + " has no text");
             return Object.assign(badge, { updatable: false, detail: SELF_REASON_TEXT[note.reason] });

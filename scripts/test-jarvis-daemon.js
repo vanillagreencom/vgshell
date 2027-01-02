@@ -66,9 +66,9 @@ const writeCall = (directory, call) => {
 };
 async function homeReply(read, daemon, poll) {
     for (let attempts = 0; ; attempts++) {
-        const frames = read().filter(frame => ["start-text", "status"].includes(frame.type));
+        const frames = read();
         const answered = frames.findIndex(frame => frame.type === "status" && frame.daemon === daemon);
-        if (answered > 0 && frames[answered - 1].type === "start-text") return frames.slice(answered - 1, answered + 1);
+        if (answered >= 0) return frames[answered];
         await poll(attempts);
     }
 }
@@ -131,30 +131,6 @@ function stderrWriters(backend) {
     assert.equal(rows.filter(row => row[2] === "raw").length, 1, "jarvisd.js has one raw write");
     return rows;
 }
-async function homeReplyOrder() {
-    const stale = { type: "start-text", size: { kind: "read", layers: [] } };
-    const current = { type: "start-text", size: { kind: "read", layers: [{ layer: "home/AGENTS.md", tokens: 2110 }] } };
-    const frames = [stale, { type: "status", daemon: "ready" }, { type: "status", daemon: "ready" }];
-    const answer = [current, { type: "status", daemon: "locked" }];
-    let delivered = 0;
-    const own = await homeReply(() => frames, "locked", async () => {
-        assert.ok(delivered < answer.length, "the hello reply completes the wait");
-        frames.push(answer[delivered++]);
-    });
-    assert.equal(delivered, answer.length, "extra statuses cannot complete the hello");
-    assert.equal(layerTokens(own[0].size, "home/AGENTS.md"), 2110);
-    await assert.rejects(() => homeReply(() => [...frames.slice(0, 3), answer[1]], "locked", async () => {
-        assert.fail("the hello's own start-text is missing");
-    }), assert.AssertionError);
-    assert.throws(() => layerTokens(stale.size, "home/AGENTS.md"),
-        error => error instanceof assert.AssertionError && error.message.includes("layers=[]"));
-}
-function layerTokens(size, layer) {
-    const entry = size.layers?.find(entry => entry.layer === layer);
-    assert.ok(entry !== undefined, layer + " missing; layers=" + JSON.stringify(size.layers?.map(entry => entry.layer) ?? size.kind));
-    return entry.tokens;
-}
-
 async function inside() {
     const Protocol = require(path.join(tree, "bin/lib/qml-library.js")).load(path.join(tree, "shell/plugins/vgs.jarvis/JarvisProtocol.js"));
     process.chdir(process.env.JARVIS_TEST_ROOT);
@@ -167,7 +143,6 @@ async function inside() {
     let cases = 0;
     stderrWriters(path.join(tree, "shell/plugins/vgs.jarvis/backend"));
     cases++;
-    await homeReplyOrder();
     cases++;
     async function run(file, chunks, code, reason = null, expected = [], observations = null) {
         const child = cp.spawn("node", [file, "--tree", tree], { env: {
@@ -200,8 +175,8 @@ async function inside() {
             const keepMemoryInbox = expected.some(frame => frame.type === "memory-inbox");
             const keepHomes = expected.some(frame => frame.type === "homes");
             // The Voice offers, the instructions row, the home's drift, its
-            // reply choices and the start text's size each judgement sends.
-            const shownTypes = ["voices", "instructions", "home-drift", "replies", "start-text"];
+            // reply choices each judgement sends.
+            const shownTypes = ["voices", "instructions", "home-drift", "replies"];
             const keepShown = expected.some(frame => shownTypes.includes(frame.type));
             const publicFrames = frames.filter(frame => ["task-list", "audit-failures"].includes(frame.type));
             for (const frame of frames.filter(frame => frame.type === "owner-asks")) {
@@ -476,14 +451,6 @@ async function inside() {
         // Read the actual stdout payload before any client-side filtering.
         const shown = () => frames().filter(frame => frame.type === "instructions").map(frame => frame.instructions);
         const instructions = () => shown().at(-1);
-        // The start text's size each judgement sends: the home layers it
-        // names, or unreadable.
-        const sizes = () => frames().filter(frame => frame.type === "start-text").map(frame => frame.size);
-        const sizeLayers = () => {
-            const size = sizes().at(-1);
-            assert.ok(size !== undefined, "a judgement sends the start text's size");
-            return size.kind === "read" ? size.layers.map(entry => entry.layer) : size.kind;
-        };
         // The Voice offers, sent when they change: with no local setup the
         // local provider offers none, however many hellos follow.
         const offered = () => frames().filter(frame => frame.type === "voices").map(frame => frame.voices);
@@ -494,7 +461,7 @@ async function inside() {
         let locked = false;
         // A request can publish extra statuses before the following hello.
         // Revision is fixed for a daemon; alternate the mutable lock flag so
-        // only this hello can send its status, preceded by its start-text.
+        // only this hello can send its status.
         const step = async (lines, want) => {
             const at = frames().length;
             for (const line of lines) {
@@ -523,8 +490,6 @@ async function inside() {
             await step([hello], [others]);
             await reachFor("", "unavailable", "no-home");
             assert.deepEqual(instructions(), { kind: "none" }, "no home, no instructions");
-            assert.deepEqual(sizeLayers(), [], "no home, no home layer in the start text");
-            assert.ok(sizes().at(-1).tokens > 0, "the shipped guidance alone has a size");
             assert.deepEqual(offered(), [[]], "a provider whose voices cannot be read offers none");
             await step([named("~/home-missing")], [["home=missing", ...others]]);
             await reachFor("~/home-missing", "unavailable", "not-set-up");
@@ -563,28 +528,25 @@ async function inside() {
             } else {
                 await step([{ ...intent("say"), text: "fixture request" }, named("~/home-chosen")], [others, others]);
             }
-            assert.deepEqual(instructions(), { kind: "set", overBudget: false }, "set instructions carry no file text");
-            const bare = sizes().at(-1);
+            assert.deepEqual(instructions(), { kind: "set", bytes: fs.statSync(path.join(chosen, "AGENTS.md")).size, limit: 8192, voiceRules: "" }, "set instructions carry no file text");
+            const skill = path.join(chosen, "skills", "voice");
+            fs.mkdirSync(path.join(skill, "references"), { recursive: true });
+            fs.writeFileSync(path.join(skill, "SKILL.md"), "---\njarvis-voice: true\njarvis-voice-rules: spoken\n---\n# Voice\n");
+            fs.writeFileSync(path.join(skill, "references", "spoken.md"), "Speak briefly.");
             fs.writeFileSync(path.join(chosen, "AGENTS.md"), "## Notes\nCalm.\n" + "x".repeat(8193) + "\n");
             await step([named("~/home-chosen")], [others]);
             assert.deepEqual(cautions().at(-1), ["guidance=agents-over-budget"], "an AGENTS.md over its budget is a caution of a ready folder");
-            assert.deepEqual(instructions(), { kind: "set", overBudget: true }, "over-budget instructions carry no file text");
-            // The layer is 8,283 bytes with its heading: about 2,110 tokens at
-            // the recorded ratio. The upper bounds fail a size sent in bytes.
-            const agentsTokens = layerTokens(sizes().at(-1), "home/AGENTS.md");
-            assert.ok(agentsTokens > 2000 && agentsTokens < 2300, "an AGENTS.md over its budget is counted whole, in tokens: " + agentsTokens);
-            const grown = sizes().at(-1).tokens - bare.tokens;
-            assert.ok(grown > 2000 && grown < 2300, "and the whole start text grows with it, in tokens: " + grown);
+            assert.deepEqual(instructions(), { kind: "set", bytes: 8209, limit: 8192, voiceRules: "skills/voice/references/spoken.md" }, "the reading names the file and its size without carrying either text");
+            fs.rmSync(skill, { recursive: true });
             fs.writeFileSync(path.join(chosen, "AGENTS.md"), "# Short again\n\nCalm\u2028and brief.\n");
             await step([intent("talk-down"), named("~/home-chosen")], [others]);
             assert.deepEqual(cautions().at(-1), [], "a text back within its budget is no caution");
-            assert.deepEqual(instructions(), { kind: "set", overBudget: false }, "each judgement reads the instructions again");
+            assert.deepEqual(instructions(), { kind: "set", bytes: fs.statSync(path.join(chosen, "AGENTS.md")).size, limit: 8192, voiceRules: "" }, "each judgement reads the instructions again");
             fs.writeFileSync(path.join(chosen, "AGENTS.md"), " \n\t");
             await step([named("~/home-chosen")], [others]);
-            assert.deepEqual(instructions(), { kind: "empty", overBudget: false }, "a blank file reports empty");
+            assert.deepEqual(instructions(), { kind: "empty", bytes: fs.statSync(path.join(chosen, "AGENTS.md")).size, limit: 8192, voiceRules: "" }, "a blank file reports empty");
             await step([named("~/home-linked")], [["home=link", ...others]]);
             assert.deepEqual(instructions(), { kind: "unreadable" }, "a refused folder carries no instructions");
-            assert.equal(sizeLayers(), "unreadable", "a refused folder has no size");
             assert.equal(fs.lstatSync(path.join(linked, "state")).isSymbolicLink(), true, "a refused folder keeps its link");
             await step([{ ...intent("say"), text: "fixture request" }, named("/etc/vgs-jarvis-home")], [["home=link", ...others], ["home=path", ...others]]);
             child.stdin.end();
@@ -688,9 +650,6 @@ async function inside() {
     await control("reach-placed-setting", 'home: () => context.settings.home === "" ? null : context.settings.home,',
         'home: () => homeFolder.state.kind === "ready" ? homeFolder.state.path : null,', homeStatus);
     await control("drift-selected", "        if (drift !== null) drift.select(homeFolder.state.kind === \"ready\" ? homeFolder.state.path : null);\n", "", homeStatus);
-    await control("start-text-each-judgement", "        publishStartText();\n        configured(", "        configured(", homeStatus);
-    await control("start-text-total-tokens", "tokens: Guidance.tokens(read.start),", "tokens: read.start,", homeStatus);
-    await control("start-text-layer-tokens", "tokens: Guidance.tokens(layer.bytes) }", "tokens: layer.bytes }", homeStatus);
     await control("home-refusal", 'return { path: folder, state: { kind: "refused", cause } };', 'return { path: folder, state: { kind: "none" } };', homeStatus);
     await control("home-engine", "directories: context.directories, home: () => homeFolder.state, rejudge: judgeSetup,", "directories: context.directories, rejudge: judgeSetup,", homeStatus);
     await control("home-each-hello", "                judgeSetup();\n", "                if (first) judgeSetup(); else configured(engine.configure(context.settings));\n", homeStatus);

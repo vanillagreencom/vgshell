@@ -197,7 +197,7 @@
       "setup": true,
       "actions": {
         "enable": {
-          "label": "Enable",
+          "label": "Turn on",
           "system": "service-tailscaled"
         },
         "allow": {
