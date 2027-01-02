@@ -568,7 +568,7 @@ expect "no list runs before a trigger" "$(texts "$agent_name" "Not installed" "N
 release_runs
 expect_poll "the install run's presenter exits" moved ended_record_moved vgs.devtools/install "$install_before"
 expect_poll "the install run ended in the core record" moved ended_record_moved vgs.devtools/install "$install_before"
-expect_poll "the list read after the run shows the agent installed" "$(texts "$agent_name" 1.0.0 Installed Update Remove Version Pin)" row_texts "$agent_name"
+expect_poll "the list read after the run shows the agent installed" "$(texts "$agent_name" 1.0.0 Installed Update Remove Version "Keep version")" row_texts "$agent_name"
 cat >"$shim/mise" <<EOF
 #!/usr/bin/env bash
 case "\$1" in

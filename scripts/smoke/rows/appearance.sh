@@ -387,13 +387,13 @@ fi
 expect "the Motion section summons" ok ipc shell summon window vgs.system '{"pane":"vgs.motion"}'
 expect_poll "the Motion section is mounted" '["vgs.motion"]' window_panes
 expect_poll "Style draws its Select" 0 ipc smoke readMatchingDescendant window vgs.motion Select model Smooth,Snappy currentIndex
-expect_poll "the Motion row names no source for the theme's value" '""' app_row vgs.motion Motion messageKind
-expect_poll "the keyboard starts on the Motion switch" '["Switch",""]' app_focus vgs.motion
-type_keys -k space || fail "Space on the Motion switch failed"
+expect_poll "the Animations row names no source for the theme's value" '""' app_row vgs.motion Animations messageKind
+expect_poll "the keyboard starts on the Animations switch" '["Switch",""]' app_focus vgs.motion
+type_keys -k space || fail "Space on the Animations switch failed"
 expect_poll "Space turns Motion off in the file" '{"motion": false}' app_saved
 expect_poll "every duration goes still" 0 ipc smoke themeValue motion.duration.normal
-expect_poll "the Motion row reads the user's value" '"user"' app_row vgs.motion Motion messageKind
-app_click_action vgs.motion Motion themeWords
+expect_poll "the Animations row reads the user's value" '"user"' app_row vgs.motion Animations messageKind
+app_click_action vgs.motion Animations themeWords
 expect_poll "Use theme value removes Motion from the file" null app_saved
 expect_poll "the durations move again" 150 ipc smoke themeValue motion.duration.normal
 app_animations_was="$(hypr_bool animations:enabled)" || fail "Hyprland's own animations setting is unreadable"

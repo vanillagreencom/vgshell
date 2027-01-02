@@ -211,11 +211,11 @@ EOF_STAND
   pm_closed "Escape closes the menu"
 
   pm_open "pointer"
-  pm_pointer_hold Suspend 1.2 || fail "the short pointer hold failed"
+  pm_pointer_hold Sleep 1.2 || fail "the short pointer hold failed"
   expect_poll "a pointer press selects its row" '"suspend"' pm_read selected
   expect "a 1.2 s pointer hold runs nothing past the deadline" '[]' pm_quiet 2500
-  pm_pointer_hold Suspend 2.4 || fail "the full pointer hold failed"
-  expect_poll "a 2 s pointer hold runs Suspend once" '["suspend"]' pm_runs
+  pm_pointer_hold Sleep 2.4 || fail "the full pointer hold failed"
+  expect_poll "a 2 s pointer hold runs Sleep once" '["suspend"]' pm_runs
   pm_closed "the pointer's run closes the menu"
 
   # A press beside the card during a key hold ends the hold at the press,
