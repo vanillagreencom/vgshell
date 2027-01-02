@@ -60,7 +60,10 @@
     "source": "https://ollama.com/library",
     "packages": {"downloadBytes": 3329860846, "installedBytes": 7143435550},
     "models": [
-      {"id": "bonsai-2-27b", "name": "Bonsai 2 27B", "tag": "bonsai-2:27b-q2_0", "version": "f3c4f42086593225d8be9bb4270658d0e05f5232fb2b5e8faa49ef74d2cc843a", "bytes": 8255266275, "need": 11132, "requires": "0.40.6", "license": "Apache 2.0", "layers": {"4f99aed01b8a877e153f9aa6569a4440fe17c59701cc0953e36d7f460549e70e": 7626008928, "6807ede61d570bb86ba34b756a0fa109edc33668604de867c6ea6d8f1d631903": 629246976}}
+      {"id": "bonsai-2-27b", "name": "Bonsai 2 27B", "tag": "bonsai-2:27b-q2_0", "version": "f3c4f42086593225d8be9bb4270658d0e05f5232fb2b5e8faa49ef74d2cc843a", "bytes": 8255266275, "need": 11132, "requires": "0.40.6", "license": "Apache 2.0", "layers": {"4f99aed01b8a877e153f9aa6569a4440fe17c59701cc0953e36d7f460549e70e": 7626008928, "6807ede61d570bb86ba34b756a0fa109edc33668604de867c6ea6d8f1d631903": 629246976}, "right": 30, "requests": 30},
+      {"id": "qwen3.5-9b", "name": "Qwen3.5 9B", "tag": "qwen3.5:9b-q4_k_m", "version": "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90", "bytes": 6550825550, "need": 8012, "requires": "0.40.6", "license": "Apache 2.0", "right": 18, "requests": 20, "layers": {"f836f08f921193f4d6b6a6952dba0a6fb116759d26a757bcb395d570d73976ca": 921704832, "02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d": 5629109120}},
+      {"id": "qwen3.5-4b", "name": "Qwen3.5 4B", "tag": "qwen3.5:4b-q4_k_m", "version": "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04", "bytes": 3324173934, "need": 5386, "requires": "0.40.6", "license": "Apache 2.0", "right": 8, "requests": 10, "layers": {"e56a899b1540860385465756dd308c84417410b94dbc1c380adffd20a921ca60": 675569120, "a9d0a3e1d8c91732a3812becd31f8d4a8ff57414903f226306069f0437e2ac50": 2648593216}},
+      {"id": "bonsai-2-4b", "name": "Bonsai 2 4B", "tag": "bonsai-2:4b-q2_0", "version": "93edd652c9326fb1e782c1f54e997ce6a46e2351c763777db0c63b8a51cf6bec", "bytes": 1579008522, "need": 3748, "requires": "0.40.6", "license": "Apache 2.0", "right": 9, "requests": 10, "layers": {"64a5183b44921bdb5ac4a6f5f92007821d6ebe5c66997d3c147fd214ab9433d4": 1212103520, "db939d5f9b7014137810205e91d05e5f54afd72b0b3af9d33bd7d82f7906a55d": 366894624}}
     ]
   },
   "fixture": {

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Under AI model in Jarvis Voice settings, Set up local model shows the download size and graphics memory Bonsai 2 27B needs. It asks before downloading, shows progress and tests the model on your computer. If it passes, Jarvis Voice uses it and keeps your previous choice as the first backup. Remove shows how much disk space you got back.
+- Under AI model in Jarvis Voice settings, Set up local model lists four measured models with their graphics memory and test results. Choose a model that fits and see its download size before you agree. It asks before downloading, shows progress and tests the model on your computer. If it passes, Jarvis Voice uses it. You can keep your previous choice as the first backup or leave out cloud backups. Remove lets you choose one model and shows how much disk space you got back.
 
 - Every list in Settings works in one way: a cross in the entry removes it after a question, and the last row adds one. An entry with several fields opens in place. For plugins, use `EntryList` in place of `RowAction` with `removesItem`, which is gone. A `list` setting takes `noun`, what one entry is called, and `summary`, the fields that a closed entry shows.
 

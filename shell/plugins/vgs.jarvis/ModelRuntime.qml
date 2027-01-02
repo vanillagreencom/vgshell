@@ -89,7 +89,7 @@ LocalRuntime {
         if (completion === "") return;
         const action = completion;
         completion = "";
-        const ok = action === "setup" ? accounts.applyLocalModel(reading.model)
+        const ok = action === "setup" ? accounts.applyLocalModel(reading.model, reading.noCloud)
             : accounts.removeLocalModels(reading.removed);
         if (!ok && action === "remove") failedRemoval = reading.removed;
         if (!ok && action === "setup") {

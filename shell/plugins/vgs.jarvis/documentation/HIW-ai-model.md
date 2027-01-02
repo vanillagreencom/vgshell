@@ -19,11 +19,11 @@ In Jarvis Voice settings, look under AI model for [Local model](page:vgs.jarvis/
 
 Bonsai 2 27B answered all ten questions correctly in each of three tests on an NVIDIA GeForce RTX 5090. It used up to 11,132 MiB of graphics memory. The median time to the first word was 0.35, 0.31 and 0.36 seconds after the model received the tool result or the question. The first answer after loading the model took longer.
 
-Set up local model opens a window with the download size, graphics memory and license. It also shows what Ollama needs if you have to install it. Ollama runs the model on this computer. Setup stops if Ollama accepts connections from other computers.
+Set up local model lists each model with its graphics memory and test score. Only a model that fits now is available. Jarvis recommends a model only if it answered every test request correctly. A model that made mistakes can get your requests wrong too. After you choose, the window shows its download size and license. It also shows what Ollama needs if you have to install it. Ollama runs the model on this computer. Setup stops if Ollama accepts connections from other computers.
 
 After you agree, the window shows how much of the download is complete. Press Ctrl+C to stop the download. If the model is already here, setup can test it without another download.
 
-Jarvis Voice changes your choice only after the model passes a test request with a tool. This ends the conversation. Your previous choice becomes the first backup. A backup can send your last request elsewhere, as [What leaves my computer when I use Jarvis Voice?](HIW-what-leaves.md) explains.
+Jarvis Voice changes your choice only after the model passes a test request with a tool. This ends the conversation. The window lists the cloud models that can get your last request. Keep cloud backups puts your previous choice first. No cloud backups keeps only local models in the backup list after the test passes. A backup can send your last request elsewhere, as [What leaves my computer when I use Jarvis Voice?](HIW-what-leaves.md) explains.
 
 ## A stopped download or test
 
@@ -31,7 +31,7 @@ If the connection breaks while Ollama checks the files, it may still finish. Use
 
 If the model is there but still needs a test, use Set up local model to try again or Remove to take it off this computer.
 
-Remove names the models and shows how much disk space you could get back. After removal it shows how much space you got back. Jarvis Voice leaves your own models alone. If you replaced a model with a different version, it keeps that version too. Models can share files, so you may get little space back. Ollama stays installed.
+Remove lets you choose one model and shows how much disk space you could get back. If you use that model now, the question names the next choice and says if it runs in the cloud. After removal it shows how much space you got back. Jarvis Voice leaves your own models alone. If you replaced a model with a different version, it keeps that version too. Models can share files, so you may get little space back. Ollama stays installed and keeps running if you have other models.
 
 If Jarvis Voice was using the removed model, it uses the first remaining backup. With no backup, you can choose a provider under AI model.
 

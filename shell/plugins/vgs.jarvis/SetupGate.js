@@ -1435,7 +1435,7 @@ function localModelStep(value, settings, ollama, failed) {
     var row = { tone: value.tone, text: value.text };
     if (typeof value.action === "string") row.action = value.action;
     if (value.aside === true) row.aside = true;
-    if (value.model && (settings.brain !== ollama || settings.model !== value.model)) {
+    if (value.model) {
         row.action = "setup";
         row.aside = true;
     }

@@ -258,6 +258,18 @@ Item {
             compare(host.writes, []);
         }
 
+        function test_no_cloud_backups_keeps_local_choices() {
+            const remote = { name: "2", brain: "other", model: "remote" };
+            const host = open(Object.assign({ fallbacks: [other, remote] }, prior));
+            read(host, []);
+            host.reader.localIds = [local, "local:offline"];
+            const offline = { name: "3", brain: "local:offline", model: "other" };
+            host.user = Object.assign({ fallbacks: [other, remote, offline] }, prior);
+            verify(host.reader.applyLocalModel(copy, true));
+            compare(host.user.fallbacks, [other, offline]);
+            compare(host.stored, local + " " + copy + " ");
+        }
+
         function test_remove_only_the_deleted_copies_and_promote_once() {
             const saved = { name: "2", brain: prior.brain, model: prior.model };
             const removed = { name: "3", brain: local, model: copy };
@@ -354,7 +366,7 @@ Item {
             host.viewed = true;
             wait(0);
             finishLocal(probe, { tone: "ok", text: "Ready", action: "remove", model: copy });
-            compare(host.published.localModel.action, "remove");
+            compare(host.published.localModel.action, "setup");
             compare(host.modelWrites, 4);
             host.write("model", other.model);
             wait(0);
@@ -362,15 +374,15 @@ Item {
             compare(host.published.localModel.aside, true);
             host.write("model", copy);
             wait(0);
-            compare(host.published.localModel.action, "remove");
+            compare(host.published.localModel.action, "setup");
             host.write("brain", prior.brain);
             wait(0);
             compare(host.published.localModel.action, "setup");
-            compare(host.modelWrites, 7);
+            compare(host.modelWrites, 4);
             // Let the event loop run without polling or answering a second
             // probe. The counts, not elapsed time, judge the idle state.
             wait(3000);
-            compare(host.modelWrites, 7);
+            compare(host.modelWrites, 4);
             compare(starts, 2);
             verify(!probe.running);
         }

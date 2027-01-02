@@ -34,7 +34,7 @@ PY
 
 # The sandbox copy answers only model status from this fixture. The setup
 # window uses the product's plan over a stand-in card and server. Its own
-# private script refuses every verb except plan, even on a stray confirmation.
+# private script refuses every verb except choices and plan, even on a stray confirmation.
 jarvis_model_fixture() { # WORLD PLUGIN
   python3 -I - "$1" "$2" <<'PY'
 import importlib.machinery, importlib.util, json, sys
@@ -48,6 +48,9 @@ loader.exec_module(engine)
 value = json.loads((plugin / "artifacts.json").read_text())
 row = value["localModels"]["models"][0]
 engine.model_row = lambda *args: row
+engine.model_room_available = lambda *args: 24000
+engine.card_memory = lambda *args: (24000 * 2**20, 0)
+engine.model_settings = lambda *args: {"active": None, "backups": []}
 engine.listener = lambda: 1000
 engine.ollama_action = lambda *args: "ready"
 engine.models = lambda path: []
@@ -55,12 +58,15 @@ engine.require_version = engine.require_card = engine.model_room = lambda *args:
 engine.model_folder = lambda owner: world
 status = engine.model_status(None, value, world, world)
 assert status["action"] == "setup" and status["tone"] == "info" and row["name"] in status["text"], status
-plan = engine.model_plan(None, value, world, world, "unused")
+choices = engine.model_choices(None, value, world, world)
+plan = engine.model_plan(None, value, world, world, "unused", row["id"])
 assert any(row["license"] in line for line in plan[2:])
 (world / "plan").write_text("\n".join(plan) + "\n")
 (world / "setup-local").write_text(
-    "import sys\nif sys.argv[1:3] != ['model', 'plan']: raise SystemExit(71)\n"
-    f"print({(world / 'plan').read_text()!r}, end='')\n")
+    "import sys\n"
+    f"if sys.argv[1:] == ['model', 'choices']: print({chr(10).join(choices)!r})\n"
+    f"elif sys.argv[1:3] == ['model', 'plan'] and sys.argv[-1] == {row['id']!r}: print({(world / 'plan').read_text()!r}, end='')\n"
+    "else: raise SystemExit(71)\n")
 (world / "original").write_bytes(script.read_bytes())
 source = script.read_text()
 marker = "    if args.verb == \"model\":"
@@ -112,7 +118,7 @@ scene_jarvis-model() { # MODE
   if [[ -f $world/original ]]; then
     cp -- "$world/original" "$plugin/setup-local" || return 1
     terminal_world_style "$world" || return 1
-    terminal_world_gum "$world" confirm || return 1
+    terminal_world_gum "$world" choose || return 1
     cp -R -- "$plugin/tui" "$world/tui" || return 1
     terminal_shot "$world" "$page-question" org.vgs.tui 'AI model on this computer' \
       env VGS_PLUGIN_DIR="$world" VGS_TUI_LIB="$repo/bin/lib/tui.sh" VGS_PLUGIN_ID=vgs.jarvis \

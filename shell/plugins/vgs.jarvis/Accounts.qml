@@ -41,6 +41,7 @@ Item {
     // The account's identity is independent of whether the listener was up
     // when we last read the list. Never guess it from a display label.
     property string ollama: ""
+    property var localIds: []
     readonly property string brain: shell === null ? "" : shell.settings.brain
     // The sign-in and the model save() last saw, null before its first
     // sight of them.
@@ -126,12 +127,13 @@ Item {
 
     // The setup and removal windows have already asked. Keep the previous
     // provider and model first, reusing its list name when it was there.
-    function applyLocalModel(model) {
+    function applyLocalModel(model, noCloud) {
         if (shell === null || ollama === "" || !model) return false;
         const saved = shell.settings;
         const same = row => row.brain === saved.brain && row.model === saved.model;
-        let fallbacks = saved.fallbacks;
-        if (saved.brain !== "" && !same({ brain: ollama, model })) {
+        const local = row => localIds.includes(row.brain);
+        let fallbacks = noCloud ? saved.fallbacks.filter(local) : saved.fallbacks;
+        if (saved.brain !== "" && (!noCloud || local(saved)) && !same({ brain: ollama, model })) {
             let previous = fallbacks.find(same);
             if (previous === undefined) {
                 let n = 1;
@@ -151,7 +153,8 @@ Item {
         const fallbacks = saved.fallbacks.filter(row => !removed(row));
         if (!removed(saved))
             return saveLocalChoice({ fallbacks, brain: saved.brain, model: saved.model, effort: saved.effort });
-        const next = fallbacks.shift() || { brain: "", model: "" };
+        const index = fallbacks.findIndex(row => row.brain !== "");
+        const next = index < 0 ? { brain: "", model: "" } : fallbacks.splice(index, 1)[0];
         return saveLocalChoice({ fallbacks, brain: next.brain, model: next.model, effort: "" });
     }
 
@@ -278,6 +281,7 @@ Item {
             keyList = value.keys;
             providers = value.providers;
             if (typeof value.ollama === "string") ollama = value.ollama;
+            if (value.localIds) localIds = Object.values(value.localIds);
             const accounts = value.accounts.map(item => Words.accountHint(item) === "" ? { label: item.label, value: item.value }
                 : { label: item.label, value: item.value, hint: Words.accountHint(item) });
             const apps = Words.appRows(value.apps, { kind: "found", partial: value.search.partial });

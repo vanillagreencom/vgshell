@@ -293,6 +293,8 @@ world(async () => {
     const stopped = new Accounts(directory, env);
     stopped.discover();
     assert.equal(stopped.status().ollama, localId);
+    assert.deepEqual(stopped.status().localIds, store.status().localIds);
+    assert.equal(stopped.status().localIds.ollama, localId);
     assert.equal(stopped.status().brains.some(choice => choice.value === localId), false);
     mode("ports", "present");
     cases++;
@@ -447,6 +449,14 @@ world(async () => {
             { kind: "local", origin: "http://127.0.0.1:11434" });
         assert.deepEqual(judge.resolve(local.id), { id: local.id, provider: "ollama", label: "local",
             source: local.source, model: "" });
+        const choices = judge.modelChoices({ brain: keyring.id, model: "current", fallbacks: [
+            { brain: local.id, model: "mine" }, { brain: other.id, model: "next" },
+            { brain: "unknown", model: "unknown" }
+        ] });
+        assert.equal(choices.active.local, false);
+        assert.ok(choices.active.text.includes("chosen label"));
+        assert.deepEqual(choices.backups.map(item => [item.local, item.ollama]), [[true, true], [false, false], [false, false]]);
+        assert.ok(choices.backups[1].text.includes("next"));
         // A speech-only key is found, with no model, and the engine refuses it.
         const speech = found.find(item => item.provider === "elevenlabs");
         assert.ok(speech, "a speech-only key reference exists");

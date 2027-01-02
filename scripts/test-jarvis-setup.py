@@ -2508,13 +2508,13 @@ class Model(MachineFixture, unittest.TestCase):
     list of models is this suite's own."""
 
     ROWS = [{"id": "big", "name": "Big", "tag": "big:q4", "version": "a" * 64, "bytes": 6_000_000_000, "need": 21121, "requires": "0.40.18",
-             "license": "Apache 2.0", "layers": {"1" * 64: 5_000_000_000, "2" * 64: 900_000_000}},
+             "license": "Apache 2.0", "right": 10, "requests": 10, "layers": {"1" * 64: 5_000_000_000, "2" * 64: 900_000_000}},
             {"id": "mid", "name": "Mid", "tag": "mid:q4", "version": "b" * 64, "bytes": 3_000_000_000, "need": 14418, "requires": "0.30.0",
-             "license": "Apache 2.0", "layers": {"3" * 64: 2_900_000_000}},
+             "license": "Apache 2.0", "right": 8, "requests": 10, "layers": {"3" * 64: 2_900_000_000}},
             {"id": "low", "name": "Low", "tag": "low:q4", "version": "c" * 64, "bytes": 2_000_000_000, "need": 7598, "requires": "0.30.0",
-             "license": "Apache 2.0", "layers": {"4" * 64: 1_900_000_000}},
+             "license": "Apache 2.0", "right": 8, "requests": 10, "layers": {"4" * 64: 1_900_000_000}},
             {"id": "tiny", "name": "Tiny", "tag": "tiny:q4", "version": "d" * 64, "bytes": 1_000_000_000, "need": 2670, "requires": "0.30.0",
-             "license": "Apache 2.0", "layers": {"5" * 64: 900_000_000}}]
+             "license": "Apache 2.0", "right": 8, "requests": 10, "layers": {"5" * 64: 900_000_000}}]
     BIG = "vgs-jarvis:big-" + "a" * 12
     # Each need is 300 MiB, the spare room, under what this suite's cards
     # leave a model. So with 1 MiB less room the next one is the pick.
@@ -2532,7 +2532,7 @@ class Model(MachineFixture, unittest.TestCase):
         self.packages = spec["localModels"]["packages"]
         spec["localModels"]["models"] = self.ROWS
         (self.plugin / "artifacts.json").write_text(json.dumps(spec))
-        for tool in ("setpriv", "node", "bash", "dirname", "mkdir", "cat", "sh", "python3", "stty"):
+        for tool in ("setpriv", "node", "bash", "dirname", "mkdir", "cat", "sh", "python3", "stty", "grep"):
             found = shutil.which(tool)
             if found is not None:
                 (self.commands / tool).symlink_to(os.path.realpath(found) if tool == "python3" else found)
@@ -2550,9 +2550,22 @@ printf '%s\\n' "$@\"""")
         (self.root / "bin/lib/tui.sh").write_text('source "' + str(REPO / "bin/lib/tui.sh") + """"
 vgs_tui_confirm() { local -a asked given; printf '%s\\n' "$1"; printf '%s\\n' "$1" >>"$ROOT/questions"; mapfile -t asked <"$ROOT/questions"; mapfile -t given <"$ROOT/answers"; return "${given[${#asked[@]} - 1]}"; }
 vgs_tui_cancelled() { vgs_tui_text "$1"; }
+vgs_tui_choose() {
+  while [[ $1 != -- ]]; do shift; done
+  shift
+  pick=${PICK:-}
+  if [[ $1 == *$'\t'keep ]]; then pick=${BACKUPS:-keep}; fi
+  for option in "$@"; do
+    [[ -z $pick || $option == *$'\t'"$pick" ]] || continue
+    printf '%s\n' "${option##*$'\t'}"
+    return
+  done
+  return 1
+}
 """)
         self.program("vgshell", """printf '%s\\n' "$*" >>"$ROOT/calls"
 case "$*" in
+  "plugin settings vgs.jarvis") cat "$ROOT/choices" ;;
   "system status --json") cat "$ROOT/service" ;;
   "system apply service-ollama") [ ! -e "$ROOT/apply-fails" ] || exit 1; cat "$ROOT/listening" >"$ROOT/net/tcp"; printf '{"steps":{"service-ollama":{"state":"ready","reason":"active"}}}' >"$ROOT/service" ;;
   "system undo service-ollama") ;;
@@ -2562,6 +2575,12 @@ case "$*" in
 esac""", self.root / "bin")
         (self.commands / "chmod").symlink_to(shutil.which("chmod"))
         self.vgshell = str(self.root / "bin/vgshell")
+        (self.root / "choices").write_text(json.dumps({"brain": "", "model": "", "fallbacks": []}))
+        (self.root / "shell").symlink_to(REPO / "shell")
+        for file in (REPO / "bin/lib").iterdir():
+            link = self.root / "bin/lib" / file.name
+            if not link.exists():
+                link.symlink_to(file)
         self.state = self.root / "state/vgshell/jarvis"
         self.settings = self.root / "home/.config/vgshell/shell.json"
         self.settings.write_text('{"plugins": {"vgs.jarvis": {"brain": "claude-code"}}}')
@@ -2640,10 +2659,10 @@ esac""", self.root / "bin")
         return answer, words.getvalue()
 
     def plan(self):
-        return self.verb("model_plan", self.judge, self.value, self.state, self.data, self.vgshell)[0]
+        return self.verb("model_plan", self.judge, self.value, self.state, self.data, self.vgshell, "big")[0]
 
     def install(self):
-        return self.verb("model_install", self.judge, self.value, self.state, self.data)
+        return self.verb("model_install", self.judge, self.value, self.state, self.data, "big", "keep")
 
     def ready(self):
         return self.module.passed_copy(self.state) if self.state.exists() else None
@@ -2683,6 +2702,62 @@ esac""", self.root / "bin")
                     self.refused(row, want)
                 else:
                     self.assertEqual(row["id"], want)
+
+    def test_fitting_choices_and_recommendation(self):
+        for total, free, ids, recommended in (
+                (32607, 32607, ["big", "mid", "low", "tiny"], True),
+                (24564, 24564, ["mid", "low", "tiny"], False),
+                (32607, 9000, ["low", "tiny"], False),
+                (8188, 8188, ["tiny"], False)):
+            with self.subTest(total=total, free=free):
+                self.card(total, free)
+                options = self.module.model_choices(self.judge, self.value, self.state, self.data)
+                self.assertEqual([line.split("\t")[1] for line in options if "\t" in line], ids)
+                self.assertEqual(sum("Recommended" in line for line in options), int(recommended))
+                self.assertIn("free now", options[0])
+                self.assertIn("reserve", options[1])
+                self.assertTrue(all("test requests right" in line for line in options[2:]))
+                self.assertEqual("No model for this card" in options[2], total < 32607)
+        for total, free, reason in [(None, 0, "model=no-card"), (8187, 8187, "model=no-fit"), (32607, 1, "model=card-busy")]:
+            self.card(total, free)
+            self.refused(self.verb("model_choices", self.judge, self.value, self.state, self.data)[0], reason)
+        self.assertFalse(self.server.sent("POST", "/api/generate"))
+
+    def test_an_explicit_choice_cannot_change_at_install(self):
+        self.server.row = self.ROWS[1]
+        self.server.script["pulled"] = self.ROWS[1]["version"]
+        self.env["PICK"] = "mid"
+        result, _ = self.window("setup-model.sh")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.server.sent("POST", "/api/pull")[0]["model"], "mid:q4")
+        self.assertEqual(self.ready(), self.module.copy_name(self.ROWS[1]))
+        self.assertIn("This model can get a request wrong", result.stdout)
+        self.card(32607, 100)
+        self.refused(self.verb("model_install", self.judge, self.value, self.state, self.data, "mid", "keep")[0], "model=card-busy")
+        self.assertEqual(len(self.server.sent("POST", "/v1/chat/completions")), 1)
+
+    def test_cloud_choices_are_named_and_applied_only_on_success(self):
+        (self.root / "choices").write_text(json.dumps({"brain": "unknown", "model": "first",
+                                                       "fallbacks": [{"brain": "other", "model": "second"}]}))
+        self.env["BACKUPS"] = "local"
+        result, _ = self.window("setup-model.sh", 1)
+        self.assertEqual(result.returncode, 130)
+        self.assertIn("first", result.stdout)
+        self.assertIn("second", result.stdout)
+        self.assertFalse((self.state / "local-model.json").exists())
+        result, _ = self.window("setup-model.sh")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.status()["noCloud"])
+        self.assertEqual(self.status()["model"], self.BIG)
+
+    def test_removal_names_the_next_cloud_model(self):
+        self.server.names = {self.BIG: "c" * 64}
+        self.own_copies(self.BIG)
+        self.module.model_settings = lambda *_: {"active": {"ollama": True, "model": self.BIG},
+                                                  "backups": [{"brain": "openai", "ollama": False, "known": True, "text": "OpenAI · GPT", "local": False}]}
+        question = self.module.model_removal(self.state, self.BIG, self.vgshell)
+        self.assertIn("OpenAI · GPT in the cloud", question)
+        self.assertFalse(self.server.sent("DELETE", "/api/delete"))
 
     def test_plan_refuses_before_the_question(self):
         mine = {"big:q4": "9" * 64}
@@ -2778,7 +2853,7 @@ esac""", self.root / "bin")
         # A second run downloads nothing.
         self.assertIsNone(self.install()[0])
         self.assertEqual(len(self.server.sent("POST", "/api/pull")), 1)
-        self.assertIsNone(self.verb("model_remove", self.state)[0])
+        self.assertIsNone(self.verb("model_remove", self.state, self.BIG)[0])
         self.assertEqual(self.server.names, his)
         self.assertEqual(self.status()["removed"], [self.BIG])
         self.assertIsNone(self.install()[0])
@@ -2793,8 +2868,8 @@ esac""", self.root / "bin")
         self.assertEqual(self.server.names, mine | {exact: "c" * 64})
         self.assertEqual(self.ready(), exact)
         self.assertEqual(self.status()["model"], exact)
-        self.assertIn(exact, self.verb("model_removal", self.state)[0])
-        self.assertIsNone(self.verb("model_remove", self.state)[0])
+        self.assertIn(exact, self.verb("model_removal", self.state, exact, self.vgshell)[0])
+        self.assertIsNone(self.verb("model_remove", self.state, exact)[0])
         self.assertEqual(self.server.sent("DELETE", "/api/delete")[-1], {"model": exact})
         self.assertEqual(self.status()["removed"], [exact])
         self.assertEqual(self.server.names, mine)
@@ -2805,7 +2880,7 @@ esac""", self.root / "bin")
         self.server.requests.clear()
         self.server.script["aliases"] = {self.BIG: "his:latest"}
         self.assertNotIn("model", self.status())
-        self.refused(self.verb("model_remove", self.state)[0], "model=spelling", "ValueError")
+        self.refused(self.verb("model_remove", self.state, self.BIG)[0], "model=spelling", "ValueError")
         self.assertFalse(self.server.sent("DELETE", "/api/delete"))
         self.assertEqual(self.server.names, {"his:latest": "7" * 64, self.BIG: "c" * 64})
 
@@ -2816,7 +2891,7 @@ esac""", self.root / "bin")
                 self.assertIsNone(self.install()[0])
                 self.assertEqual(self.server.names, {name: "a" * 64, self.BIG: "c" * 64})
                 self.assertFalse(self.server.sent("POST", "/api/pull"))
-                self.assertIsNone(self.verb("model_remove", self.state)[0])
+                self.assertIsNone(self.verb("model_remove", self.state, self.BIG)[0])
                 self.assertEqual(self.server.names, {name: "a" * 64})
 
     def test_the_copy_is_tested_under_its_own_name(self):
@@ -2887,18 +2962,19 @@ esac""", self.root / "bin")
                 self.assertEqual(self.BIG in self.server.names, stays)
 
     def test_a_busy_card_keeps_the_download_for_the_next_run(self):
-        self.card(32607, 100)
+        self.server.script["on_check"] = lambda: self.card(32607, 100)
         error, words = self.install()
         self.refused(error, "model=card-busy")
         self.assertIn("not tested yet", words)
         self.untouched({self.BIG: "c" * 64})
-        self.assertEqual((self.status()["action"], self.status()["aside"]), ("setup", True))
+        self.assertEqual(self.status()["action"], "remove")
         self.listen()
         self.assertEqual(self.status()["action"], "check")
         self.listen("0100007F")
         self.card(None)
         self.assertEqual(self.status()["action"], "remove")
         self.card(32607)
+        self.server.script.pop("on_check")
         self.assertIsNone(self.install()[0])
         self.assertEqual(len(self.server.sent("POST", "/api/pull")), 1)
 
@@ -2941,9 +3017,14 @@ esac""", self.root / "bin")
         self.assertIsNone(self.install()[0])
         self.assertEqual(list(self.server.names), [self.BIG])
         self.assertEqual(len(self.server.sent("POST", "/api/pull")), pulls)
-        # What a killed run left goes first: another pick's original, a wrong
-        # version of this one, or the original beside its finished copy.
-        for name, version, copies in (("mid:q4", "b" * 64, {}), ("big:q4", "8" * 64, {}), ("big:q4", "a" * 64, {self.BIG: "c" * 64})):
+        # Changing the choice cannot silently delete a pending download.
+        self.server.names = {"mid:q4": "b" * 64}
+        self.owned("mid:q4", "b" * 64)
+        self.refused(self.plan(), "model=pending")
+        self.refused(self.install()[0], "model=pending")
+        self.assertEqual(self.server.names, {"mid:q4": "b" * 64})
+        self.assertIsNone(self.verb("model_remove", self.state, "mid:q4")[0])
+        for name, version, copies in (("big:q4", "8" * 64, {}), ("big:q4", "a" * 64, {self.BIG: "c" * 64})):
             with self.subTest(left=name, version=version[0], copies=len(copies)):
                 self.server.names = {name: version, **copies}
                 self.owned(name, version)
@@ -2966,19 +3047,24 @@ esac""", self.root / "bin")
         (self.state / "local-model.json").write_text(json.dumps({"model": self.BIG}))
         # Each of the three holds 6 GB here, and what the disk gained is said.
         self.module.shutil.disk_usage = lambda _: shutil._ntuple_diskusage(1, 1, 10**12 - 6 * 10**9 * len(self.server.names))
-        self.assertIn("18.0 GB", self.verb("model_removal", self.state)[0])
-        error, words = self.verb("model_remove", self.state)
+        self.assertIn("6.0 GB", self.verb("model_removal", self.state, self.BIG, self.vgshell)[0])
+        error, words = self.verb("model_remove", self.state, self.BIG)
         self.assertIsNone(error, repr(error))
-        self.assertIn("18.0 GB", words)
+        self.assertIn("6.0 GB", words)
+        self.assertEqual(self.server.names, {old: "c" * 64, "his:latest": "7" * 64, "big:q4": "a" * 64})
+        self.assertEqual(self.status()["removed"], [self.BIG])
+        self.assertIsNone(self.verb("model_remove", self.state, old)[0])
+        self.assertEqual(self.status()["removed"], [old])
+        self.assertIsNone(self.verb("model_remove", self.state, "big:q4")[0])
         self.assertEqual(self.server.names, {"his:latest": "7" * 64})
         self.assertEqual((self.ready(), self.server.loaded), (None, []))
-        self.assertEqual(self.status()["removed"], [self.BIG, old])
+        self.assertEqual(self.status()["removed"], ["big:q4"])
         self.assertFalse((self.state / "local-model-download.json").exists())
-        self.refused(self.verb("model_removal", self.state)[0], "model=none")
+        self.refused(self.verb("model_removal", self.state, self.BIG, self.vgshell)[0], "model=none")
         # With no server nothing can be removed, and the result stays.
         (self.state / "local-model.json").write_text(json.dumps({"model": self.BIG}))
         self.module.OLLAMA_PORT = 1
-        self.refused(self.verb("model_remove", self.state)[0], "ollama=stopped")
+        self.refused(self.verb("model_remove", self.state, self.BIG)[0], "ollama=stopped")
         self.assertEqual(self.ready(), self.BIG)
 
     def test_one_run_changes_the_model_at_a_time(self):
@@ -2986,7 +3072,7 @@ esac""", self.root / "bin")
         with (self.state / "local-model.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.refused(self.install()[0], "model=busy")
-            self.refused(self.verb("model_remove", self.state)[0], "model=busy")
+            self.refused(self.verb("model_remove", self.state, self.BIG)[0], "model=busy")
             self.assertEqual(self.status()["text"], "Setting up")
         self.assertFalse(self.server.sent("POST", "/api/pull"))
 
@@ -2999,7 +3085,7 @@ esac""", self.root / "bin")
         self.own_copies(self.BIG)
         self.assertEqual((self.status()["tone"], self.status()["action"]), ("warning", "setup"))
         self.assertIsNone(self.install()[0])
-        self.assertEqual(self.status(), {"tone": "ok", "text": "Big is ready", "action": "remove", "model": self.BIG})
+        self.assertEqual(self.status(), {"tone": "ok", "text": "Big is ready", "action": "setup", "aside": True, "model": self.BIG})
         for total in (None, 8187):
             self.card(total)
             self.assertEqual(self.status()["action"], "remove")
@@ -3018,9 +3104,17 @@ esac""", self.root / "bin")
         self.card(None)
         self.assertEqual((self.status()["tone"], self.status()["action"]), ("info", "check"))
 
+    def test_a_smaller_fit_does_not_make_a_large_copy_ready(self):
+        self.assertIsNone(self.install()[0])
+        self.card(24564)
+        result = self.status()
+        self.assertNotIn("model", result)
+        self.assertEqual((result["action"], result["aside"]), ("setup", True))
+        self.assertNotEqual(result["tone"], "ok")
+
     def test_a_server_that_breaks_off_leaves_the_next_run_its_work(self):
         self.server.script["create_status"] = 500
-        child = subprocess.run([sys.executable, "-I", str(self.plugin / "setup-local"), "model", "install"],
+        child = subprocess.run([sys.executable, "-I", str(self.plugin / "setup-local"), "model", "install", "big", "keep"],
                                env=self.env, capture_output=True, text=True, check=False, timeout=20)
         self.assertEqual(child.returncode, 1)
         keyed, plain = child.stderr.splitlines()[-2:]
@@ -3035,11 +3129,11 @@ esac""", self.root / "bin")
         # Or Remove deletes it, where no copy was made.
         self.server.names = {"big:q4": "a" * 64, "his:latest": "7" * 64}
         self.owned("big:q4", "a" * 64)
-        self.assertIn("6.0 GB", self.verb("model_removal", self.state)[0])
-        self.assertIsNone(self.verb("model_remove", self.state)[0])
+        self.assertIn("6.0 GB", self.verb("model_removal", self.state, "big:q4", self.vgshell)[0])
+        self.assertIsNone(self.verb("model_remove", self.state, "big:q4")[0])
         self.assertEqual(self.server.names, {"his:latest": "7" * 64})
         self.owned("his:latest", "8" * 64)
-        self.refused(self.verb("model_removal", self.state)[0], "model=none")
+        self.refused(self.verb("model_removal", self.state, self.BIG, self.vgshell)[0], "model=none")
 
     def test_a_stop_during_the_download_ends_it(self):
         self.server.script["pull"] = "held"
@@ -3047,7 +3141,7 @@ esac""", self.root / "bin")
             with self.subTest(signal=sent):
                 self.server.pulling.clear()
                 self.server.dropped.clear()
-                child = subprocess.Popen([sys.executable, "-I", str(self.plugin / "setup-local"), "model", "install"],
+                child = subprocess.Popen([sys.executable, "-I", str(self.plugin / "setup-local"), "model", "install", "big", "keep"],
                                          env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 self.assertTrue(self.server.pulling.wait(20))
                 child.send_signal(sent)
@@ -3066,26 +3160,26 @@ esac""", self.root / "bin")
         publish.set()
         self.assertTrue(self.server.pulled.wait(20))
         self.assertEqual((self.status()["action"], self.status()["aside"]), ("setup", True))
-        self.assertIn("big:q4", self.verb("model_removal", self.state)[0])
-        self.assertIsNone(self.verb("model_remove", self.state)[0])
-        self.assertEqual(self.status()["removed"], [])
+        self.assertIn("big:q4", self.verb("model_removal", self.state, "big:q4", self.vgshell)[0])
+        self.assertIsNone(self.verb("model_remove", self.state, "big:q4")[0])
+        self.assertEqual(self.status()["removed"], ["big:q4"])
         self.assertEqual(self.server.names, {})
 
     def test_a_library_only_removal_never_replays_a_previous_copy(self):
         self.assertIsNone(self.install()[0])
-        self.assertIsNone(self.verb("model_remove", self.state)[0])
+        self.assertIsNone(self.verb("model_remove", self.state, self.BIG)[0])
         self.assertEqual(self.status()["removed"], [self.BIG])
         self.server.pulled.clear()
         self.server.script["pull"] = "lost-reply"
         self.refused(self.install()[0], "model=download-stopped", "ValueError")
         self.assertTrue(self.server.pulled.wait(20))
         self.server.names[self.BIG] = "9" * 64
-        question = self.verb("model_removal", self.state)[0]
+        question = self.verb("model_removal", self.state, "big:q4", self.vgshell)[0]
         self.assertIn("big:q4", question)
         self.assertNotIn(self.BIG, question)
-        self.assertIsNone(self.verb("model_remove", self.state)[0])
+        self.assertIsNone(self.verb("model_remove", self.state, "big:q4")[0])
         self.assertEqual(self.server.names, {self.BIG: "9" * 64})
-        self.assertEqual(self.status()["removed"], [])
+        self.assertEqual(self.status()["removed"], ["big:q4"])
 
     def test_a_new_listener_settles_an_unpublished_download(self):
         # Only this fixture's socket table and process files are visible to
@@ -3120,12 +3214,12 @@ esac""", self.root / "bin")
                 self.assertTrue(stamp.exists(), "a page read never changes ownership")
                 if label != "new":
                     self.refused(self.install()[0], "model=checking")
-                    self.refused(self.verb("model_remove", self.state)[0], "model=checking")
+                    self.refused(self.verb("model_remove", self.state, self.BIG)[0], "model=checking")
         self.assertEqual(self.plan()[0], "ready")
         self.listen("0100007F", uid=os.getuid())
         (proc / "status").write_text(f"Uid:\t{os.getuid()}\n")
         self.assertEqual(self.status()["action"], "setup")
-        self.refused(self.verb("model_remove", self.state)[0], "model=none")
+        self.refused(self.verb("model_remove", self.state, self.BIG)[0], "model=none")
         self.assertFalse(stamp.exists())
         self.assertFalse(self.server.sent("DELETE", "/api/delete"))
         self.assertEqual(len(self.server.sent("POST", "/api/pull")), 1)
@@ -3144,7 +3238,7 @@ esac""", self.root / "bin")
         stopped, entry = threading.Event(), self.state / "local-model-download.json"
         self.addCleanup(stopped.set)
         self.server.script["on_check"] = lambda: (self.server.pulling.set(), stopped.wait(20))
-        child = subprocess.Popen([sys.executable, "-I", str(self.plugin / "setup-local"), "model", "install"],
+        child = subprocess.Popen([sys.executable, "-I", str(self.plugin / "setup-local"), "model", "install", "big", "keep"],
                                  env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         self.assertTrue(self.server.pulling.wait(20))
         deadline = time.monotonic() + 5
@@ -3153,7 +3247,7 @@ esac""", self.root / "bin")
         child.send_signal(signal.SIGTERM)
         self.assertEqual((child.communicate(timeout=20)[0], child.returncode), (None, 143))
         self.refused(self.install()[0], "model=checking")
-        self.refused(self.verb("model_remove", self.state)[0], "model=checking")
+        self.refused(self.verb("model_remove", self.state, self.BIG)[0], "model=checking")
         self.assertEqual(len(self.server.sent("POST", "/api/pull")), 1)
         self.assertTrue(entry.exists())
         stopped.set()
@@ -3166,7 +3260,7 @@ esac""", self.root / "bin")
         foreign = {"vgs-jarvis:his": "7" * 64, self.BIG: "c" * 64}
         self.server.names = dict(foreign)
         self.refused(self.install()[0], "model=copy-conflict")
-        self.refused(self.verb("model_removal", self.state)[0], "model=none")
+        self.refused(self.verb("model_removal", self.state, self.BIG, self.vgshell)[0], "model=none")
         self.assertFalse(self.server.sent("POST", "/api/create"))
         self.assertFalse(self.server.sent("POST", "/api/generate"))
         self.assertFalse(self.server.sent("DELETE", "/api/delete"))
@@ -3174,7 +3268,7 @@ esac""", self.root / "bin")
         self.assertIsNone(self.install()[0])
         self.server.names[self.BIG] = "9" * 64
         self.assertNotEqual(self.status()["tone"], "ok")
-        self.verb("model_remove", self.state)
+        self.verb("model_remove", self.state, self.BIG)
         self.assertEqual(self.server.names, foreign | {self.BIG: "9" * 64})
         self.assertEqual(self.server.sent("DELETE", "/api/delete"), [{"model": "big:q4"}])
 
@@ -3189,7 +3283,7 @@ esac""", self.root / "bin")
             return original()
 
         self.module.loaded_models = changed
-        self.refused(self.verb("model_remove", self.state)[0], "model=copy-conflict")
+        self.refused(self.verb("model_remove", self.state, self.BIG)[0], "model=copy-conflict")
         self.assertEqual(self.server.names, {self.BIG: "9" * 64})
         self.assertFalse(self.server.sent("DELETE", "/api/delete"))
 
@@ -3200,9 +3294,9 @@ esac""", self.root / "bin")
 
     def test_no_matching_model_at_removal_does_not_report_success(self):
         self.assertIsNone(self.install()[0])
-        self.assertIn(self.BIG, self.verb("model_removal", self.state)[0])
+        self.assertIn(self.BIG, self.verb("model_removal", self.state, self.BIG, self.vgshell)[0])
         self.server.names[self.BIG] = "9" * 64
-        self.refused(self.verb("model_remove", self.state)[0], "model=none")
+        self.refused(self.verb("model_remove", self.state, self.BIG)[0], "model=none")
         self.assertNotIn("removed", self.status())
 
     def test_a_bad_removal_record_cannot_select_unrelated_models(self):
@@ -3220,7 +3314,7 @@ esac""", self.root / "bin")
         result, _ = self.window("setup-model.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         question = (self.root / "questions").read_text().splitlines()[0]
-        self.assertLess(result.stdout.index("Backup models"), result.stdout.index(question))
+        self.assertLess(result.stdout.index("Provider and key"), result.stdout.index(question))
         self.assertLess(result.stdout.index("License: Apache 2.0"), result.stdout.index(question))
         self.assertLess(result.stdout.index(question), result.stdout.index("Downloading Big"))
 
@@ -3261,7 +3355,7 @@ esac""", self.root / "bin")
         result = subprocess.run([str(self.commands / "bash"), str(self.plugin / "tui" / script)], env=env, capture_output=True,
                                 text=True, check=False, timeout=60)
         calls = (self.root / "calls").read_text().splitlines() if (self.root / "calls").exists() else []
-        return result, [call for call in calls if call != "system status --json"]
+        return result, [call for call in calls if call not in ("system status --json", "plugin settings vgs.jarvis")]
 
     def test_the_window_asks_installs_starts_and_downloads(self):
         apply, undo = "system apply service-ollama", "system undo service-ollama"
@@ -3307,12 +3401,16 @@ esac""", self.root / "bin")
     def test_the_remove_window_offers_the_undo_of_the_service(self):
         self.server.names = {self.BIG: "c" * 64, "his:latest": "7" * 64}
         self.own_copies(self.BIG)
-        for answer, code, calls in ((1, 130, []), (0, 0, ["system undo service-ollama"])):
+        for answer, code, calls in ((1, 130, []), (0, 0, [])):
             with self.subTest(answer=answer):
                 result, seen = self.window("remove-model.sh", answer)
                 self.assertEqual((result.returncode, seen), (code, calls), result.stdout + result.stderr)
                 self.assertEqual(self.BIG in self.server.names, answer == 1)
         self.assertIn("his:latest", self.server.names)
+        self.server.names = {self.BIG: "c" * 64}
+        self.own_copies(self.BIG)
+        result, seen = self.window("remove-model.sh")
+        self.assertEqual((result.returncode, seen), (0, ["system undo service-ollama"]), result.stdout + result.stderr)
 
     def test_the_shipped_list_is_whole(self):
         """The list itself, no value of a need: names Ollama takes, the order
@@ -3320,9 +3418,11 @@ esac""", self.root / "bin")
         shipped = json.loads((PLUGIN / "artifacts.json").read_text())["localModels"]
         rows = shipped["models"]
         self.assertTrue(rows)
-        self.assertEqual([(row["tag"], row["need"]) for row in rows], [("bonsai-2:27b-q2_0", 11132)])
+        self.assertEqual([(row["tag"], row["need"], row["right"], row["requests"]) for row in rows], [
+            ("bonsai-2:27b-q2_0", 11132, 30, 30), ("qwen3.5:9b-q4_k_m", 8012, 18, 20),
+            ("qwen3.5:4b-q4_k_m", 5386, 8, 10), ("bonsai-2:4b-q2_0", 3748, 9, 10)])
         self.value["localModels"] = shipped
-        for total, action in ((32607, "setup"), (24564, "setup"), (16380, False), (8188, False)):
+        for total, action in ((32607, "setup"), (24564, "setup"), (16380, "setup"), (8188, False)):
             with self.subTest(total=total):
                 self.card(total, 0 if not action else total)
                 self.assertEqual(self.status()["action"], action)

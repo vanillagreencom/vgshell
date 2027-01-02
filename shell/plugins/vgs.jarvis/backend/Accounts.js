@@ -714,6 +714,20 @@ class Accounts {
         };
     }
 
+    // Read only account metadata for the local model question. A missing
+    // account cannot prove it runs here. No sign-in, probe or model list.
+    modelChoices(settings) {
+        const resolve = this.resolver();
+        const describe = ({ brain, model }) => {
+            const account = resolve(brain);
+            const label = account === null ? "Unknown account" : accountLabel(account);
+            const text = [label, model || "Jarvis default"].join(" · ").replace(/[\p{Cc}\p{Cf}]/gu, " ");
+            return { brain, model, text, local: account?.source.kind === "local", known: account !== null,
+                ollama: account?.provider === "ollama" };
+        };
+        return { active: settings.brain ? describe(settings) : null, backups: settings.fallbacks.map(describe) };
+    }
+
     /**
      * The saved Brain account id as the engine takes it: accepted()'s
      * answer. A subscription's login is its vendor status command's answer
@@ -1083,9 +1097,10 @@ class Accounts {
         // Accounts.qml needs the stable identity even when setup starts
         // Ollama after discovery or Remove stops it before the next scan.
         // Only a discovered server gets an entry in brains.
-        const local = this.localRows().find(item => item.row.id === "ollama");
-        const ollama = this.account(local.row, local.label, { kind: "found" }, local.source).id;
-        return { accounts, brains, providers, ollama, voiceAccounts, keys, apps, search: { partial: this.partial } };
+        const localIds = Object.fromEntries(this.localRows().map(({ row, label, source }) =>
+            [row.id, this.account(row, label, { kind: "found" }, source).id]));
+        return { accounts, brains, providers, ollama: localIds.ollama, localIds, voiceAccounts, keys, apps,
+            search: { partial: this.partial } };
     }
 }
 

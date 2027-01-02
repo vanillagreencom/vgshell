@@ -221,7 +221,7 @@ function verifyLocalModel(gate) {
         ["busy", { tone: "info", text: "The graphics card is busy. Close a game or another AI app and try again.", action: "setup" }, {}, "setup-model", null],
         ["failed", { tone: "warning", text: "Jarvis could not read the models in Ollama", action: "setup" }, {}, "setup-model", null],
         ["stopped", { tone: "warning", text: "Bonsai 2 27B is downloaded but still needs a test", action: "setup", aside: true }, {}, "setup-model", "remove-model"],
-        ["selected", ready, selected, "remove-model", null],
+        ["selected", ready, selected, "setup-model", "remove-model"],
         ["another choice", ready, { brain: "other", model }, "setup-model", "remove-model"],
         ["another model", ready, { brain: ollama, model: "other" }, "setup-model", "remove-model"],
         ["removed", removed, {}, "setup-model", null]

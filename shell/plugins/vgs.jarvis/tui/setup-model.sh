@@ -23,8 +23,29 @@ declined() {
   exit 130
 }
 vgs_tui_header "Set up an AI model on this computer"
-setup_answer model plan "$vgshell"
-for fact in "${answer[@]:2}"; do vgs_tui_text "$fact"; done
+vgs_tui_text "For a model you added to Ollama, use AI model, Provider and key, then Model."
+setup_answer model choices
+choices=()
+for row in "${answer[@]}"; do
+  if [[ $row == *$'\t'* ]]; then
+    choices+=("$row")
+  else
+    vgs_tui_text "$row"
+  fi
+done
+selected="$(vgs_tui_choose --label-delimiter=$'\t' --header "Graphics memory and test results" -- "${choices[@]}")" || declined
+setup_answer model plan "$vgshell" "$selected"
+policy=keep
+if [[ -n ${answer[2]} ]]; then
+  vgs_tui_text "If the local model stops, Jarvis can send your last request to these cloud backups:"
+  vgs_tui_text "${answer[2]}"
+  policy="$(vgs_tui_choose --label-delimiter=$'\t' --header "Keep these models as backups?" -- \
+    $'Keep cloud backups\tkeep' $'No cloud backups\tlocal')" || declined
+  if [[ $policy == local ]]; then
+    vgs_tui_text "After the test passes, Jarvis will remove these models from Backup models. Your local backups stay."
+  fi
+fi
+for fact in "${answer[@]:3}"; do vgs_tui_text "$fact"; done
 vgs_tui_confirm "${answer[1]}" || declined
 action="${answer[0]}"
 if [[ $action == install* ]]; then
@@ -35,7 +56,7 @@ if [[ $action == install* ]]; then
   [[ $action != install-own ]] || vgs_tui_refuse "$log" 69 "jarvis-setup: model=restart-own-ollama" \
     "Your Ollama must restart to find the graphics card. Restart it, then set up the local model again." \
     "Nothing was downloaded." || exit
-  setup_answer model plan "$vgshell"
+  setup_answer model plan "$vgshell" "$selected"
   action="${answer[0]}"
 fi
 started=""
@@ -55,7 +76,7 @@ status=0
 # Ctrl-C reaches setup-local, which ends the download and says how far it
 # came. The window ignores it, so that line still reaches the screen.
 trap '' INT
-vgs_tui_split "$log" jarvis-setup python3 -I "$VGS_PLUGIN_DIR/setup-local" model install || status=$?
+vgs_tui_split "$log" jarvis-setup python3 -I "$VGS_PLUGIN_DIR/setup-local" model install "$selected" "$policy" || status=$?
 trap - INT
 case "$status" in
   0) exit 0 ;;
