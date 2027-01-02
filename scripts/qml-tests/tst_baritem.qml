@@ -44,7 +44,7 @@ Item {
     BarItem { id: icon; iconName: "settings"; label: "Settings"; onClicked: root.clicks += 1 }
     BarItem { id: detailed; iconName: "shield"; detail: "12"; tone: "#ff0000"; y: 40 }
     BarItem { id: pill; text: "1"; active: true; y: 80 }
-    BarItem { id: spinner; iconName: "refresh-cw"; spinning: true; y: 120 }
+    BarItem { id: spinner; iconName: "refresh-cw"; spinning: true; y: 120; onClicked: root.clicks += 1 }
     BarItem { id: tooltipItem; iconName: "settings"; label: "Settings"; tooltip: "Open settings"; tooltipDetails: ["Pinned in the bar"]; x: 80 }
     BarItem { id: linkedItem; iconName: "settings"; label: "Probe"; tooltip: "Probe is not set up"; tooltipDetails: ["Finish in [Setup](page:acme.probe/Details)."]; x: 120; y: 40; onClicked: root.clicks += 1 }
     SignalSpy { id: pages; target: linkedItem; signalName: "tooltipPageActivated" }
@@ -286,6 +286,14 @@ Item {
             compare(root.clicks, 1);
             mouseMove(root, root.width - 1, root.height - 1);
             tryCompare(icon.background, "color", Qt.color("transparent"));
+        }
+
+        function test_a_click_on_the_turning_icon_reaches_the_button() {
+            const turning = firstIcon(spinner).parent.children.find(child => child instanceof Spinner);
+            verify(turning.visible && turning.running);
+            mouseClick(turning, turning.width / 2, turning.height / 2);
+            compare(root.clicks, 1);
+            verify(!turning.children.some(child => child instanceof Tooltip), "only the button owns a tooltip");
         }
 
         function test_a_spinner_takes_the_icon_place() {

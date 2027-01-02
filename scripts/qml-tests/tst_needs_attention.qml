@@ -73,6 +73,10 @@ Item {
         }
 
         function test_a_press_names_its_row_and_action() {
+            const checking = descendants(rows(group)[3]).find(item => item instanceof Spinner && item.visible);
+            mouseClick(checking);
+            compare(presses.count, 0);
+            verify(!checking.children.some(child => child instanceof Tooltip), "the checking row adds no press handler");
             mouseClick(buttons(rows(group)[1])[0]);
             compare(presses.count, 1);
             compare([presses.signalArguments[0][0].key, presses.signalArguments[0][1].kind, presses.signalArguments[0][1].label], ["model", "status", "Sign in"]);

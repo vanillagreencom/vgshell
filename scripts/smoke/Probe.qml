@@ -2902,13 +2902,13 @@ Scope {
                 const required = [
                     "Button primary", "Button secondary", "Button tertiary", "Button ghost", "Button danger",
                     "IconButton", "ToggleButton", "BarItem", "Switch", "Checkbox", "Radio",
-                    "SegmentedControl", "TileGroup", "Select", "TextField", "PasswordField", "ShortcutField", "Slider", "TitleButton", "RowAction", "ContentRow action",
+                    "TileGroup", "Select", "TextField", "PasswordField", "ShortcutField", "Slider", "TitleButton", "RowAction", "ContentRow action",
                     "Tabs", "Disclosure", "DeviceRow", "Dialog accept action", "CardCarousel", "KeyCaps", "KeyNav list"
                 ];
                 const previewRequired = {
                     "Button primary": true, "Button secondary": true, "Button tertiary": true, "Button ghost": true, "Button danger": true,
                     "IconButton": true, "ToggleButton": true, "BarItem": true, "Switch": true, "Checkbox": true, "Radio": true,
-                    "SegmentedControl": true, "TileGroup": true, "Select": true, "TextField": true, "PasswordField": true, "ShortcutField": true, "Slider": true, "TitleButton": true, "RowAction": true,
+                    "TileGroup": true, "Select": true, "TextField": true, "PasswordField": true, "ShortcutField": true, "Slider": true, "TitleButton": true, "RowAction": true,
                     "ContentRow action": true
                 };
                 const found = {};
@@ -3503,6 +3503,17 @@ Scope {
             for (let at = section; at !== null && at !== item; at = at.parent) if (!at.visible) shown = false;
             const rows = root.descendants(section).filter(child => root.typeName(child) === "Field").map(field => [field.label, Array.from(field.control).map(child => child.text).join("")]);
             return root.json({ visible: shown, rows: rows });
+        }
+        function networkHotspotFocus(): string {
+            const item = root.instance("window", "vgs.network");
+            if (item === null) return "absent";
+            const modal = root.descendants(item).find(child => child.objectName === "network-hotspot-dialog");
+            const card = modal === undefined ? null : root.modalCard(modal);
+            if (card === null) return "closed";
+            const focused = root.descendants(card).find(child => child.activeFocus && child.objectName.startsWith("network-hotspot-"));
+            if (focused === undefined) return "other";
+            if (focused.objectName === "network-hotspot-password" && focused.echoMode !== TextInput.Password) return "unmasked";
+            return focused.objectName;
         }
         function networkField(hostKey: string): string {
             const item = root.instance(hostKey, "vgs.network");
@@ -4444,8 +4455,8 @@ Scope {
                 if (actual === undefined) return "input-box-absent";
                 inputs.push({ type: root.typeName(input), label: row.label, box: box(actual),
                     allocation: row.valueWidth, start: row.valueX,
-                    shortcut: shortcut, editable: shortcut && input.editable, toolsBelow: shortcut && input.toolsBelow === true,
-                    tools: !shortcut || (input.toolsBelow && !input.toolsShown) ? [] : root.descendants(input).filter(child => child.inUse !== undefined && child.iconName !== undefined && root.visibleInTree(child)).map(box),
+                    shortcut: shortcut, editable: shortcut && input.editable,
+                    tools: !shortcut || !input.toolsShown ? [] : root.descendants(input).filter(child => child.inUse !== undefined && child.iconName !== undefined && root.visibleInTree(child)).map(box),
                     caps: !shortcut ? [] : root.descendants(input).filter(child => root.matchesType(child, "Kbd") && root.visibleInTree(child)).map(box) });
             }
             return root.json(inputs);

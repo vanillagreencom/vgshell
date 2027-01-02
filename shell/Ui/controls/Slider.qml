@@ -34,6 +34,21 @@ T.Slider {
         return Math.max(Math.min(from, to), Math.min(Math.max(from, to), value));
     }
 
+    function decimalPlaces(number) {
+        const parts = String(number).split("e");
+        const fraction = parts[0].split(".")[1] || "";
+        return fraction.length - Number(parts[1] || 0);
+    }
+
+    // Qt's snapped position can land a fraction past the intended decimal.
+    // Keep the precision of the grid origin and the step, and keep an
+    // endpoint even when it falls between steps.
+    function savedValue() {
+        if (stepSize <= 0 || value === from || value === to) return value;
+        const places = Math.max(0, decimalPlaces(from), decimalPlaces(stepSize));
+        return places > 100 ? value : clamp(Number(value.toFixed(places)));
+    }
+
     function snap(value) {
         if (stepSize <= 0) return value;
         const low = Math.min(from, to);

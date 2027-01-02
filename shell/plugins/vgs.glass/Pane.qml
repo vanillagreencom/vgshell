@@ -180,7 +180,6 @@ FocusScope {
 
             Disclosure {
                 width: parent.width
-                flush: true
                 text: "Where glass appears"
 
                 GroupList {

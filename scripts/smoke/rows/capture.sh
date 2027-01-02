@@ -1750,7 +1750,7 @@ expect_poll "the window holds every Text option unscrolled" True capture_unscrol
 capture_key Tab
 expect_poll "Tab from the mode switch reaches Copy text, past the hidden tiles" '["Button", "Copy text", true, true, true]' capture_focus
 capture_key Return
-expect_poll "a press without OCR names the missing tools in the options window" '"Install the missing tools to use this action."' ipc smoke readDescendant window vgs.capture Options problem
+expect_poll "a press without OCR names the missing tools in the options window" '"To copy text from the screen, Capture needs tesseract. Choose Install in the notice."' ipc smoke readDescendant window vgs.capture Options problem
 expect_poll "the options window's press raises the core install notice" tesseract capture_notice
 expect "the refused press runs no capture" idle capture_phase
 expect "capture closes its options window over the install notice" ok ipc vgs.capture invoke toggle ''

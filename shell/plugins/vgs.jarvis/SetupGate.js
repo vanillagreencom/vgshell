@@ -407,7 +407,7 @@ var HOME_BUDGETS = {
     "guidance=voice-rules-over-budget": "Shorten your Voice rules to 4,096 bytes or less.",
     "guidance=skills-over-budget": "Shorten the skill list to 8,192 bytes or less by removing unused skills.",
     "guidance=memory-over-budget": "Shorten memory/MEMORY.md to 4,096 bytes or less.",
-    "guidance=start-over-budget": "Shorten the files in your Home folder to keep the start text within 32,768 bytes."
+    "guidance=start-over-budget": "Jarvis sends more than 32,768 bytes to the model at the start of a conversation. Shorten the files in your Home folder to reduce that text."
 };
 function homeCaution(cause) {
     return cause === "guidance=agents-over-budget" || Object.prototype.hasOwnProperty.call(HOME_BUDGETS, cause)
@@ -1142,7 +1142,7 @@ var SESSION_ROWS = {
     "blocked sign-in-required": { tone: "warning", text: "Cannot start", detail: true },
     "blocked selection-conflict": { tone: "warning", text: "Cannot start", hint: "Jarvis found no account its app can start with" },
     "blocked tmux-missing": { tone: "warning", text: "Cannot start", hint: "[Install tmux](page:vgs.jarvis/Settings/tool:tmux) first" },
-    "blocked app-missing": { tone: "warning", text: "Cannot start", hint: "No session can start, because the app of the selected account is not installed" },
+    "blocked app-missing": { tone: "warning", text: "Cannot start", hint: "Install the app for this account or choose another account in Jarvis settings" },
     "blocked trust-required": { tone: "warning", text: "Cannot start", detail: true, action: "retry" },
     "failed launch-failed": { tone: "danger", text: "Not started", detail: true, action: "retry" },
     "failed handover-failed": { tone: "danger", text: "Not started", detail: true, action: "retry" }

@@ -8,11 +8,8 @@ import "BluetoothLogic.js" as Logic
 // the `panes` capability, which draws its title and scrolls it: a body
 // alone, from x 0, its height its implicitHeight.
 //
-// From the top: the power switch (PowerField.qml); while the Bluetooth
-// service is off, the `service` status entry's action, Turn on the service,
-// offered as the core's status rows offer it (`status.rows`) and run
-// through `status.act`; Discoverable, which
-// lets other devices find this computer and pair with it while this
+// The service step takes the place of the controls until Bluetooth runs.
+// Discoverable lets other devices find this computer and pair with it while this
 // section is shown and while the adapter stays discoverable. The pairing
 // line follows, then My devices and Nearby
 // (DeviceSections.qml). A discovery lease looks for nearby devices while
@@ -32,22 +29,15 @@ FocusScope {
     readonly property bool powerOn: power.powerOn
     readonly property var adapter: Bluetooth.defaultAdapter
     readonly property bool discoverable: adapter !== null && adapter.discoverable
-    // The `service` status entry's action while the core offers it,
-    // { label }, else null.
-    readonly property var serviceAction: {
-        if (shell === null) return null;
-        const row = shell.status.rows.find(r => r.key === "service");
-        return row === undefined || row.action === null || !row.action.offered ? null : { label: row.action.label };
-    }
     // The agent lease Discoverable holds.
     property var discoverLease: null
     readonly property string discoverLeaseState: discoverLease === null ? "" : discoverLease.state
     // The device a rename names, by address, "" for none.
     property string renameAddress: ""
-    readonly property Item initialFocus: power.toggle
+    readonly property Item initialFocus: setup.blocked ? setup.firstAction : power.toggle
 
     implicitWidth: Theme.size.window.width
-    implicitHeight: Math.max(content.implicitHeight, prompt.implicitHeight)
+    implicitHeight: Math.max(setup.blocked ? setup.implicitHeight : content.implicitHeight, prompt.implicitHeight)
     focus: true
 
     function open(payloadJson) {
@@ -63,15 +53,6 @@ FocusScope {
     function close() { opened = false; setDiscoverable(false); }
 
     Component.onDestruction: setDiscoverable(false)
-
-    // Run the `service` entry's action, which turns the Bluetooth service on
-    // in the core's system setup; answers the core's reply.
-    function turnOnService() {
-        const reply = shell.status.act("service");
-        power.problem = reply === "ok" ? "" : "VGS could not open the setup for Bluetooth.";
-        if (reply !== "ok") console.warn("bluetooth: act service " + reply);
-        return reply;
-    }
 
     // Discoverable holds an agent lease, so a device that pairs from its
     // side gets its prompts here, and lets the adapter be found. BlueZ ends
@@ -115,8 +96,15 @@ FocusScope {
         onConnectRequested: address => sections.connectPaired(address)
     }
 
+    ServiceStep {
+        id: setup
+        width: root.width
+        shell: root.shell
+    }
+
     Column {
         id: content
+        visible: !setup.blocked
         width: root.width
         spacing: Theme.stack.group
 
@@ -127,12 +115,6 @@ FocusScope {
                 id: power
                 width: parent.width
                 shell: root.shell
-            }
-
-            RowAction {
-                visible: root.serviceAction !== null
-                text: root.serviceAction === null ? "" : root.serviceAction.label
-                onClicked: root.turnOnService()
             }
 
             RowAction {

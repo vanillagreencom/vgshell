@@ -162,7 +162,7 @@ function sshStep(hosting, ssh) {
 // 200 characters, a status text's bound.
 function hostingText(hosting, ssh, server, permission) {
     if (hosting && !server)
-        return "Other computers cannot connect: remote desktop is not installed here. [Install it](page:vgs.remote-desktop/Settings/tool:gliff-server).";
+        return "To let other computers connect, VGS needs the gliff server here. [Install it](page:vgs.remote-desktop/Settings/tool:gliff-server).";
     if (hosting)
         return ssh === "" ? "" : (SSH[ssh] || SSH.unknown).line;
     if (permission === "pending-restart")

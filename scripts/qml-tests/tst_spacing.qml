@@ -5,8 +5,7 @@ import qs.Ui
 import qs.Unit
 
 // The spacing rhythm, read from drawn components: Button, TextField,
-// Select and SegmentedControl stand `size.control.md` tall, a segment's
-// text `control.paddingX` from the edge; ListItem and MenuItem start their
+// and Select stand `size.control.md` tall; ListItem and MenuItem start their
 // content `row.paddingX` in; Field starts at `field.paddingX`, zero by
 // default so a container owns its edge. Controls share `control.gap`;
 // ListItem owns its larger icon gap and Badge its smaller chip gap. A theme that moves the shared token
@@ -26,7 +25,6 @@ Item {
     TextField { id: input; width: 200; y: 40 }
     TextField { id: iconed; leadingIcon: "search"; width: 200; y: 80 }
     Select { id: select; width: 200; y: 120; model: ["one", "two"] }
-    SegmentedControl { id: segmented; y: 160; model: ["Day", "Week"] }
     ContentRow { id: item; text: "Plugin updates"; iconName: "package"; width: 300; y: 200 }
     MenuItem { id: entry; text: "Open"; iconName: "folder"; width: 200; y: 240 }
     Field { id: field; label: "Name"; width: 300; y: 280; TextField { width: parent.width } }
@@ -73,7 +71,6 @@ Item {
     Field { id: inlineField; label: "Version"; inline: true; width: 300; y: 840; Label { role: "item"; text: "0.1.0" } }
     Field { id: inlineSwitchSm; label: "Switch sm"; hint: "Hint"; inline: true; width: 300; y: 880; Switch { id: switchSm; size: "sm"; checked: true } }
     Field { id: inlineSwitchMd; label: "Switch md"; hint: "Hint"; inline: true; width: 300; y: 920; Switch { id: switchMd; checked: true } }
-    Field { id: inlineSegmented; label: "Segments"; hint: "Hint"; inline: true; width: 300; y: 960; SegmentedControl { id: inlineSeg; width: parent.width; model: ["One", "Two"] } }
     Field { id: inlineTextField; label: "Text"; hint: "Hint"; inline: true; width: 300; y: 1000; TextField { id: inlineTextInput; width: parent.width; text: "abc" } }
     Column {
         id: fieldRows
@@ -162,7 +159,6 @@ Item {
             return rowOf(field).messageItem.mapToItem(field, 0, 0).y - label.mapToItem(field, 0, label.height).y;
         }
 
-        function segment(index) { return segmented.children[0].children[index]; }
 
         // A positioner lays its children out on the next polish, so a
         // position is waited for rather than read at once.
@@ -171,15 +167,11 @@ Item {
 
         function checkRhythm() {
             const height = Theme.size.control.md;
-            const pad = Theme.control.paddingX;
             same(() => button.height, height, "button height");
             same(() => input.height, height, "text field height");
             same(() => select.height, height, "select height");
-            same(() => segmented.height, height, "segmented height");
             same(() => input.leftPadding, Theme.textField.paddingX, "text field padding");
             same(() => select.contentItem.x, Theme.textField.paddingX, "select text x");
-            same(() => segment(0).contentItem.x, pad, "segment text x");
-            same(() => segment(0).width - segment(0).contentItem.x - segment(0).contentItem.width, pad, "segment right padding");
 
             const row = Theme.row.paddingX;
             same(() => item.contentItem.x, row, "list item content x");
@@ -222,7 +214,7 @@ Item {
         // padding grows past its pad until its content clears the round
         // end, and never past the end's centre and a step.
         function test_rounded_components_clear_their_corners() {
-            compare(UnitTheme.override({ radius: { control: 4096 }, badge: { size: { sm: { paddingX: 2 } } }, kbd: { paddingX: 2 }, listItem: { paddingX: 4 }, menu: { item: { paddingX: 4, radius: 4096 } }, textField: { paddingX: 4 }, segmented: { paddingX: 4, radius: 4096 }, codeLine: { padding: 2 } }), "ok");
+            compare(UnitTheme.override({ radius: { control: 4096 }, badge: { size: { sm: { paddingX: 2 } } }, kbd: { paddingX: 2 }, listItem: { paddingX: 4 }, menu: { item: { paddingX: 4, radius: 4096 } }, textField: { paddingX: 4 }, codeLine: { padding: 2 } }), "ok");
             const cases = [
                 ["badge", () => badge.children.find(child => child.role === "tag").x - (badge.iconName !== "" ? Theme.icon.size.xs + Theme.badge.gap : 0), 2, () => badge.height],
                 ["kbd", () => key.sidePadding, 2, () => key.height],
@@ -230,7 +222,6 @@ Item {
                 ["menu item", () => entry.leftPadding, 4, () => entry.height],
                 ["text field", () => input.leftPadding, 4, () => input.height],
                 ["select", () => select.leftPadding, 4, () => select.height],
-                ["segment", () => segment(0).leftPadding, 4, () => segment(0).height]
             ];
             for (const [what, read, pad, height] of cases) {
                 tryVerify(() => read() > pad, 1000, what + " padding " + read() + " grew past its pad " + pad);
@@ -286,15 +277,14 @@ Item {
             // its own, so the first row still stands the heading's gap.
             const spaced = displayedTextItems(spacedHeader).find(item => item.role === "hint");
             compare(spacedRow.mapToItem(spacedColumn, 0, 0).y - spaced.mapToItem(spacedColumn, 0, spaced.height).y, Theme.space.xl, "a heading's first row stands its description gap under it, the Column's spacing within it");
-            const inset = Theme.listItem.paddingX + Theme.icon.size.md + Theme.listItem.iconGap;
-            compare(disclosed.parent.x, inset);
-            compare(disclosed.width, disclosure.width - inset - Theme.listItem.paddingX);
+            compare(disclosed.parent.x, 0);
+            compare(disclosed.width, disclosure.width);
             compare(inlineField.children[1].height, Theme.row.height);
             compare(inlineField.height, Theme.row.height);
         }
 
         function test_inline_field_hints_start_under_the_label() {
-            for (const [field, control] of [[inlineSwitchSm, switchSm], [inlineSwitchMd, switchMd], [inlineSegmented, inlineSeg], [inlineTextField, inlineTextInput]]) {
+            for (const [field, control] of [[inlineSwitchSm, switchSm], [inlineSwitchMd, switchMd], [inlineTextField, inlineTextInput]]) {
                 compare(hintGap(field), 0);
                 compare(control.mapToItem(field, control.width, 0).x, field.width, "the control ends on the right edge");
                 fuzzyCompare(control.mapToItem(field, 0, control.height / 2).y, rowOf(field).boxHeight / 2, 1, "beside both");

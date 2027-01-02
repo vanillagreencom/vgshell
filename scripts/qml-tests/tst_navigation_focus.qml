@@ -14,7 +14,6 @@ Item {
     height: 700
     Button { id: outside; x: 700; y: 600; text: "Outside" }
     Component { id: tabs; Tabs { model: ["First", "Second", "Third"] } }
-    Component { id: segments; SegmentedControl { model: ["First", "Second", "Third"] } }
     Component { id: tiles; TileGroup { model: [{text:"First"}, {text:"Second"}, {text:"Third"}] } }
     Component { id: slider; Slider { from: 0; to: 10; value: 5; stepSize: 1 } }
     Component { id: field; TextField { width: 250; text: "Caret" } }
@@ -67,7 +66,6 @@ Item {
         function test_native_navigation_data() {
             return [
                 {tag:"tabs", component:tabs, key:Qt.Key_Right, field:"currentIndex", before:0, after:1},
-                {tag:"segments", component:segments, key:Qt.Key_Right, field:"currentIndex", before:0, after:1},
                 {tag:"tiles", component:tiles, key:Qt.Key_Right, field:"currentIndex", before:0, after:1},
                 {tag:"slider-horizontal", component:slider, key:Qt.Key_Right, field:"value", before:5, after:6},
                 {tag:"slider-vertical", component:slider, key:Qt.Key_Up, field:"value", before:5, after:6},
@@ -148,7 +146,7 @@ Item {
             } finally { control.currentIndexChanged.disconnect(changed); }
         }
         function test_programmatic_and_forwarded_movement() {
-            const control = createTemporaryObject(segments, root);
+            const control = createTemporaryObject(tabs, root);
             start(control);
             control.nav.moveBy(1);
             compare(control.currentIndex, 1);
@@ -174,7 +172,7 @@ Item {
             compare(hasRing(control, control), false);
         }
         function test_pointer_focus_clears_keyboard_ring_data() {
-            return [{tag:"segments",component:segments}, {tag:"tiles",component:tiles}, {tag:"tabs",component:tabs}];
+            return [{tag:"tiles",component:tiles}, {tag:"tabs",component:tabs}];
         }
         function test_pointer_focus_clears_keyboard_ring(data) {
             const control = createTemporaryObject(data.component, root);

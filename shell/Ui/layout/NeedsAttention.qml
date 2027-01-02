@@ -85,7 +85,7 @@ Section {
                     Spinner {
                         visible: row.modelData.checking
                         Accessible.role: Accessible.Animation
-                        Accessible.name: SetupState.CHECKING_LINE
+                        description: SetupState.CHECKING_LINE
                     }
                     Button {
                         visible: row.modelData.disabled !== "" && !row.modelData.checking

@@ -57,7 +57,7 @@ function isPlainObject(value) {
 // The launcher's helper and core capabilities produce these fields.
 // QML logs the raw reply and shows only the matching sentence.
 var FILE_ERRORS = [
-    [/missing=/, "File search tools are missing. [Install them](page:vgs.launcher/Settings/Attention)."],
+    [/missing=/, "File search needs a program that is missing. [Check what to install](page:vgs.launcher/Settings/Attention)."],
     [/refresh=busy/, "File search is updating. Try again shortly."],
     [/vanished=/, "The file no longer exists. Choose another file."],
     [/mime=/, "VGS could not find applications for this file. Choose another file."],
@@ -66,6 +66,12 @@ var FILE_ERRORS = [
 ];
 
 function fileErrorText(reason) {
+    var missing = /missing=([a-z0-9-]+(?:,[a-z0-9-]+)*)(?:\s|$)/.exec(String(reason));
+    if (missing) {
+        var names = missing[1].split(",");
+        var action = names.length === 1 ? "Install it" : "Install them";
+        return "To find files, VGS needs " + names.join(" and ") + ". [" + action + "](page:vgs.launcher/Settings/Attention).";
+    }
     for (var i = 0; i < FILE_ERRORS.length; i++)
         if (FILE_ERRORS[i][0].test(String(reason))) return FILE_ERRORS[i][1];
     return "File search failed. Try the search again.";

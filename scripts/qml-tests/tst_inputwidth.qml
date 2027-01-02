@@ -4,12 +4,15 @@ import QtTest
 import qs.Commons
 import qs.Ui
 import qs.Unit
+import "../../shell/plugins/vgs.mouse" as Mouse
 
 // Layouts and plain parent bindings allocate real qs.Ui controls.
 // Composite fields anchor their inner input to their bounded outer box.
 Item {
     width: 2200
     height: 400
+
+    Component { id: mousePane; Mouse.Pane {} }
 
     RowLayout {
         id: layout
@@ -37,7 +40,7 @@ Item {
 
         function test_layout_bounds_data() {
             const compact = ["Button", "IconButton", "ToggleButton", "BarItem", "TitleButton", "Switch", "Checkbox", "Radio"];
-            const fields = ["Select", "Slider", "TextField", "TextArea", "ShortcutField", "DateField", "PathField", "LevelSlider", "SavedSlider", "SegmentedControl", "TileGroup", "WeekdayChipGroup", "TimeChipList", "TimeField"];
+            const fields = ["Select", "Slider", "TextField", "TextArea", "ShortcutField", "DateField", "PathField", "LevelSlider", "SavedSlider", "TileGroup", "WeekdayChipGroup", "TimeChipList", "TimeField"];
             return compact.map(type => ({tag: type, type: type, minimum: Theme.control.minWidth}))
                 .concat(fields.map(type => ({tag: type, type: type, minimum: Theme.field.minWidth})));
         }
@@ -141,6 +144,19 @@ Item {
                 && reading.x + reading.width <= input.width);
         }
 
+        function test_mouse_practice_controls_share_the_label_centre() {
+            const pane = createTemporaryObject(mousePane, parent, { width: 520 });
+            const row = pane.children[0].children.find(child => child instanceof FormRow);
+            const controls = row.children.find(child => child.inputWidth !== undefined).children[0];
+            const button = controls.children.find(child => child instanceof Button);
+            const strip = controls.children.find(child => child instanceof ScrollArea);
+            verify(button.height > 0 && strip.height > 0);
+            for (const control of [button, strip]) {
+                const centre = control.mapToItem(row, 0, control.height / 2).y;
+                fuzzyCompare(centre, row.labelCentre, 1, "control and label centres");
+            }
+        }
+
         function test_form_slot_bounds_composite_rows() {
             const row = createTemporaryQmlObject("import QtQuick; import qs.Ui; FormRow { width: 2000; label: 'Value'; Row { objectName: 'values'; width: parent.width; Item { width: 20; height: 20 } } }", parent);
             const values = findChild(row, "values");
@@ -162,7 +178,18 @@ Item {
             verify(inner !== undefined);
             const labelEnd = Theme.field.labelWidth + Theme.field.labelGap;
             const minimum = Theme.field.minWidth;
-            const column = Theme.field.maxWidth;
+            const column = data.type === "ShortcutField" ? Theme.field.shortcutWidth : Theme.field.maxWidth;
+            if (data.type === "ShortcutField") {
+                row.width = labelEnd + column;
+                compareWidth(input, column);
+                compare(input.mapToItem(row, 0, 0).x, labelEnd);
+                row.width -= 1;
+                compareWidth(input, column);
+                compare(input.mapToItem(row, 0, 0).x, 0);
+                row.width = column - 1;
+                compareWidth(input, column - 1);
+                return;
+            }
             const slides = ["Slider", "SavedSlider", "LevelSlider"].includes(data.type);
             for (const [room, start, expected] of [
                 [2000, 2000 - column, column],
@@ -185,7 +212,7 @@ Item {
             const row = createTemporaryQmlObject("import QtQuick; import qs.Ui; FormRow { width: 2000; label: 'Keys'; ShortcutField { objectName: 'input'; keys: ['SUPER+M'] } }", parent);
             const input = findChild(row, "input");
             verify(input !== null);
-            compareWidth(input, Theme.field.maxWidth);
+            compareWidth(input, Theme.field.shortcutWidth);
             const pending = [input];
             let box = null;
             const tools = [];
@@ -196,19 +223,19 @@ Item {
                 for (const child of at.children) pending.push(child);
             }
             verify(box !== null && tools.length >= 2);
-            compareWidth(box, Theme.field.maxWidth);
-            compare(input.toolsBelow, false);
+            compareWidth(box, Theme.field.shortcutWidth);
+            const restingHeight = input.height;
             tryVerify(() => tools.every(tool => {
                 const at = tool.mapToItem(box, 0, 0);
-                return at.x > 0 && at.x + tool.width < box.width && at.y >= 0 && at.y + tool.height <= box.height;
+                return at.x >= 0 && at.x + tool.width <= box.width && at.y >= 0 && at.y + tool.height <= box.height;
             }), 5000, "the tools stand inside the box");
-            row.width = row.labelRoom + Theme.field.minWidth;
+            row.width = Theme.field.minWidth;
             compareWidth(box, Theme.field.minWidth);
-            tryCompare(input, "toolsBelow", true);
+            verify(input.height >= restingHeight);
             input.pointed = true;
             tryVerify(() => tools.every(tool => {
                 const at = tool.mapToItem(input, 0, 0);
-                return at.x >= 0 && at.x + tool.width <= input.width && at.y >= box.height
+                return at.x >= 0 && at.x + tool.width <= input.width && at.y >= 0
                     && at.y + tool.height <= input.height;
             }));
             tryVerify(() => row.height >= input.height);
@@ -256,10 +283,10 @@ Item {
             verify(row !== null);
             const input = findChild(row, "input");
             verify(input !== null);
-            const wide = Theme.field.maxWidth;
+            const wide = data.type === "ShortcutField" ? Theme.field.shortcutWidth : Theme.field.maxWidth;
             compareWidth(input, wide);
             compare(input.mapToItem(row, 0, 0).x, row.valueX);
-            const minimumAllocation = Math.max(Theme.field.minWidth, input.minimumWidth);
+            const minimumAllocation = Math.max(Theme.field.minWidth, input.minimumWidth, input.rowColumnWidth ?? 0);
             row.width = row.labelRoom + minimumAllocation;
             compareWidth(input, minimumAllocation);
             row.width = 2000;

@@ -304,6 +304,13 @@ Item {
             verify(badge !== undefined && spinner !== undefined);
             compare(badge.visible, true); compare(spinner.visible, true);
             compare(spinner.parent, badge.parent);
+            const tip = spinner.children.find(child => child instanceof Tooltip);
+            verify(tip !== undefined);
+            compare(tip.anchorItem, source.focusItem);
+            compare(tip.text, "Checking this source");
+            const header = controls.find(item => item instanceof Spinner && item.description === "Checking for updates");
+            verify(header !== undefined);
+            compare(header.children.find(child => child instanceof Tooltip).text, "Checking for updates");
         }
         // Source diagnostics come from bin/check. Their rendered detail
         // adds a known cause alone, or stays absent when none is known.
@@ -312,7 +319,7 @@ Item {
                 { tag: "unknown", error: "exit=1 network down", detail: "" },
                 { tag: "absent", error: null, detail: "" },
                 { tag: "timeout", error: "timeout=120", detail: "System packages did not answer within 2 minutes." },
-                { tag: "missing tool", error: "helper-missing=checkupdates", detail: "A tool needed for this check is missing." }
+                { tag: "missing tool", error: "helper-missing=checkupdates", detail: "To check system updates, VGS needs checkupdates." }
             ];
         }
         function test_failed_source_detail(data) {

@@ -452,21 +452,23 @@ net_hotspot_exercise() {
   expect_poll "the Hotspot switch starts off" false net_hotspot_checked
   expect_poll "the Hotspot switch can open Settings" true net_hotspot_view panel Switch toggle enabled
   net_switch_click network-hotspot-toggle || { fail "the Hotspot switch could not be pressed"; return 1; }
-  expect_poll "the switch with no saved profile opens the name field" true net_hotspot_view window TextField name activeFocus
+  expect_poll "the switch with no saved profile opens the name field" network-hotspot-name ipc smoke networkHotspotFocus || return 1
   expect "opening the Hotspot group without credentials starts nothing" '[0, false, false, 0, true]' net_fixture hotspot-reading
-  [[ $(net_hotspot_view window TextField name activeFocus) == true ]] || return 1
-  # The Password field's info button takes the first Tab, as every Field
-  # with info does (shell/Ui/controls/Field.qml's label InfoButton).
-  type_keys 'VGS Smoke Hotspot' && type_keys -k Tab -k Tab || return 1
-  expect_poll "the Hotspot password field takes focus" true net_hotspot_view window TextField password activeFocus
-  expect "the Hotspot password is masked" 2 net_hotspot_view window TextField password echoMode
-  [[ $(net_hotspot_view window TextField password activeFocus) == true ]] || return 1
+  [[ $(ipc smoke networkHotspotFocus) == network-hotspot-name ]] || return 1
+  type_keys -M shift -k Tab -m shift || return 1
+  expect_poll "Backtab reaches the name help" network-hotspot-name-help ipc smoke networkHotspotFocus || return 1
+  type_keys -k Tab || return 1
+  expect_poll "Tab returns to the name field" network-hotspot-name ipc smoke networkHotspotFocus || return 1
+  type_keys 'VGS Smoke Hotspot' && type_keys -k Tab || return 1
+  expect_poll "Tab reaches the password help" network-hotspot-password-help ipc smoke networkHotspotFocus || return 1
+  type_keys -k Tab || return 1
+  expect_poll "Tab reaches the masked password field" network-hotspot-password ipc smoke networkHotspotFocus || return 1
+  [[ $(ipc smoke networkHotspotFocus) == network-hotspot-password ]] || return 1
   type_keys hotspot-smoke-fixture-password || return 1
-  ipc smoke revealText window vgs.system Button Start | py_reply 'import json,sys; json.load(sys.stdin)' || return 1
-  click_in 'window:System Settings' window vgs.network Button Start || { fail "the Hotspot Start button could not be pressed"; return 1; }
+  type_keys -k Return || { fail "the Hotspot form could not be submitted"; return 1; }
   expect_poll "settings saves and activates one WPA2 AP profile with shared IPv4 on the station channel" '[1, true, true, 1, true]' net_fixture hotspot-reading
-  expect_poll "the settings button reads the active hotspot" '"Stop"' net_hotspot_view window Button action text
-  expect_poll "the Hotspot password clears on submission" 0 net_hotspot_view window TextField password length
+  expect_poll "the settings switch reads the active hotspot" true net_hotspot_view window Switch action checked
+  expect_poll "the Hotspot dialog closes on submission" 0 layer_count vgs:dialog
   expect "the Hotspot password stays out of status, configuration, command records and logs" clean net_hotspot_no_secret
 
   net_widget_click || { fail "the hotspot flyout did not reopen"; return 1; }
@@ -480,7 +482,7 @@ net_hotspot_exercise() {
   expect_poll "the switch reads the restarted hotspot" true net_hotspot_checked
   net_expect_fixture "NetworkManager stops the hotspot outside the shell" hotspot-drop || return 1
   expect_poll "the switch follows an external NetworkManager stop" false net_hotspot_checked
-  expect_poll "the settings button also follows NetworkManager's stop" '"Set up"' net_hotspot_view window Button action text
+  expect_poll "the settings switch follows NetworkManager's stop" false net_hotspot_view window Switch action checked
   expect "the hotspot sees a single-radio card" ok net_hotspot_step ready single-radio
   expect_poll "the station drop warning is available before start" True net_hotspot_has_reason warning
   expect_poll "the Settings group shows the station drop warning" true net_hotspot_view window Label warning visible
@@ -489,7 +491,7 @@ net_hotspot_exercise() {
   expect_poll "the refusal explains the firewall restriction" True net_hotspot_has_reason disabledReason
   expect_poll "the Settings group shows the firewall restriction" true net_hotspot_view window Label warning visible
   expect_poll "the flyout shows the firewall restriction" true net_hotspot_view panel Label warning visible
-  expect_poll "the Settings setup button is disabled for the firewall refusal" false net_hotspot_view window Button action enabled
+  expect_poll "the Settings switch is disabled for the firewall refusal" false net_hotspot_view window Switch action enabled
   expect_poll "the flyout switch is disabled for the firewall refusal" false net_hotspot_view panel Switch toggle enabled
   expect "the firewall refusal keeps the hotspot stopped" '[1, true, false, 2, true]' net_fixture hotspot-reading
 }
@@ -589,24 +591,15 @@ net_tab_to_body() {
   return 1
 }
 # The enabled hotspot controls between Wi-Fi and the list vary with setup.
-net_list_stop() {
-  local at
-  at="$(ipc smoke activeFocusItem window vgs.network)" || return 1
-  if [[ $at == '["TextField",'* ]]; then
-    net_hotspot_view window TextField name activeFocus
-  else
-    printf '%s\n' "$at"
-  fi
-}
 net_tab_to_list() {
   local at before stop poll
-  at="$(net_list_stop)" || return 1
+  at="$(ipc smoke activeFocusItem window vgs.network)" || return 1
   for ((stop = 0; stop < 8; stop++)); do
     [[ $at == '["QQuickFocusScope",'* ]] && return 0
     before="$at"
     type_keys -k Tab || return 1
     for ((poll = 0; poll < 10; poll++)); do
-      at="$(net_list_stop)" || return 1
+      at="$(ipc smoke activeFocusItem window vgs.network)" || return 1
       [[ $at != "$before" ]] && break
       sleep 0.1
     done

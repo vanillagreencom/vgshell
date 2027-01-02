@@ -98,10 +98,34 @@ if [[ $(line_count "$check_record/calls") -eq 4 ]]; then ok "check runs four pro
 # The stand-ins record their last action before exit on the same monotonic
 # clock as the stdout reader, which checks order.
 mkdir -p -- "$root/shell/Core"
-for module in PackageManagers.js PackageReview.js; do
+for module in PackageManagers.js PackageReview.js ConfigLogic.js; do
   ln -s -- "$repo/shell/Core/$module" "$root/shell/Core/$module"
 done
 cp -- "$repo/bin/lib/self.js" "$root/bin/lib/self.js"
+cp -- "$repo/bin/lib/pkg-review.js" "$repo/bin/lib/pkg-config.js" "$root/bin/lib/"
+mkdir -p "$root/packaging/arch"
+for recipe in "$repo"/packaging/arch/*/.SRCINFO; do
+  dir="$root/packaging/arch/$(basename "$(dirname "$recipe")")"
+  mkdir -p "$dir"
+  cp -- "$recipe" "$dir/"
+done
+cat >"$root/bin/pacman" <<'PACMAN'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# == 1 && $1 == -Qmq ]]; then
+  printf '%s\n' vgshell-git vsys-git unrelated
+elif [[ $1 == -Qq && $2 == -- ]]; then
+  shift 2
+  mapfile -t dependencies < <(awk '$1 == "depends" { sub(/[<>=].*/, "", $3); if (!seen[$3]++) print $3 }' "$TEST_ROOT/packaging/arch/vgshell-git/.SRCINFO")
+  [[ "$*" == "${dependencies[*]}" ]] || exit 99
+  for name; do
+    case "$name" in vsys) echo vsys-git ;; *) echo "$name" ;; esac
+  done
+else
+  exit 99
+fi
+PACMAN
+chmod 755 "$root/bin/pacman"
 ln -s -- "$repo/bin/vgshell-pkg" "$root/bin/vgshell-pkg"
 cat >"$root/bin/mark-ended" <<'PY'
 #!/usr/bin/env python3
@@ -121,6 +145,7 @@ if [[ ${PARU_DEVEL_TIMEOUT:-no} == yes ]]; then
   printf 'error: timed out looking for devel update: https://example.org/tool.git\n' >&2
 fi
 printf 'vgshell-git 0.1.0.r2.gaaaaaaa -> latest-commit\n'
+if [[ ${PART_UPDATE:-no} == yes ]]; then printf 'vsys-git 1-1 -> 2-1\n'; fi
 exec mark-ended aur
 PARU
 cat >"$root/bin/vgshell" <<'VGSHELL'
@@ -275,6 +300,14 @@ assert result["row"]["count"] == 0 and result["row"]["packages"] == [] and resul
 expected = {**cached, "sources": [result["row"] if row["source"] == "aur" else row for row in cached["sources"]]}
 assert json.loads(status_path.read_bytes()) == expected
 assert done == {"kind": "snapshot", "snapshot": expected}, done
+status_path.write_text(json.dumps(cached))
+retried = subprocess.run(argv + ["--source", "aur"], env=os.environ | {"PART_UPDATE": "yes"},
+                        capture_output=True, timeout=10, check=True)
+start, result, done = map(json.loads, retried.stdout.splitlines())
+assert [pkg["name"] for pkg in result["row"]["packages"]] == ["vgshell-git"], result
+assert [pkg["name"] for pkg in result["vgs"]["packages"]] == ["vgshell-git", "vsys-git"], result
+assert result["vgs"]["count"] == 1
+assert json.loads(status_path.read_bytes()) == done["snapshot"]
 PY
 then
   ok "the check publishes AUR, VGS and other results before the held source and retries only its timeout"

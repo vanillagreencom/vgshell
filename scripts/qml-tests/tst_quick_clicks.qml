@@ -35,7 +35,6 @@ Item {
     Component { id: switchControl; Switch { text: "Switch" } }
     Component { id: checkbox; Checkbox { text: "Check" } }
     Component { id: radio; Radio { text: "One" } }
-    Component { id: segmented; SegmentedControl { model: ["One", "Two"] } }
     Component { id: tabs; Tabs { width: 300; model: ["One", "Two"] } }
     Component { id: tiles; TileGroup { width: 300; model: [{ text: "One", icon: "sun" }, { text: "Two", icon: "plug" }] } }
     Component { id: select; Select { model: ["One", "Two"] } }
@@ -151,7 +150,7 @@ Item {
                 row("BarItem", barItem), row("Button", button), row("IconButton", iconButton), row("TitleButton", titleButton),
                 row("ToggleButton", toggleButton, { toggles: 2 }), row("checkable Button", checkableButton, { toggles: 2 }), row("RowAction", rowAction),
                 row("Switch", switchControl, { toggles: 2 }), row("Checkbox", checkbox, { toggles: 2 }), row("Radio", radio, { toggles: 1 }),
-                row("SegmentedControl", segmented, { pick: 1 }), row("Tabs", tabs, { pick: 1, toggles: 1 }), row("TileGroup", tiles, { pick: 1 }),
+                row("Tabs", tabs, { pick: 1, toggles: 1 }), row("TileGroup", tiles, { pick: 1 }),
                 // The first click opens a window that takes the second press.
                 row("Select", select, { opens: true }), row("ColorField", colorField, { opens: true }),
                 row("MenuItem", menuItem), row("ShortcutField", shortcutField), row("ListItem", listItem), row("NavigationRow", navigationRow),

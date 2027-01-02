@@ -499,7 +499,7 @@ Item {
         function test_tools_disclosure_shares_the_rows_content_edge() {
             const list = createTemporaryQmlObject('import QtQuick; import qs.Ui; GroupList { width: 400; rowStyle: "settings"; '
                 + 'Label { text: "Last check" } '
-                + 'Disclosure { objectName: "tools"; width: parent.width; text: "Tools"; flush: true; '
+                + 'Disclosure { objectName: "tools"; width: parent.width; text: "Tools"; '
                 + 'Label { objectName: "tool"; text: "vsys" } } }', root);
             const tools = list.groups[1];
             const label = displayedTextItems(tools).find(item => displayedText(item) === "Tools");

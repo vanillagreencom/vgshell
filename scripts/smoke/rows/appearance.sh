@@ -30,7 +30,7 @@
 # value moves them again, and Window animations writes Hyprland's
 # animations until switched back to the user's config.
 # In the Corners section End sets the control radius to 16, which
-# rounds buttons, text fields and segmented controls 16, a 16 px checkbox
+# rounds buttons and text fields 16, a 16 px checkbox
 # to a circle, 8, and a card 16 * 3^0.25 = 21.1. In the Fonts section the
 # keys start on the interface font's select, Down chooses the next family
 # the list offers, which the reading text and the bar then draw in, and Use theme
@@ -420,7 +420,6 @@ type_keys -k End || fail "End on the control radius slider failed"
 expect_poll "End writes a control radius of 16" '{"controlRadius": 16}' app_saved
 expect_poll "buttons take the control radius" 16 ipc smoke themeValue button.radius
 expect_poll "text fields take the control radius" 16 ipc smoke themeValue textField.radius
-expect_poll "segmented controls take the control radius" 16 ipc smoke themeValue segmented.radius
 expect "a 16 px checkbox is a circle at the full corner" 8 ipc smoke themeValue checkbox.radius
 expect "a card takes the corner at its own side" 21 ipc smoke themeValue card.radius
 

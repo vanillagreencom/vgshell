@@ -111,6 +111,8 @@ for (const [line, event] of [
 assert.equal(logic.airplayLine("unreachable"), "unreachable");
 assert.equal(logic.airplayLine("unavailable"), "unavailable");
 // A problem word with no message of its own leaves the menu silent.
+assert.equal(logic.toolNames(["uxplay"]), "UxPlay");
+assert.equal(logic.toolNames(["python3", "avahi-browse"]), "Python and Avahi");
 const ends = ["displays", "failed", "lost", "locked", "bar", "receiverStopped", "timeout", "unreachable",
     "refused", "encoder", "missing", "busy"];
 for (const extending of [false, true]) {

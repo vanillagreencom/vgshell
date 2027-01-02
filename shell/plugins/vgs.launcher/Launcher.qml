@@ -1284,6 +1284,8 @@ Item {
                 height: root.visibleRowsHeight
 
                 Ui.Spinner {
+                    description: "Loading applications"
+                    Ui.Tooltip { text: menuSpinner.description }
                     id: menuSpinner
                     objectName: "launcher-loading"
                     anchors.centerIn: parent

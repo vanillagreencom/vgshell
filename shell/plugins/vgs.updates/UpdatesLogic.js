@@ -75,6 +75,7 @@ function packageRows(rows) {
         var row = rows[i];
         if (!isPlainObject(row) || typeof row.name !== "string") continue;
         var made = { name: row.name, old: row.old === undefined ? null : row.old, new: row.new === undefined ? null : row.new };
+        if (row.part === true) made.part = true;
         if (typeof row.behind === "number" && isFinite(row.behind) && row.behind > 0) made.behind = row.behind;
         out.push(made);
     }
@@ -90,6 +91,7 @@ function truncatedText(value) {
 
 function publishedPackage(row) {
     var made = { name: truncatedText(row.name), old: truncatedText(row.old), new: truncatedText(row.new) };
+    if (row.part === true) made.part = true;
     if (typeof row.behind === "number" && isFinite(row.behind) && row.behind > 0) made.behind = row.behind;
     return made;
 }
@@ -145,31 +147,59 @@ var SELF_STEPS = { self: [null], rebuild: [null], "install-helper": [null], "aur
 //   { kind: "aurUpgrade" }      the AUR row lists the update, and the VGS
 //                                row's Update installs it
 //   { kind: "reason", reason }   behind, and the step is `none` for REASON
-function normalizeSelf(probe, checkedAt, packageSources) {
+function validParts(row) {
+    return Array.isArray(row.parts) && row.parts.every(function (name, index) {
+        return typeof name === "string" && /^[A-Za-z0-9@_+.][A-Za-z0-9@_+.-]{0,255}$/.test(name)
+            && name !== row.package && row.parts.indexOf(name) === index;
+    });
+}
+
+function normalizeSelf(probe, checkedAt, packageSources, keepPartsInAur) {
     var parsed = parseProbeJson("self", probe);
     if (!parsed.ok) return sourceRow("vgs", null, [], checkedAt, parsed.error);
     var row = parsed.value;
     if (!isPlainObject(row)) return sourceRow("vgs", null, [], checkedAt, "unparseable self");
     if (row.error !== null && row.error !== undefined) return sourceRow("vgs", null, [], checkedAt, row.error);
     if (!hasOwn(SELF_STEPS, row.step) || SELF_STEPS[row.step].indexOf(row.reason) < 0) return sourceRow("vgs", null, [], checkedAt, "unparseable self step");
-    // paru's latest-commit can name a docs-only commit. The table upgrade
-    // ignores it on this judge's current answer; an error hides nothing.
-    if (row.package === "vgshell-git" && row.behind === false) {
-        (packageSources || []).forEach(function (source) {
-            if (source.source !== "aur" || source.error !== null || source.count === null) return;
-            var before = source.packages.length;
-            source.packages = source.packages.filter(function (pkg) { return pkg.name !== "vgshell-git"; });
-            source.count -= before - source.packages.length;
-        });
-    }
     var behind = row.behind === true;
     var counted = behind && row.step !== "none" && row.step !== "aur-upgrade";
     var packages = behind ? [{ name: row.package || "vgs", old: row.current === undefined ? null : row.current, new: row.latest === undefined ? null : row.latest }] : [];
+    var parts = !keepPartsInAur && validParts(row) ? row.parts : [];
+    var moved = 0;
+    (packageSources || []).forEach(function (source) {
+        if (source.source !== "aur" || source.error !== null || source.count === null) return;
+        var before = source.packages.length;
+        source.packages = source.packages.filter(function (pkg) {
+            // A docs-only commit can appear in paru's list.
+            if (row.package === "vgshell-git" && row.behind === false && pkg.name === row.package) return false;
+            if (parts.indexOf(pkg.name) < 0) return true;
+            packages.push(Object.assign({}, pkg, { part: true }));
+            moved++;
+            return false;
+        });
+        source.count -= before - source.packages.length;
+    });
     var note = null;
     if (behind && row.step === "install-helper") note = { kind: "installHelper" };
     else if (behind && row.step === "aur-upgrade") note = { kind: "aurUpgrade" };
     else if (behind && row.reason !== null) note = { kind: "reason", reason: row.reason };
-    return sourceRow("vgs", counted ? 1 : 0, packages, checkedAt, null, note);
+    return sourceRow("vgs", (counted ? 1 : 0) + moved, packages, checkedAt, null, note);
+}
+
+// An AUR retry refreshes only dependency packages on the VGS row. Keep the
+// earlier VGS comparison and leave the AUR answer intact when it failed.
+function retryAur(probe, aur, cached) {
+    var keepPartsInAur = !cached || cached.count === null || cached.error !== null;
+    var next = Object.assign({}, aur);
+    var fresh = normalizeSelf(probe, aur.checkedAt, [next], keepPartsInAur);
+    if (fresh.count === null) return { aur: aur };
+    if (keepPartsInAur) return { aur: next };
+    var parts = fresh.packages.filter(function (pkg) { return pkg.part; });
+    var own = cached.packages.filter(function (pkg) { return !pkg.part; });
+    var oldCount = cached.packages.length - own.length;
+    if (!oldCount && !parts.length) return { aur: next };
+    var vgs = Object.assign({}, cached, { count: cached.count - oldCount + parts.length, packages: own.concat(parts) });
+    return { aur: next, vgs: vgs };
 }
 
 // An installed directory VGS does not manage (a copied, linked or
@@ -275,8 +305,9 @@ function checkFrame(reading, text, previous, target) {
         var expected = reading.rows;
         var actual = judged.snapshot.sources;
         if (target !== "") {
-            expected = expected.filter(function (row) { return row.source === target; });
-            actual = actual.filter(function (row) { return row.source === target; });
+            var selected = function (row) { return row.source === target || (reading.paired && row.source === "vgs"); };
+            expected = expected.filter(selected);
+            actual = actual.filter(selected);
         }
         if (!sameJson(actual, expected)) return refused("snapshot-results");
         return Object.assign({}, reading, { snapshot: judged.snapshot });
@@ -289,8 +320,14 @@ function checkFrame(reading, text, previous, target) {
         return refused("aur");
     var next = replaceSource(reading.rows, frame.source, result);
     if (aur !== null) next = replaceSource(next, "aur", aur);
+    var paired = frame.vgs !== undefined;
+    if (paired) {
+        var vgs = snapshotRow(frame.vgs).row;
+        if (target !== "aur" || frame.source !== "aur" || !vgs || vgs.source !== "vgs") return refused("vgs");
+        next = replaceSource(next, "vgs", vgs);
+    }
     return { pending: reading.pending.filter(function (id) { return id !== frame.source; }),
-        rows: next, completed: reading.completed.concat([frame.source]), snapshot: null };
+        rows: next, completed: reading.completed.concat([frame.source]), snapshot: null, paired: paired };
 }
 
 function replaceSource(rows, id, replacement) {
@@ -309,7 +346,9 @@ function completedReadings(reading) {
 function checkSnapshot(previous, reading, target) {
     if (target === "" || previous === null) return Object.assign({}, reading.snapshot, { cached: false });
     var row = reading.rows.find(function (candidate) { return candidate.source === target; }) || null;
-    return Object.assign({}, previous, { sources: replaceSource(previous.sources, target, row) });
+    var sources = replaceSource(previous.sources, target, row);
+    if (reading.paired) sources = replaceSource(sources, "vgs", reading.rows.find(function (candidate) { return candidate.source === "vgs"; }));
+    return Object.assign({}, previous, { sources: sources });
 }
 
 function pendingCount(snapshot) {
@@ -365,6 +404,7 @@ var CHECK_ERRORS = [
     [/=http status=(?:403|429)\b/, "GitHub limits how often VGS may check.", "wait", "GitHub limited update checks"],
     [/=http status=/, "GitHub could not answer the update check.", "later", "GitHub could not check updates"],
     [/fetch|remote|unreachable|could not resolve host|error sending request for url/i, "The update source could not be reached.", "connection", "Could not reach update source", true],
+    [/helper-missing=checkupdates/, "To check system updates, VGS needs checkupdates.", "install", "System updates need checkupdates"],
     [/missing|reason=absent/, "A tool needed for this check is missing.", "install", "Update check tool missing"]
 ];
 var CHECK_FAILED = ["The update check failed.", "again", "Update check failed"];
@@ -1365,7 +1405,7 @@ var SELF_REASON_TEXT = {
 
 // A VGS note names a new build even when it does not add to the pending total.
 function sourceChipCount(row) {
-    return row.count !== null && row.note ? Math.max(1, row.count) : row.count;
+    return row.count !== null && row.note && row.note.kind !== "installHelper" ? row.count + 1 : row.count;
 }
 
 var SYSTEM_FIRST_TEXT = "System packages come first, so that everything fits together.";
@@ -1380,7 +1420,7 @@ function updatePlan(input) {
     var vgs = sources.indexOf("vgs") !== -1;
     var step = vgs ? input.step : "";
     var reason = input.reason || "";
-    var systemFirst = aur || files.length > 0 || ["rebuild", "install-helper", "aur-upgrade"].indexOf(step) !== -1;
+    var systemFirst = aur || files.length > 0 || ["rebuild", "install-helper", "aur-upgrade", "parts"].indexOf(step) !== -1;
     if (input.addSystem && input.primary && systemFirst && sources.indexOf(input.primary) === -1)
         sources = [input.primary].concat(sources);
 
@@ -1394,7 +1434,7 @@ function updatePlan(input) {
 
     var rebuild = step === "rebuild" || step === "install-helper";
     var upgrades = aur || files.length > 0 || (!!input.primary && sources.indexOf(input.primary) !== -1);
-    var replaces = !input.systemBlocked && (upgrades || rebuild);
+    var replaces = !input.systemBlocked && (upgrades || rebuild || step === "parts");
     var snapshot = replaces && input.snapshotSetting === "auto" && !!input.snapshotTool && !!input.elevator;
     var snapshotLine = "";
     if (replaces) {
@@ -1408,6 +1448,7 @@ function updatePlan(input) {
     var label;
     switch (step) {
     case "self": label = "update VGS"; break;
+    case "parts": label = "update the packages VGS needs after the system upgrade"; break;
     case "rebuild": label = "rebuild the VGS package " + after; break;
     case "install-helper": label = "install paru, then rebuild the VGS package " + after; break;
     case "aur-upgrade":
@@ -1425,9 +1466,9 @@ function updatePlan(input) {
         break;
     default: label = "could not check for an update";
     }
-    if (input.systemBlocked && (rebuild || step === "aur-upgrade"))
+    if (input.systemBlocked && (rebuild || step === "aur-upgrade" || step === "parts"))
         label = "skip the package update because the system upgrade is unavailable";
-    var snapshotDetail = vgs && rebuild && input.snapshotSetting === "auto"
+    var snapshotDetail = vgs && (rebuild || step === "parts") && input.snapshotSetting === "auto"
         ? "Makes a snapshot first if Snapper or Timeshift is set up." : "";
     return {
         sources: sources, fileSources: files, step: step, upgrades: upgrades, rebuild: rebuild, replaces: replaces,
@@ -1478,7 +1519,8 @@ function rowReading(row, snapshotSetting) {
     var isGitPackage = row.source === "vgs" && (row.packages || []).some(function (pkg) { return pkg.name === "vgshell-git"; });
     var step = note && note.kind === "installHelper" ? "install-helper"
         : note && note.kind === "aurUpgrade" ? "aur-upgrade"
-        : isGitPackage && row.count > 0 ? "rebuild" : "";
+        : isGitPackage && row.count > 0 ? "rebuild"
+        : row.source === "vgs" && (row.packages || []).some(function (pkg) { return pkg.part === true; }) ? "parts" : "";
     var plan = updatePlan({ sources: [row.source], step: step, snapshotSetting: snapshotSetting });
     var updatable = row.count > 0;
     var detail = plan.snapshotDetail;
@@ -1488,7 +1530,7 @@ function rowReading(row, snapshotSetting) {
             detail: ["To update, VGS needs paru or yay.", detail, "The update window asks for your password if needed."].filter(Boolean).join(" ") });
         case "reason":
             if (!hasOwn(SELF_REASON_TEXT, note.reason)) throw new Error("updates: self reason " + JSON.stringify(note.reason) + " has no text");
-            return Object.assign(badge, { updatable: false, detail: SELF_REASON_TEXT[note.reason] });
+            return Object.assign(badge, { updatable: updatable, detail: SELF_REASON_TEXT[note.reason] });
         case "aurUpgrade": return Object.assign(badge, { updatable: true, detail: detail });
         default: throw new Error("updates: row note " + JSON.stringify(note.kind) + " is not one of installHelper, aurUpgrade, reason");
         }

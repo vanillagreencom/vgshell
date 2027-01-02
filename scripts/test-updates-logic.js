@@ -133,7 +133,7 @@ function verify(logic) {
       ["fetch=failed", "The update source could not be reached.", "refresh"],
       ["unparseable pkg", "The update result could not be read.", "refresh"],
       ["spawn=failed", "The update check could not start.", "refresh"],
-      [missingTool, "A tool needed for this check is missing.", "setup"],
+      [missingTool, "To check system updates, VGS needs checkupdates.", "setup"],
       ["unexpected: key=value", "", "refresh"], ["", "", "refresh"], [null, "", "refresh"]
     ]) {
       const hint = logic.errorText(diagnostic);
@@ -610,6 +610,35 @@ function verifySelf(logic) {
   const now = 1000000;
   const git = { version: "0.1.0", method: "package", package: "vgshell-git", current: "0.1.0.r2510.g111603e", latest: "c".repeat(40), error: null };
   const rebuild = Object.assign({}, git, { behind: true, step: "rebuild", reason: null });
+  const current = { ...git, behind: false, step: "none", reason: null, parts: ["vsys-git", "helper"] };
+  const packages = ["vsys-git", "other", "helper"].map(name => ({ name, old: "1", new: "2" }));
+  function grouped(status) {
+    return probeSnapshot(logic, { pkg: probe([{ source: "aur", count: 3, packages, error: null }]),
+      self: probe(status), plugins: probe([]), themes: probe([]) }, now);
+  }
+  const groupedSnapshot = grouped(current);
+  const groupedRows = logic.windowRows(logic.publishValues(groupedSnapshot, false, now, 1, null), "auto");
+  const vgs = groupedRows.find(row => row.source === "vgs");
+  const aur = groupedRows.find(row => row.source === "aur");
+  same([vgs.updatable, vgs.lines, aur.lines], [true, ["vsys-git 1 → newest version", "helper 1 → 2"], ["other 1 → 2"]],
+    "a current VGS offers only its pending dependencies");
+  assert.equal(logic.pendingCount(groupedSnapshot), 3);
+  assert.equal(grouped({ ...current, parts: ["--flag", "helper"] }).sources.find(row => row.source === "aur").count, 3);
+  assert.equal(grouped({ ...current, error: "unread" }).sources.find(row => row.source === "aur").count, 3);
+  assert.equal(grouped({ ...rebuild, parts: current.parts }).sources.find(row => row.source === "vgs").count, 3);
+  const cached = groupedSnapshot.sources.find(row => row.source === "vgs");
+  const empty = logic.sourceRow("aur", 0, [], now);
+  const cleared = logic.retryAur(probe(current), empty, cached);
+  same([cleared.vgs.count, cleared.vgs.packages], [0, []], "an empty retry clears grouped dependencies");
+  const remaining = logic.retryAur(probe(current), logic.sourceRow("aur", 1, [packages[1]], now), cached);
+  same([remaining.vgs.count, remaining.aur.count], [0, 1], "an unrelated update clears old dependencies");
+  const failed = logic.sourceRow("vgs", null, [], now, "unread");
+  const retry = logic.retryAur(probe(current), logic.sourceRow("aur", 3, packages, now), failed);
+  assert.equal(retry.aur.count, 3, "a failed comparison leaves the full AUR answer visible");
+  const candidates = [{ name: "vgshell-git", old: "1", new: "latest-commit" }, packages[0]];
+  const fresh = logic.retryAur(probe(current), logic.sourceRow("aur", 2, candidates, now), failed);
+  same([fresh.aur.count, fresh.aur.packages.map(pkg => pkg.name)], [1, ["vsys-git"]],
+    "a fresh current status removes only the tracked candidate when the cached comparison failed");
   const unanswered = Object.assign({}, git, { latest: null, behind: null, step: null, reason: null, error: "compare=http status=404 url=https://api.github.com/x" });
   const rows = [
     ["a checkout behind runs self update", Object.assign({}, SELF_CURRENT, { behind: true, step: "self" }), 1, null, { updatable: true, badgeTone: "accent" }],
@@ -1103,7 +1132,7 @@ const controls = [
   ["a source with no count reads failed in the tooltip", 'var value = row.count !== null && !(row.count === 0 && row.unchecked > 0) ? row.count', 'var value = true ? row.count'],
   ["a failed source keeps its badge", "badge: failed ? \"Failed\" : badgeText(count),", "badge: badgeText(count),"],
   ["only a source with updates offers Update", 'return Object.assign(badge, { updatable: updatable, detail: updatable ? detail : "" });', 'return Object.assign(badge, { updatable: true, detail: updatable ? detail : "" });'],
-  ["the VGS row discloses its automatic snapshot", 'vgs && rebuild && input.snapshotSetting === "auto"', 'vgs && rebuild && input.snapshotSetting === "off"'],
+  ["the VGS row discloses its automatic snapshot", 'vgs && (rebuild || step === "parts") && input.snapshotSetting === "auto"', 'vgs && (rebuild || step === "parts") && input.snapshotSetting === "off"'],
   ["a known failure cause is the row's detail", "detail: errorText(error, true) };", "detail: \"\" };"],
   ["a row's failure adds no recovery instructions", "detail: errorText(error, true) };", "detail: errorText(error) };"],
   ["the banner's ending names Refresh, not Open", "RETRY_ENDINGS[checkHintRow(check.hint)[1]].window", "RETRY_ENDINGS[checkHintRow(check.hint)[1]].hint"],
@@ -1125,7 +1154,7 @@ const controls = [
   ["helper setup keeps its own action through the snapshot", 'if (behind && row.step === "install-helper") note = { kind: "installHelper" };', 'if (false) note = null;'],
   ["the snapshot keeps the note", "count, row.packages, toMs(row.checkedAt), row.error, row.note, row.unchecked)", "count, row.packages, toMs(row.checkedAt), row.error, null, row.unchecked)"],
   ["the published row keeps the note", "var note = clone(row.note);", "var note = null;"],
-  ["a reason offers no Update", "updatable: false, detail: SELF_REASON_TEXT[note.reason]", "updatable: true, detail: SELF_REASON_TEXT[note.reason]"],
+  ["a reason alone offers no Update", "updatable: updatable, detail: SELF_REASON_TEXT[note.reason]", "updatable: true, detail: SELF_REASON_TEXT[note.reason]"],
   ["a compare of a commit GitHub lost names it", "[/\\bcompare=http status=404\\b/, ", "[/$^/, "],
   ["a 403 from GitHub reads as its limit", "[/=http status=(?:403|429)\\b/, ", "[/$^/, "],
   ["a 429 from GitHub reads as its limit", "(?:403|429)", "(?:403)"],

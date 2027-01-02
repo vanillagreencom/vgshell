@@ -329,7 +329,8 @@ Item {
         Spinner {
             objectName: "local-sync-loading"
             visible: !root.known || (!root.value.ready && root.value.problem === "")
-            Accessible.name: "Reading the sync jobs"
+            description: "Reading the sync jobs"
+            Tooltip { text: parent.description }
         }
 
         EmptyState {

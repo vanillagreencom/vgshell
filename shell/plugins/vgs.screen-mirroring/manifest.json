@@ -31,8 +31,8 @@
     "devices": { "type": "data", "label": "TVs" },
     "receiver": { "type": "data", "label": "AirPlay to this computer" },
     "discovery": { "type": "state", "label": "Find devices", "setup": "optional", "action": { "label": "Turn on", "system": "service-avahi" } },
-    "firewall": { "type": "state", "label": "AirPlay to a TV", "setup": "optional", "action": { "label": "Allow AirPlay to a TV", "system": "airplay-send-ports" } },
-    "receiverFirewall": { "type": "state", "label": "AirPlay to this computer", "setup": "optional", "action": { "label": "Allow AirPlay to this computer", "system": "airplay-ports" } }
+    "firewall": { "type": "state", "label": "AirPlay to a TV", "setup": "optional", "action": { "label": "Allow sending", "system": "airplay-send-ports" } },
+    "receiverFirewall": { "type": "state", "label": "AirPlay to this computer", "setup": "optional", "action": { "label": "Allow receiving", "system": "airplay-ports" } }
   },
   "settings": { "mode": "mirror", "bestFor": "film", "extendBestFor": "desktop", "fill": false, "sound": "tv" },
   "schema": {

@@ -191,7 +191,7 @@ function explain(row) {
         "forward-session-unavailable": "Permission for a whole conversation needs an open Jarvis Voice conversation.",
         "forward-session-changed": "The conversation you gave permission for ended before the request was sent.",
         "outside-turn": "Your request ended before Jarvis read the screen.",
-        "ocr-unavailable": "The program that reads text in a picture is not installed. Jarvis settings show what is missing.",
+        "ocr-unavailable": "To read text in pictures, install Tesseract in Jarvis settings.",
         "screenshot-limit": "Jarvis took as many pictures of the screen as it can for one request.",
         "hyprland-read": "Jarvis could not check which windows were open.",
         "monitor-shape": "Jarvis could not check the size of a display.",

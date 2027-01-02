@@ -11,18 +11,22 @@ scene_bluetooth_setup() {
       bluetooth_tree=""
       if devices_ready bluetooth-shot && bluetooth_tree="$(devices_system_tree)"; then
         bluetooth_shot_ready=true
-        expect "a nearby keyboard joins the mock" "$bluez_adapter_path/dev_00_1B_66_AA_BB_04" bluez add-device 00:1B:66:AA:BB:04 "Desk Keyboard"
-        # A second nearby device, so a row the selection is not on takes
-        # the pointer.
-        expect "a nearby mouse joins the mock" "$bluez_adapter_path/dev_00_1B_66_AA_BB_05" bluez add-device 00:1B:66:AA:BB:05 "Travel Mouse"
-        # A paired device that is not connected, and the connected
-        # headphones' battery, so a shot holds every resting state.
-        expect "a speaker joins the mock" "$bluez_adapter_path/dev_00_1B_66_AA_BB_07" bluez add-device 00:1B:66:AA:BB:07 "Desk Speaker"
-        expect "the speaker is paired and not connected" updated bluez update "$bluez_adapter_path/dev_00_1B_66_AA_BB_07" org.bluez.Device1 '{"Paired": true, "Icon": "audio-card"}'
-        expect "the headphones report their battery" battery=72 bluetooth_shot_battery "$bluez_adapter_path/dev_00_1B_66_AA_BB_01" 72
+        bluetooth_shot_devices
       else
         fail "the Bluetooth shot is skipped: its fakes, the device guard or the fakes' system tree failed: ${bluetooth_tree:-unread}"
       fi
+}
+
+bluetooth_shot_devices() {
+  expect "a nearby keyboard joins the mock" "$bluez_adapter_path/dev_00_1B_66_AA_BB_04" bluez add-device 00:1B:66:AA:BB:04 "Desk Keyboard"
+  # A second nearby device, so a row the selection is not on takes
+  # the pointer.
+  expect "a nearby mouse joins the mock" "$bluez_adapter_path/dev_00_1B_66_AA_BB_05" bluez add-device 00:1B:66:AA:BB:05 "Travel Mouse"
+  # A paired device that is not connected, and the connected
+  # headphones' battery, so a shot holds every resting state.
+  expect "a speaker joins the mock" "$bluez_adapter_path/dev_00_1B_66_AA_BB_07" bluez add-device 00:1B:66:AA:BB:07 "Desk Speaker"
+  expect "the speaker is paired and not connected" updated bluez update "$bluez_adapter_path/dev_00_1B_66_AA_BB_07" org.bluez.Device1 '{"Paired": true, "Icon": "audio-card"}'
+  expect "the headphones report their battery" battery=72 bluetooth_shot_battery "$bluez_adapter_path/dev_00_1B_66_AA_BB_01" 72
 }
 
 scene_bluetooth_init() {
@@ -89,7 +93,57 @@ scene_bluetooth() { # MODE
   type_keys -k Escape || fail "closing the Bluetooth widget menu failed"
   expect_poll "the Bluetooth widget menu is closed" false ipc smoke readInstance "$(bar_key)" vgs.bluetooth frameMenuOpen
   park_pointer
+  bluetooth_shot_service_off "$1"
   expect "disabling vgs.bluetooth after its shot is allowed" ok ipc shell setPluginEnabled vgs.bluetooth false
+}
+
+# Both revisions must see the same stopped service with no adapter. Restore
+# the mock's devices for the next theme and the other scenes in this world.
+bluetooth_shot_service_off() { # MODE
+  device_reply systemctl 3 "" is-active --quiet bluetooth.service
+  device_reply systemctl 0 loaded show --property=LoadState --value bluetooth.service
+  expect "the Bluetooth mock loses its adapter" removed bluez adapter remove
+  tree_rescan "the Bluetooth probe reads the stopped service"
+  expect_poll "Bluetooth needs its service" service-needed bluetooth_shot_power
+  expect_poll "the stopped service offers its action" true bluetooth_shot_action
+
+  expect "the stopped Bluetooth service's section opens" ok ipc shell summon window vgs.system '{"pane":"vgs.bluetooth"}'
+  expect_poll "the stopped Bluetooth section mounts" '["vgs.bluetooth"]' window_panes
+  expect_poll "the section reads the stopped service" true bluetooth_shot_step window
+  park_pointer
+  take "bluetooth-$1-service-off"
+  expect "the stopped Bluetooth section closes" ok ipc shell hide window vgs.system
+  expect_poll "the System window is gone" hidden system_shown
+
+  expect "the stopped Bluetooth service's panel opens" ok ipc shell summon panel vgs.bluetooth '{}'
+  expect_poll "the stopped Bluetooth panel maps" shown bluetooth_shot_panel
+  expect_poll "the panel reads the stopped service" true bluetooth_shot_step panel
+  park_pointer
+  take "bluetooth-$1-service-off-dropdown"
+  expect "the stopped Bluetooth panel closes" ok ipc shell hide panel vgs.bluetooth
+  expect_poll "the Bluetooth panel is gone" hidden bluetooth_shot_panel
+
+  device_reply systemctl 0 "" is-active --quiet bluetooth.service
+  expect "the Bluetooth mock restores the adapter" planted bluez adapter plant
+  bluetooth_shot_devices
+  tree_rescan "the Bluetooth probe reads the running service again"
+  expect_poll "the Bluetooth service is running again" on bluetooth_shot_power
+}
+
+bluetooth_shot_power() {
+  ipc smoke readInstance service vgs.bluetooth view | py_reply 'import json,sys; print(json.load(sys.stdin)["key"])'
+}
+
+bluetooth_shot_action() {
+  ipc smoke statusValues vgs.bluetooth | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin).get("service", {}).get("action")))'
+}
+
+bluetooth_shot_step() { # HOST
+  if tree_has shell/plugins/vgs.bluetooth/ServiceStep.qml "NeedsAttention {"; then
+    ipc smoke readDescendant "$1" vgs.bluetooth ServiceStep visible
+  else
+    ipc smoke readDescendant "$1" vgs.bluetooth DeviceSections visible
+  fi
 }
 
 # VGS-2938: both trees use the caller's mock. Open a fresh section so the

@@ -615,6 +615,9 @@ Item {
                 fuzzyCompare(button.opacity, Theme.opacity.disabled, 0.001);
             }
             compare(spinner(dialog).visible, true);
+            mouseClick(spinner(dialog));
+            compare(accepts.count, 0);
+            verify(!spinner(dialog).children.some(child => child instanceof Tooltip), "the busy footer adds no press handler");
             keyClick(Qt.Key_Return);
             keyClick(Qt.Key_Escape);
             keyClick(Qt.Key_Tab);
@@ -625,7 +628,7 @@ Item {
             dialog.busy = false;
             compare(spinner(dialog).visible, false);
             for (const button of dialog.buttons()) compare(button.opacity, 1);
-            keyClick(Qt.Key_Return);
+            mouseClick(dialog.buttons()[dialog.acceptIndex]);
             compare(accepts.count, 1);
         }
 

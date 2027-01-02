@@ -71,7 +71,7 @@ FocusScope {
 
     // The view's keyboard: it holds the focus and runs the key table. A
     // FocusScope that takes the focus again hands it to the child that
-    // last held it, a clicked segmented control included, so the view
+    // last held it, a clicked control included, so the view
     // takes the keyboard back through this item and not through itself.
     // The table runs on the focused item itself because Qt moves the focus
     // on a Tab that item leaves unaccepted before a parent's Keys see it.

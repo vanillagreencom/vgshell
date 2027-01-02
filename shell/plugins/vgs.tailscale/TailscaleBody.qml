@@ -467,7 +467,8 @@ FocusScope {
             }
             Spinner {
                 visible: !root.expanded && root.tailscale.accountsPending && !root.tailscale.accountsRead
-                Accessible.name: "Loading your accounts"
+                description: "Loading your accounts"
+                Tooltip { text: parent.description }
             }
             Button {
                 objectName: "tailscale-sign-in"
@@ -611,7 +612,8 @@ FocusScope {
                 }
                 Spinner {
                     visible: root.connected && !root.inbound.shown
-                    Accessible.name: "Checking connections"
+                    description: "Checking connections"
+                    Tooltip { text: parent.description }
                 }
                 Disclosure {
                     id: inboundRow

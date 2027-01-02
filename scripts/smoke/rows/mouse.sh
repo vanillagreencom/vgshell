@@ -162,7 +162,7 @@ a, t = strip["box"], target["box"]
 # A zero-height child has no position in the Row. Check the surviving
 # target independently, and require alignment when the strip has height.
 drawn = target["visible"] and t[2] > 0 and t[3] > 0
-beside = t[0] + t[2] <= a[0] and t[1] == a[1]
+beside = t[0] + t[2] <= a[0] and abs((t[1] + t[3] / 2) - (a[1] + a[3] / 2)) <= 1
 print(json.dumps([a[3] > 0, drawn and (a[3] == 0 or beside)]))'; }
 
 expect "enabling the System window is allowed" ok ipc shell setPluginEnabled vgs.system true

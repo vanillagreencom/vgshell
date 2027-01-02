@@ -38,6 +38,9 @@ Item {
             late.from = 0;
             late.to = 0;
             saves.clear();
+            tuned.from = 0.5;
+            tuned.to = 2;
+            tuned.stepSize = 0.05;
             tuned.shown = 1.0000001;
             tunedSaves.clear();
         }
@@ -92,6 +95,37 @@ Item {
             compare(saves.count, 2);
             compare(saves.signalArguments[1][0], 32);
             compare(saved.slider.value, 8);
+        }
+
+        function test_a_step_saves_the_exact_decimal() {
+            const bar = tuned.slider;
+            tuned.from = -1;
+            tuned.to = 1;
+            tuned.shown = 0;
+            // At this point on the pointer speed slider Qt reports 0.5000000000000001.
+            mouseClick(bar, 159, bar.height / 2);
+            compare(tunedSaves.count, 1);
+            compare(String(tunedSaves.signalArguments[0][0]), "0.5");
+        }
+
+        function test_a_key_preserves_the_grid_data() {
+            return [
+                { tag: "fractional origin", from: 0.125, to: 1, step: 0.05, key: Qt.Key_Up, expected: "0.175" },
+                { tag: "quarter step", from: 0, to: 1, step: 0.25, key: Qt.Key_Up, expected: "0.25" },
+                { tag: "continuous", from: 0, to: 1, step: 0, key: Qt.Key_Up, expected: "0.05" },
+                { tag: "endpoint", from: 0, to: 0.99, step: 0.1, key: Qt.Key_End, expected: "0.99" }
+            ];
+        }
+
+        function test_a_key_preserves_the_grid(data) {
+            tuned.from = data.from;
+            tuned.to = data.to;
+            tuned.stepSize = data.step;
+            tuned.shown = data.from;
+            tuned.slider.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(data.key);
+            compare(tunedSaves.count, 1);
+            compare(String(tunedSaves.signalArguments[0][0]), data.expected);
         }
 
         function test_a_press_within_the_tolerance_saves_nothing() {

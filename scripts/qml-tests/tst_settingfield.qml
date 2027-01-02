@@ -1204,7 +1204,7 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
         }
 
         // A plugin's row whose settings hold each control a Settings row
-        // draws, in GROUP ("" for none): a slider, a segmented control, a
+        // draws, in GROUP ("" for none): a slider, a
         // select, a switch, a select with a description and two switches,
         // the first with its stored key's line under it. A group follows its bar widget's Show in bar switch, a
         // SettingField of its own.

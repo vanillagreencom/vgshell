@@ -31,12 +31,13 @@ FocusScope {
             width: parent.width
             label: "Try it"
 
-            Row {
+            Item {
                 width: parent.width
-                spacing: Theme.stack.inline
+                height: Math.max(target.height, strip.height)
 
                 Button {
                     id: target
+                    anchors.verticalCenter: parent.verticalCenter
                     variant: "secondary"
                     size: "sm"
                     text: "Click " + root.clicks
@@ -44,7 +45,11 @@ FocusScope {
                 }
 
                 ScrollArea {
-                    width: parent.width - target.width - parent.spacing
+                    id: strip
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: target.right
+                    anchors.leftMargin: Theme.stack.inline
+                    anchors.right: parent.right
                     height: Math.min(contentHeight, Theme.row.height)
                     keyboardScroll: true
 

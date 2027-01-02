@@ -48,10 +48,8 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // that alternative. The buttons are tools of the row: they show while the
 // pointer is on the field, or on the row around it while its owner sets
 // `pointed`, while the field holds the keyboard focus and while the text
-// entry is open, and Tab reaches each at any time. They stand inside the
-// box at its trailing end, whose room the keys always leave free, so a
-// tool covers no key and moves nothing as it comes and goes; a box too
-// narrow to hold both opens a line under it while the tools show.
+// entry is open, and Tab reaches each at any time. Every editable field
+// reserves room for the tools at the right of the first line. Only keys wrap.
 // Each keeps one place in one order, shown or not: the keyboard, on
 // every editable field and checked while the text entry is open; the clear
 // button, while the alternative edited holds a key and the text entry is
@@ -148,32 +146,16 @@ FocusScope {
     // border as their top, on one line or several.
     readonly property real inset: (Theme.textField.height - Theme.kbd.height) / 2
     readonly property real sidePadding: Theme.controlPadding(inset, Theme.textField.radius, Math.max(Theme.textField.height, box.height), box.implicitContentHeight)
-    // The tools stand as far from the border as from its top, `space.xs`
-    // after the keys' room.
+    // Reserve the full strip even when some actions are hidden. Only the
+    // visible buttons take space in the strip itself.
     readonly property real toolsInset: (Theme.textField.height - tools.height) / 2
-    readonly property real toolsRoom: tools.width + toolsInset + Theme.space.xs
-    // Use the unwrapped caps, independent of the tools' position. Keep a
-    // chord together whenever it fits the field, even with the tools hidden.
-    readonly property var keyMeasures: {
-        let widest = 0;
-        let together = 0;
-        for (let i = 0; i < groupRepeater.count; ++i) {
-            const group = groupRepeater.itemAt(i);
-            if (group === null) continue;
-            widest = Math.max(widest, group.chips.implicitWidth);
-            together += group.implicitWidth + (i > 0 ? groupFlow.spacing : 0);
-        }
-        return { widest: widest, together: together };
-    }
-    // The row's minimum must be independent of the width the row assigns.
-    readonly property real rowMinimumWidth: Math.min(Theme.field.maxWidth, keyMeasures.widest + 2 * inset)
-    // Reserve one line for alternatives that fit together in this field.
-    readonly property real keyRoom: keyMeasures.together + 2 * inset <= width ? keyMeasures.together : keyMeasures.widest
-    readonly property bool toolsBelow: editable && width - inset - toolsRoom < Math.max(Theme.field.minWidth, keyRoom)
-    readonly property real endPadding: editable && !toolsBelow ? toolsRoom : sidePadding
+    readonly property real toolsRoom: editable ? 2 * keyboardTool.width + actionRow.reservedWidth + toolsInset + Theme.space.xs : sidePadding
+    // Stack the label before narrowing the keys. Changing a chord or
+    // showing a tool must never move the field.
+    readonly property real rowColumnWidth: Math.min(maximumWidth, Theme.field.shortcutWidth)
     // Keep the row's label beside the first line of keys, also when the
-    // tools or a hint stand below the box.
-    readonly property real firstLineHeight: (toolsBelow && toolsShown) || hint !== "" || line.inputHeight > Theme.textField.height
+    // keys wrap or a hint stands below the box.
+    readonly property real firstLineHeight: hint !== "" || line.inputHeight > Theme.textField.height
         ? Theme.textField.height : 0
     readonly property var caps: capturing ? held : key === "" ? [] : key.split("+")
     // What the box draws, one group per alternative: the combo its caps
@@ -421,7 +403,7 @@ FocusScope {
             id: line
             width: parent.width
             readonly property real inputHeight: root.typing ? entry.height : box.height
-            implicitHeight: inputHeight + (root.toolsBelow && root.toolsShown ? Theme.field.gap + tools.height : 0)
+            implicitHeight: inputHeight
 
             T.AbstractButton {
                 id: box
@@ -434,7 +416,7 @@ FocusScope {
                 leftPadding: root.sidePadding
                 // The countdown takes its room out of the box's content, so
                 // it widens the box only where a combo's caps fill it.
-                rightPadding: root.endPadding + (countdownLabel.visible ? countdownLabel.width + Theme.space.sm : 0)
+                rightPadding: root.toolsRoom + (countdownLabel.visible ? countdownLabel.width + Theme.space.sm : 0)
                 enabled: root.editable
                 focusPolicy: root.editable ? Qt.StrongFocus : Qt.NoFocus
                 hoverEnabled: true
@@ -487,7 +469,7 @@ FocusScope {
                     id: countdownLabel
                     objectName: "listeningCountdown"
                     role: "item"
-                    x: box.width - root.endPadding - width
+                    x: box.width - root.sidePadding - width
                     anchors.verticalCenter: parent.verticalCenter
                     color: Theme.textField.placeholder
                     text: root.remaining + " s"
@@ -590,7 +572,7 @@ FocusScope {
                 property bool open: false
                 visible: open
                 width: box.width
-                rightPadding: root.endPadding
+                rightPadding: root.toolsRoom
                 placeholderText: "For example SUPER+SPACE"
                 escapeReverts: true
                 committedText: root.key
@@ -600,43 +582,27 @@ FocusScope {
             Row {
                 id: tools
                 opacity: root.toolsShown ? 1 : 0
-                x: root.toolsBelow ? 0 : root.width - root.toolsInset - width
-                y: root.toolsBelow && root.toolsShown ? line.inputHeight + Theme.field.gap : Math.round((line.inputHeight - height) / 2)
+                x: root.width - root.toolsInset - width
+                y: Math.round(root.toolsInset)
                 ToolSlot {
+                    id: keyboardTool
                     iconName: "keyboard"
                     label: "Type the keys"
                     inUse: root.toolsShown
                     visible: root.editable; checked: root.typing
                     onClicked: root.typing ? root.stopTyping() : root.startTyping()
                 }
-                // Opacity preserves the tool's slot when it is hidden.
                 ToolSlot {
                     readonly property bool shown: root.key !== "" && !root.typing
                     iconName: "x"
                     label: root.keys.length > 1 ? "Remove " + PageReference.plain(ShortcutLabels.shortcutText(root.key).text) : "Remove shortcut"
                     inUse: root.toolsShown
-                    visible: root.editable; enabled: root.editable && shown
-                    opacity: shown ? 1 : 0
+                    visible: root.editable && shown
                     onClicked: root.cleared(root.editing)
                 }
-                // Each caller action keeps its place in its order while its
-                // state hides it, so every bind row keeps one input width;
-                // a Row would pack the shown ones together
-                // (https://doc.qt.io/qt-6/qml-qtquick-row.html).
-                Item {
+                Row {
                     id: actionRow
-                    width: children.reduce((sum, child) => sum + child.width, 0)
-                    height: children.reduce((most, child) => Math.max(most, child.height), 0)
-                    onChildrenChanged: place()
-                    onWidthChanged: place()
-
-                    function place() {
-                        let x = 0;
-                        for (const child of children) {
-                            child.x = x;
-                            x += child.width;
-                        }
-                    }
+                    readonly property real reservedWidth: children.reduce((sum, child) => sum + child.width, 0)
                 }
             }
         }

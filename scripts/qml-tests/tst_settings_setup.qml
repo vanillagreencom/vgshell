@@ -614,6 +614,8 @@ Item {
             compare(onTab(window, Badge).length, 0, "a stored key draws no chip on Settings");
             const acme = keyLines(window)[0];
             verify(acme.text !== "" && acme.tone === "", "a stored key reads plain text");
+            compare(acme.hint, "", "a saved key keeps the guide without its input hint");
+            compare(keyLines(window)[1].hint, root.sourcedKeys[1].hint, "the missing key explains what to enter");
             for (const line of keyLines(window))
                 verify(descendants(line).some(item => item instanceof RowAction && item.visible && item.text === "Make key"), line.label + " offers its source");
             // A key's own write reads in its value's place and holds its

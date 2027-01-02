@@ -318,6 +318,24 @@ function publishedPackages() {
     return names.length ? { names, fields, cause: null } : { names: null, fields: null, cause: "empty" };
 }
 
+// Resolve the installed providers of this recipe's runtime dependencies.
+// Only foreign packages can belong to the AUR update list.
+function installedParts(pkg) {
+    const published = publishedPackages();
+    if (published.fields === null) return null;
+    const recipe = published.fields.find(field => field.key === "pkgname" && field.value === pkg);
+    if (!recipe) return null;
+    const dependencies = published.fields.filter(field => field.recipe === recipe.recipe && field.key === "depends");
+    const names = [...new Set(dependencies.map(field => dependencyName(field.value)))];
+    if (!names.length) return [];
+    const queries = managers.installedPartsQueries(names);
+    if (queries === null) return null;
+    const installed = managers.installedPartsAnswer("providers", query(queries[0]));
+    const outside = managers.installedPartsAnswer("foreign", query(queries[1]));
+    if (installed === null || outside === null || installed.length !== names.length) return null;
+    return [...new Set(installed.filter(name => name !== pkg && outside.includes(name)))];
+}
+
 function aurDependencyFields(text, name) {
     const fields = new Map();
     let key = null;
@@ -1614,4 +1632,4 @@ async function bootstrap(tree) {
 }
 module.exports = { accountChoices, available, savedAccount, bootstrap, buildRoot, customMode, judge, settingsRead, settingsWrite, createRun, withReview, reviewFiles, reviewBuild,
     refuseFileManagerFlags, resultLine, runOwnedQuery, signInHere, terminalChild, workRoot, ownedDirectory, privateFile, ui, orphanInfo, unavailableCustom,
-    managers, query, helperConfig, reviewRun, launcher, interactive, cloneTree, copyAccepted, packageList, reviewAlone };
+    managers, query, helperConfig, reviewRun, launcher, interactive, cloneTree, copyAccepted, packageList, reviewAlone, installedParts };

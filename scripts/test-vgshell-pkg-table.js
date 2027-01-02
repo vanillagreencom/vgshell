@@ -453,6 +453,18 @@ const triples = packages => packages.map(p => [p.name, p.old, p.new]);
 
 function verifyTable(t) {
     const failures = tableErrors(t);
+    const read = (query, stdout, status = 0, stderr = "") => t.installedPartsAnswer(query, { status, stdout, stderr });
+    for (const [name, got, want] of [
+        ["provider argv", t.installedPartsQueries(["glibc", "vsys"]), [["pacman", "-Qq", "--", "glibc", "vsys"], ["pacman", "-Qmq"]]],
+        ["option refused", t.installedPartsQueries(["--help"]), null],
+        ["installed providers", read("providers", fixtureText(fixture("pacman-providers.txt"))), ["glibc", "vsys-git"]],
+        ["foreign packages", read("foreign", fixtureText(fixture("pacman-foreign.txt"))), ["vsys-git", "unrelated"]],
+        ["no foreign packages", read("foreign", "", 1), []],
+        ["missing provider", read("providers", "", 1), null],
+        ["unexpected foreign output", read("foreign", "unrelated\n", 1), null],
+        ["option in result", read("providers", "--help\n"), null],
+        ["foreign diagnostic", read("foreign", "", 1, "error"), null]
+    ]) if (!same(got, want)) failures.push(name + ": got " + JSON.stringify(got));
     const onPathOf = list => command => list.includes(command);
     const daily = { ok: true, argv: ["/usr/bin/sudo", "-n", "-k", "-u", "root", "--", "/usr/bin/pacman", "-Syu", "--noconfirm"] };
     for (const commands of [["pacman"], ["pacman", "paru", "yay", "doas"]]) {

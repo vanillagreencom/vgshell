@@ -150,7 +150,6 @@ Singleton {
     readonly property var callout: published.callout
     readonly property var focusRing: published.focusRing
     readonly property var button: published.button
-    readonly property var segmented: published.segmented
     readonly property var tileGroup: published.tileGroup
     readonly property var toggle: published.toggle
     readonly property var checkbox: published.checkbox

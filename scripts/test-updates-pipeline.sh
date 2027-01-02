@@ -36,6 +36,20 @@ mkdir -p "$tree/bin/lib" "$tree/shell/Commons" "$tree/shell/Core"
 cp -- "$repo/bin/lib/tui.sh" "$repo/bin/lib/qml-library.js" "$repo/bin/lib/judge-files.js" "$repo/bin/lib/pkg-config.js" "$tree/bin/lib/"
 cp -- "$repo/bin/lib/self.js" "$repo/bin/lib/engine.js" "$repo/bin/lib/owned-group.py" "$repo/bin/lib/pkg-review.js" "$tree/bin/lib/"
 cp -- "$repo/bin/vgshell-pkg" "$tree/bin/"
+# Keep the shipped run parser and stop at the package table, before the
+# attended owner can act. Only the dependency case uses this fixture.
+python3 - "$tree/bin/vgshell-pkg" "$tree/bin/check-run-arguments" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+call = "return run(action, manager === null ? primaryId() : manager, names, ignored, installs, config);"
+assert source.count(call) == 1
+Path(sys.argv[2]).write_text(source.replace(call, """
+        const checked = table.plan(manager, action, names, onPath, ignored, config);
+        if (!checked.ok) refuse(checked.error);
+        return;
+"""))
+PY
 cp -- "$repo/shell/Commons/PageReference.js" "$tree/shell/Commons/"
 cp -- "$repo/shell/Core/PackageReview.js" "$repo/shell/Core/PackageManagers.js" "$repo/shell/Core/ConfigLogic.js" "$tree/shell/Core/"
 printf '0.1.0\n' >"$tree/VERSION"
@@ -222,6 +236,11 @@ case "$1 $2" in
   "plugin outdated") cat "$FIX/plugins.json" ;;
   "theme outdated") cat "$FIX/themes.json" ;;
   "pkg run")
+    if [ -e "$FIX/check-run-arguments" ] && [ "$5" = aur ]; then
+      shift
+      node "${0%/*}/check-run-arguments" "$@" || exit "$?"
+      set -- pkg "$@"
+    fi
     if [ "$3" = engine-rebuild ]; then
       [ ! -e "$FIX/engine-build-fails" ] || { printf "error: engine compilation stopped\n" >&2; exit 9; }
       [ ! -e "$FIX/engine-build-skipped" ] || { printf "vgshell: package-review: You skipped the engine rebuild.\n"; exit 0; }
@@ -1988,6 +2007,23 @@ row_vgs_git() {
 # code. The controls below restore old decisions, not deleted calls. Each
 # status the VGS row offers Update for is run alone first, as that Update
 # runs it; devel_alone_builds keeps the last such run's build count.
+row_vgs_parts() {
+  reset_fix
+  touch "$fix/check-run-arguments"
+  printf '%s\n' '{"version":"0.1.0","method":"package","package":"vgshell-git","current":"1","latest":"1","behind":false,"step":"none","reason":null,"error":null,"parts":["vsys-git","other-part"]}' >"$fix/self.json"
+  printf '%s\n' '[{"source":"aur","count":2,"packages":[{"name":"vsys-git","old":"1","new":"2"},{"name":"unrelated","old":"1","new":"2"}],"error":null}]' >"$fix/check-aur.json"
+  pipeline update-source.sh vgs
+  assert "VGS shows only its pending dependency" out_has "Packages VGS needs: vsys-git"
+  assert "VGS updates the dependency through package review" has_call "vgshell pkg run reinstall --manager aur vsys-git"
+  assert "VGS uses the system step first" before "vgshell pkg run upgrade --manager pacman" "vgshell pkg run reinstall --manager aur vsys-git"
+  assert "VGS alone skips unrelated updates" no_call "vgshell pkg run upgrade --manager aur"
+  pipeline update-source.sh aur
+  assert "the package runner accepts all the AUR exclusions" test "$status" == 0
+  assert "AUR alone leaves VGS and its dependencies out" has_call "vgshell pkg run upgrade --manager aur --ignore vgshell-git vsys-git other-part"
+  pipeline update.sh
+  assert "Update all includes the dependencies in the AUR step" has_call "vgshell pkg run upgrade --manager aur --ignore vgshell-git"
+  assert "Update all builds each dependency once" no_call "vgshell pkg run reinstall --manager aur"
+}
 row_vgs_devel() {
   local pending aur expected count fact error source_status="${SELF_JUDGE:-$tree/bin/lib/self.js}"
   while IFS='|' read -r pending aur expected count fact; do
@@ -2433,6 +2469,7 @@ row_uncaused_outcomes() {
   assert "a killed run stores the part it died in and the generic next step" outcome_is failed "Flatpak failed" "VGS could not find the cause. Update again." ""
 }
 row_uncaused_outcomes
+row_vgs_parts
 row_pty_shell; row_record_whole
 row_full; row_qt_changed; row_engine_rebuild; row_trusted; row_snapshot; row_failure; row_failed_end; row_cause; row_system_failed; row_order; row_answer; row_cause_output; row_stopped; row_interrupted; row_stop_endings; row_reboot; row_reboot_core; row_reboot_unread; row_orphans; row_yes
 row_declined; row_busy; row_review_start_refused; row_aur_command; row_aur_failure; row_aur_permissions; row_review_refused; row_aur_rebuild_stopped; row_build_progress; row_doas; row_vgs_only; row_vgs_helper; row_vgs_git; row_vgs_devel; row_vgs_step; row_source; row_verified_file; row_release_file; row_recheck_failure; row_recheck_replaced_tree; row_recheck_cli; row_helper_configs; row_log
@@ -2474,7 +2511,7 @@ check "the deadline failure names the case and its control" grep -qxF \
 check "the hung case leaves no process in its PTY group when timeout returns" dead_case_group
 control current-vgs-built '    aur_ignore=(--ignore vgshell-git)' '    aur_ignore=()' row_vgs_devel
 control missing-engine-rebuild '          _updates_source engine-rebuild "Quickshell engine" "$_updates_vgshell" pkg run engine-rebuild' '          :' row_qt_changed
-control current-vgs-pending 'if (row.package === "vgshell-git" && row.behind === false) {' 'if (false) {' row_vgs_devel UpdatesLogic.js
+control current-vgs-pending 'if (row.package === "vgshell-git" && row.behind === false && pkg.name === row.package) return false;' 'if (false) return false;' row_vgs_devel UpdatesLogic.js
 # The record helper this suite wrote before VGS-2001: the name, each argument
 # and the newline as separate appends. The row must fail on it.
 record_whole="$record"

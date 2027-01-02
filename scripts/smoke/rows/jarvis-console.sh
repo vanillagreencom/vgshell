@@ -422,7 +422,7 @@ jarvis_console_tasks_path
 # to History.
 type_keys -k Escape -k Tab -k Return || fail "opening Owner Tasks from History's icon failed"
 expect_poll "Owner Tasks opens" tasks jarvis_console_page
-expect_poll "Owner Tasks takes keyboard focus" true ipc smoke activeFocusWithin window vgs.jarvis SegmentedControl
+expect_poll "Owner Tasks takes keyboard focus" true ipc smoke activeFocusWithin window vgs.jarvis Tabs
 type_keys -k Escape -M shift -k Tab -m shift -k Return || fail "returning to History failed"
 expect_poll "the console returns to History" history jarvis_console_page
 expect_poll "History returns focus to its search" true ipc smoke activeFocusWithin window vgs.jarvis TextField

@@ -138,7 +138,10 @@ GroupList {
                 width: parent.width
                 label: item.label
                 info: item.info
-                hint: SetupState.hintOf([item.hint, row.settingsContext ? presence.note : ""])
+                // A saved key with its own guide needs the input hint only
+                // while the user is entering a replacement.
+                hint: item.value === "present" && sourceShown && !entering ? ""
+                    : SetupState.hintOf([item.hint, row.settingsContext ? presence.note : ""])
                 onHintPageActivated: (page, tab) => row.openPage(page, tab)
                 onInfoPageActivated: (page, tab) => row.openPage(page, tab)
                 // The key's own write reads in its value's place while it runs.

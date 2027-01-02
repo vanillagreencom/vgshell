@@ -150,13 +150,17 @@ async function check(statusFile) {
       }
       row = judged.row;
     }
-    if (retrying && event.source === "aur" && row?.packages.some(pkg => pkg.name === "vgshell-git")) {
+    if (retrying && event.source === "aur" && row?.count != null && row.error === null) {
       // The AUR query names the package without the new commit. Reuse the
       // installed-files decision for this AUR row, even if the cached VGS
       // result answered for a different commit.
       aurRetry = selfStatus(event.row).then(result => {
-        Logic.normalizeSelf(result, Date.now(), [row]);
-        complete("aur", row);
+        const cached = previous.sources.find(source => source.source === "vgs");
+        const pair = Logic.retryAur(result, row, cached);
+        if (!pair.vgs) return complete("aur", pair.aur);
+        rows.set("vgs", pair.vgs);
+        rows.set("aur", pair.aur);
+        emit({ kind: "source", source: "aur", row: pair.aur, vgs: pair.vgs });
       });
       return;
     }
@@ -191,7 +195,7 @@ async function check(statusFile) {
   if (pkgError !== "") refuse("pkg=" + pkgError);
 
   const sources = retrying
-    ? previous.sources.map(row => row.source === target ? rows.get(target) : row).filter(row => row !== null)
+    ? previous.sources.map(row => rows.has(row.source) ? rows.get(row.source) : row).filter(row => row !== null)
     : packageIds.concat(otherSources).map(id => rows.get(id)).filter(row => row !== null);
   // A whole check that reached no server found nothing out: it leaves the
   // committed cache and its freshness as a failed package stream does.

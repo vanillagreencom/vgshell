@@ -72,6 +72,108 @@ if any(w <= 0 or h <= 0 for x,y,w,h in items) or not (left >= vx-.5 and top >= v
 print(json.dumps([origin[0]+left,origin[1]+top,right-left,bottom-top]))' "$origin" "$@"
 }
 
+network_shot_hotspot_fixture() {
+  python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" "$1"
+}
+
+network_shot_hotspot_action() {
+  ipc smoke readMatchingDescendant window vgs.network "$action_type" objectName network-hotspot-action "$1"
+}
+
+network_shot_hotspot_click() {
+  local rect point
+  rect="$(ipc smoke namedWindowGeometry window vgs.network "$action_type" network-hotspot-action)" || return 1
+  point="$(at_centre "window:System Settings" "$rect")" || return 1
+  click $point
+}
+
+network_shot_hotspot_frame() {
+  ipc smoke revealText window vgs.system Field Hotspot >/dev/null || return 1
+  take "network-$1-hotspot-$2"
+}
+
+network_shot_hotspot_focus() {
+  if [[ $action_type == Switch ]]; then
+    expect_poll "Hotspot setup focuses the $1 field" "network-hotspot-$1" ipc smoke networkHotspotFocus
+  else
+    expect_poll "Hotspot setup focuses the $1 field" true ipc smoke readMatchingDescendant window vgs.network TextField objectName "network-hotspot-$1" activeFocus
+  fi
+}
+
+network_shot_hotspot_states() {
+  local action_type=Button state_property=text off='"Set up"' on='"Stop"'
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-hotspot-dialog"'; then
+    action_type=Switch
+    state_property=checked
+    off=false
+    on=true
+  fi
+  expect_poll "the Hotspot control is available" true network_shot_hotspot_action enabled || return 1
+  expect_poll "Hotspot starts off" "$off" network_shot_hotspot_action "$state_property" || return 1
+  expect "the mock has no hotspot profile" '[0, false, false, 0, true]' network_shot_hotspot_fixture hotspot-reading || return 1
+  network_shot_hotspot_frame "$1" off || return 1
+  network_shot_hotspot_click || return 1
+  network_shot_hotspot_focus name || return 1
+  if [[ $action_type == Button ]]; then
+    ipc smoke revealText window vgs.system Field Password >/dev/null || return 1
+  fi
+  park_pointer
+  take_posed "network-$1-hotspot" || return 1
+  type_keys 'VGS Smoke Hotspot' && type_keys -k Tab -k Tab || return 1
+  network_shot_hotspot_focus password || return 1
+  type_keys hotspot-smoke-fixture-password && type_keys -k Return || return 1
+  expect_poll "the mock starts the saved hotspot" '[1, true, true, 1, true]' network_shot_hotspot_fixture hotspot-reading || return 1
+  if [[ $action_type == Switch ]]; then
+    expect_poll "Hotspot setup closes" 0 layer_count vgs:dialog || return 1
+  else
+    expect_poll "Hotspot setup closes" false ipc smoke readDescendant window vgs.network NetworkBody showHotspot || return 1
+  fi
+  expect_poll "Hotspot is on" "$on" network_shot_hotspot_action "$state_property" || return 1
+  expect_poll "the Hotspot control can stop the profile" true network_shot_hotspot_action enabled || return 1
+  network_shot_hotspot_frame "$1" on || return 1
+  network_shot_hotspot_click || return 1
+  expect_poll "the mock stops the saved hotspot" '[1, true, false, 1, true]' network_shot_hotspot_fixture hotspot-reading || return 1
+  expect_poll "Hotspot is off" "$off" network_shot_hotspot_action "$state_property" || return 1
+  expect_poll "the Hotspot control is available again" true network_shot_hotspot_action enabled || return 1
+  if [[ $action_type == Switch ]]; then
+    expect_poll "the saved name appears" '"VGS Smoke Hotspot"' ipc smoke readMatchingDescendant window vgs.network Field label Hotspot hint || return 1
+  fi
+  network_shot_hotspot_frame "$1" saved-off || return 1
+  expect "turn Wi-Fi off" ok ipc vgs.network invoke action '{"kind":"radio"}' || return 1
+  expect_poll "Wi-Fi is off" false ipc smoke readMatchingDescendant window vgs.network Switch objectName network-radio checked || return 1
+  if [[ $action_type == Switch ]]; then
+    expect_poll "Wi-Fi off disables the Hotspot switch" false network_shot_hotspot_action enabled || return 1
+  fi
+  expect_poll "the Hotspot warning appears" true ipc smoke readMatchingDescendant window vgs.network Label objectName network-hotspot-warning visible || return 1
+  network_shot_hotspot_frame "$1" wifi-off
+}
+
+network_shot_hotspot() {
+  local status=0 before=$failures
+  expect "the mock has a station and an AP device" ok network_shot_hotspot_fixture hotspot-prepare || return 1
+  [[ $failures == "$before" ]] || return 1
+  device_reply iw 0 $'Interface wlan0
+	type managed
+	wiphy 0' dev wlan0 info
+  device_reply iw 0 $'Interface vgs-ap0
+	type AP
+	wiphy 0' dev vgs-ap0 info
+  device_reply iw 0 $'Connected to 00:11:22:33:44:01 (on wlan0)
+	freq: 5180.0' dev wlan0 link
+  system_status_fixture_set '{"wifi-hotspot":{"state":"ready","reason":"configured"}}' &&
+    expect "the hotspot reads the configured card" ok ipc vgs.network invoke refresh "" &&
+    network_shot_hotspot_states "$1" || status=1
+  if [[ $(ipc smoke readMatchingDescendant window vgs.network Switch objectName network-radio checked) == false ]]; then
+    expect "restore Wi-Fi" ok ipc vgs.network invoke action '{"kind":"radio"}' || status=1
+    expect_poll "Wi-Fi is on again" true ipc smoke readMatchingDescendant window vgs.network Switch objectName network-radio checked || status=1
+  fi
+  device_reply_clear iw || status=1
+  expect "the mock restores the station and removes the hotspot" ok network_shot_hotspot_fixture hotspot-clean || status=1
+  network_dns_refresh default || status=1
+  [[ $failures == "$before" ]] || status=1
+  return "$status"
+}
+
 scene_network() { # MODE
   devices_ready network-shot || return 0
   source "$checkout/scripts/smoke/network-dns.sh"
@@ -90,19 +192,7 @@ scene_network() { # MODE
   park_pointer
   take "network-$1-pane"
   network_shot_network_details "$1" pane window || return
-  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'label: "Hotspot"'; then
-    ipc smoke revealText window vgs.system Field Hotspot >/dev/null || fail "Hotspot did not scroll into view"
-    click_in 'window:System Settings' window vgs.network Button 'Set up' || fail "Hotspot setup did not open"
-  else
-    ipc smoke revealText window vgs.system SectionHeader Hotspot >/dev/null || fail "Hotspot did not scroll into view"
-  fi
-  expect_poll "Hotspot shows the name field" true ipc smoke readMatchingDescendant window vgs.network TextField objectName network-hotspot-name visible
-  ipc smoke revealText window vgs.system Button Start >/dev/null || fail "Hotspot Start did not scroll into view"
-  park_pointer
-  take "network-$1-hotspot"
-  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'label: "Hotspot"'; then
-    click_in 'window:System Settings' window vgs.network Button Cancel || fail "Hotspot setup did not close"
-  fi
+  network_shot_hotspot "$1" || { fail "the hotspot frames did not complete"; return 1; }
   # An older tree names the device's section and row, and its address field,
   # in other words.
   local wifi_section='Wi-Fi device' wifi_row=wlan0 wifi_address='IPv4 address'
@@ -408,26 +498,17 @@ network_shot_menu() { ipc smoke menus "$1" vgs.network | py_reply 'import json,s
 # Menu.opened can precede its native keyboard focus; End is idempotent.
 network_shot_menu_end() { type_keys -k End; network_shot_menu "$1"; }
 
-# The hotspot fields and action can be disabled. Wait for each Tab to
+# The hotspot switch can be disabled. Wait for each Tab to
 # move the keyboard before sending another, stopping on the list scope.
-network_shot_list_stop() {
-  local at
-  at="$(ipc smoke activeFocusItem window vgs.network)" || return 1
-  if [[ $at == '["TextField",'* ]]; then
-    ipc smoke readMatchingDescendant window vgs.network TextField objectName network-hotspot-name activeFocus
-  else
-    printf '%s\n' "$at"
-  fi
-}
 network_shot_tab_to_list() {
   local at before stop poll
-  at="$(network_shot_list_stop)" || return 1
+  at="$(ipc smoke activeFocusItem window vgs.network)" || return 1
   for ((stop = 0; stop < 8; stop++)); do
     [[ $at == '["QQuickFocusScope",'* ]] && return 0
     before="$at"
     type_keys -k Tab || return 1
     for ((poll = 0; poll < 10; poll++)); do
-      at="$(network_shot_list_stop)" || return 1
+      at="$(ipc smoke activeFocusItem window vgs.network)" || return 1
       [[ $at != "$before" ]] && break
       sleep 0.1
     done

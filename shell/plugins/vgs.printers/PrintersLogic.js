@@ -55,7 +55,7 @@ var DEFAULT_PATH = "/ipp/print";
 // bin/printers-change names them, or the address field refuses with.
 var PROBLEM_TEXT = {
     "refused": "You did not give permission. Nothing changed.",
-    "helper-missing": "Install the printer helper to add or change printers.",
+    "helper-missing": "To add or change printers, install cups-pk-helper.",
     "timeout": "The printer helper did not answer in time. Try again.",
     "cups": "Printing could not make this change.",
     "no-printer": "No printer answered at that address. Check the address and make sure the printer is on.",
@@ -412,7 +412,7 @@ function printersView(m) {
 // about the service. Printing that is not installed names the one install
 // action (`action: "tools"`, PluginLogic.STATUS_TOOLS_ACTION).
 function printingView(reading, cupsMissing, step) {
-    if (cupsMissing) return { tone: "warning", text: "Printing is not installed.", action: "tools", hint: "Install printing to use printers" };
+    if (cupsMissing) return { tone: "warning", text: "Printing is not installed.", action: "tools", hint: "To print, VGS needs CUPS" };
     if (reading.state === "read") {
         var count = reading.printers.length;
         return { tone: "ok", text: count === 0 ? "No printers" : count === 1 ? "1 printer" : count + " printers" };

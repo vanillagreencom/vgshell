@@ -138,7 +138,10 @@ Item {
             return null;
         }
         function button() { return find(widget, n => n.iconName !== undefined && n.label !== undefined); }
-        function tooltip() { return find(widget, n => n.anchorItem !== undefined && n.text !== undefined); }
+        function tooltip() {
+            const item = button();
+            return find(item, n => n.anchorItem === item && n.text !== undefined);
+        }
         function icon() { return find(button().contentItem, n => n.name !== undefined && n.paths !== undefined); }
         function collect(node, test) {
             let out = test(node) ? [node] : [];

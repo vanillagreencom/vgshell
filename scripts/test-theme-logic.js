@@ -211,8 +211,6 @@ const DEFAULTS = [
     ["button.paddingX", 12],
     ["textField.paddingX", 10],
     ["textField.height", 32],
-    ["segmented.height", 32],
-    ["segmented.paddingX", 12],
     // A tile holds a 20 px icon over a label line: mul(40, 1.6) = 64.
     ["tileGroup.height", 64],
     ["tabs.paddingX", 12],
@@ -231,7 +229,6 @@ const DEFAULTS = [
     // raised surface, 16.125, to the hover fill, 0.11 * 215 = 23.65: 19.9.
     ["color.borderControl", "#888888ff"],
     ["checkbox.borderColor", "#888888ff"],
-    ["segmented.border", "#888888ff"],
     ["tileGroup.border", "#888888ff"],
     ["color.borderRest", "#444444ff"],
     ["textField.borderColor", "#444444ff"],
@@ -434,9 +431,9 @@ const ACCEPTED = [
     { tokens: { bar: { active: "#ffffff" } }, want: [["bar.active", "#ffffffff"], ["bar.onActive", "#000000ff"], ["color.accent", "#ff5a36ff"]] },
     { tokens: { space: { unit: 5 } }, want: [["space.xs", 5], ["space.sm", 8], ["space.xl", 20], ["bar.gap", 10], ["row.paddingX", 15], ["listItem.paddingX", 15], ["field.paddingX", 0], ["stack.row", 5], ["badge.size.sm.paddingX", 8], ["codeLine.padding", 10], ["kbd.paddingX", 8], ["control.paddingX", 15], ["control.sm.gap", 5], ["textField.paddingX", 13]] },
     // One shared token moves every control that follows the rhythm.
-    { tokens: { control: { paddingX: 12, gap: 5 } }, want: [["button.paddingX", 12], ["textField.paddingX", 10], ["segmented.paddingX", 12], ["button.gap", 5], ["textField.gap", 5], ["listItem.gap", 5], ["menu.item.gap", 5], ["checkbox.gap", 5], ["bar.item.iconGap", 5], ["bar.item.paddingX", 8]] },
+    { tokens: { control: { paddingX: 12, gap: 5 } }, want: [["button.paddingX", 12], ["textField.paddingX", 10], ["button.gap", 5], ["textField.gap", 5], ["listItem.gap", 5], ["menu.item.gap", 5], ["checkbox.gap", 5], ["bar.item.iconGap", 5], ["bar.item.paddingX", 8]] },
     // Control sizes move the controls and never the rows' density.
-    { tokens: { size: { control: { md: 34, lg: 44 } } }, want: [["textField.height", 34], ["segmented.height", 34], ["menu.item.height", 36], ["menu.maxHeight", 324], ["row.height", 36], ["listItem.height", 36], ["listItem.twoLineHeight", 56]] },
+    { tokens: { size: { control: { md: 34, lg: 44 } } }, want: [["textField.height", 34], ["menu.item.height", 36], ["menu.maxHeight", 324], ["row.height", 36], ["listItem.height", 36], ["listItem.twoLineHeight", 56]] },
     { tokens: { row: { height: 40, twoLineHeight: 60 } }, want: [["listItem.height", 40], ["listItem.twoLineHeight", 60], ["menu.item.height", 40], ["menu.maxHeight", 360], ["textField.height", 32]] },
     { tokens: { row: { paddingX: 16 } }, want: [["listItem.paddingX", 16], ["menu.item.paddingX", 16], ["field.paddingX", 0], ["button.paddingX", 12]] },
     { tokens: { field: { paddingX: 6 } }, want: [["field.paddingX", 6], ["listItem.paddingX", 12]] },
@@ -448,7 +445,7 @@ const ACCEPTED = [
     // The rule's ends: a side's half caps the corner, so a 20 px chip is a
     // pill at 16 (16 * 0.625^0.25 = 14.2 > 10), and a theme's own corner
     // for one role stands.
-    { tokens: { radius: { control: 16 } }, want: [["badge.radius", 10], ["button.radius", 16], ["toggle.knobRadius", 8], ["segmented.segmentRadius", 14]] },
+    { tokens: { radius: { control: 16 } }, want: [["badge.radius", 10], ["button.radius", 16], ["toggle.knobRadius", 8]] },
     { tokens: { radius: { control: 8 }, button: { radius: 3 } }, want: [["button.radius", 3], ["textField.radius", 8]] },
     { tokens: { radius: { control: "corner(16, 8)" } }, want: [["radius.control", 4]] },
     { tokens: { radius: { control: "nested(10, 4, 9)" } }, want: [["radius.control", 6]] },
@@ -773,7 +770,7 @@ const CATALOG_REFUSED = [
 const catalogTheme = (name, mode, accent) => JSON.stringify({ schemaVersion: 1, name, tokens: { scheme: { mode }, palette: Object.assign({}, CATALOG_PALETTE, { accent }) } });
 const READABILITY_ROLES = ["color.text", "color.textHeading", "color.textMuted", "color.textFaint", "text.hint.color", "text.keyHint.color", "color.accent", "color.success", "color.warning", "color.danger", "color.info"];
 const READABILITY_SURFACES = ["color.background", "color.surface", "color.surfaceRaised", "color.surfaceSunken"];
-const BOUNDARY_ROLES = ["checkbox.borderColor", "radio.borderColor", "textField.hover", "textField.focus", "segmented.border", "tileGroup.border", "toggle.off", "checkbox.checked", "radio.checked", "toggle.on"];
+const BOUNDARY_ROLES = ["checkbox.borderColor", "radio.borderColor", "textField.hover", "textField.focus", "tileGroup.border", "toggle.off", "checkbox.checked", "radio.checked", "toggle.on"];
 const CALLOUT_INKS = [
     ["title", "text", "body"],
     ["text", "textMuted", "body"],
@@ -782,12 +779,12 @@ const CALLOUT_INKS = [
     ["link.hover", "accentHover", "body"],
     ["link.pressed", "accentPressed", "body"]
 ];
-const READABILITY_PAIRS = [["kbd.foreground", "kbd.background"], ["kbd.valueForeground", "kbd.background"], ["segmented.foreground", "segmented.background"], ["segmented.selectedForeground", "segmented.selected"], ["listItem.selectedForeground", "listItem.selected"],
+const READABILITY_PAIRS = [["kbd.foreground", "kbd.background"], ["kbd.valueForeground", "kbd.background"], ["listItem.selectedForeground", "listItem.selected"],
     ...["neutral", "accent", "success", "warning", "danger", "info"].map(tone => [`badge.tone.${tone}.foreground`, `badge.tone.${tone}.background`]),
     ...["neutral", "normal", "warning", "danger"].map(level => [`badge.unread.tone.${level}.foreground`, `badge.unread.tone.${level}.background`]),
     ...CALLOUT_INKS.map(([ink]) => [`callout.${ink}`, "callout.background"]),
     ...["foreground", "gradientStart", "gradientEnd"].map(role => [`screensaver.${role}`, "screensaver.background"])];
-const BOUNDARY_PAIRS = [["toggle.knobOff", "toggle.off"], ["toggle.knobOn", "toggle.on"], ["checkbox.mark", "checkbox.checked"], ["segmented.indicatorColor", "segmented.selected"], ["segmented.indicatorColor", "segmented.background"],
+const BOUNDARY_PAIRS = [["toggle.knobOff", "toggle.off"], ["toggle.knobOn", "toggle.on"], ["checkbox.mark", "checkbox.checked"],
     ...["info", "warning", "danger"].map(tone => [`callout.tone.${tone}.foreground`, "callout.background"])];
 const truncateRatio = value => Math.floor(value * 100) / 100;
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -844,7 +841,7 @@ function verifyReadabilityNotice(judge) {
     assert.ok(crowded.length <= 600, "one notice stays within the notifier's message limit");
     assert.ok(crowded.split("\n").length <= 2, "the count fits the card's two-line message");
     assert.equal(crowded, `${roles.length} text styles affected.`, "the count includes every readability role");
-    assert.ok(!/color\.|badge\.|segmented\.|carousel\.|vgshell/.test(crowded), "no internal key or command reaches the notice");
+    assert.ok(!/color\.|badge\.|carousel\.|vgshell/.test(crowded), "no internal key or command reaches the notice");
     const report = judge.readabilityReport(crowdedRows);
     assert.ok(report.length > 600, "the full report reaches past the old notification limit");
     assert.equal(report.split("\n").length, crowdedRows.length, "the report omits no role when the notice is crowded");
@@ -1025,19 +1022,6 @@ function verify(judge) {
     const faintDanger = judge.accept(TOKENS, document({ carousel: { hintDanger: "readable(alpha(#ffffff, 0.5), {carousel.backdrop}, {carousel.hintActive})" } }));
     assert.equal(faintDanger.ok, true, faintDanger.ok ? "" : judge.refusalLine(faintDanger));
     assert.equal(faintDanger.values.carousel.hintDanger, "#ffffffff");
-    // A segmented control's text the colour of the fill it sits on falls
-    // under the 4.5:1 floor, and a chosen segment's mark the colour of its
-    // segment or of the track under the 3:1 floor.
-    for (const [segmented, rows] of [
-        [{ foreground: "{segmented.background}" }, [["segmented.foreground", "segmented.background", 4.5]]],
-        [{ selectedForeground: "{segmented.selected}" }, [["segmented.selectedForeground", "segmented.selected", 4.5]]],
-        [{ indicatorColor: "{segmented.selected}" }, [["segmented.indicatorColor", "segmented.selected", 3], ["segmented.indicatorColor", "segmented.background", 3]]],
-        [{ selected: "{color.accent}", selectedForeground: "{color.onAccent}" }, [["segmented.indicatorColor", "segmented.selected", 3]]]
-    ]) {
-        const segmentedFailure = judge.accept(TOKENS, document({ segmented }));
-        assert.equal(segmentedFailure.ok, true, segmentedFailure.ok ? "" : judge.refusalLine(segmentedFailure));
-        assert.deepEqual(plain(readability(judge, segmentedFailure.values).map(row => [row.text, row.surface, row.floor])), rows, JSON.stringify(segmented));
-    }
     // A selected list row's text is judged on its translucent plate laid
     // over each resting surface and over the fill glass draws solid.
     const rowFailure = judge.accept(TOKENS, document({ listItem: { selectedForeground: "#3a3a3a" } }));
@@ -1445,8 +1429,8 @@ function verifyAppearance(judge) {
     // 5.33, a 16 px checkbox 5.05, a 96 px card 7.90, a 240 px list 9.93,
     // a 540 px panel 12.16.
     const controls = over(shipped, { controlRadius: 6 }).values;
-    assert.deepEqual(["radius.control", "button.radius", "textField.radius", "segmented.radius", "badge.radius", "checkbox.radius", "card.radius", "menu.radius", "surface.radius", "hyprland.window.radius"].map(token => at(controls, token)),
-        [6, 6, 6, 6, 5, 5, 8, 10, 12, 0], "a UI corner rounds every role at its side and leaves the windows");
+    assert.deepEqual(["radius.control", "button.radius", "textField.radius", "badge.radius", "checkbox.radius", "card.radius", "menu.radius", "surface.radius", "hyprland.window.radius"].map(token => at(controls, token)),
+        [6, 6, 6, 5, 5, 8, 10, 12, 0], "a UI corner rounds every role at its side and leaves the windows");
     assert.equal(at(over(shipped, { borderWidth: 5 }).values, "hyprland.border.size"), 5, "a border width sets the window border");
     // A theme's own corners stand without a ratio, and a user's value wins
     // over a theme's: a theme corner of 2 draws a 540 px panel
@@ -2518,7 +2502,6 @@ const CONTROLS = [
     ["readability text roles", "    \"color.success\",\n", ""],
     ["readability surfaces", "    \"color.surfaceRaised\",\n", ""],
     ["readability floor", "var READABILITY_FLOOR = 4.5;", "var READABILITY_FLOOR = 1;"],
-    ["readability pairs", "    [\"segmented.foreground\", \"segmented.background\"],\n", ""],
     ["readability badge pairs", "    [\"badge.tone.success.foreground\", \"badge.tone.success.background\"],\n", ""],
     ["readability notice pairs", "    [\"callout.title\", \"callout.background\"],\n", ""],
     ["readability count badge pairs", "    [\"badge.unread.tone.warning.foreground\", \"badge.unread.tone.warning.background\"],\n", ""],
@@ -2629,9 +2612,9 @@ try {
 // check must name it.
 const GRID_EXCEPTIONS = [
     [/^(font\.size|text\.[^.]+\.size|bar\.stacked\.size)$/, "type sizes"],
-    [/(^border\.|\.border$|[bB]orderWidth$|^divider\.thickness$|^focusRing\.width$|^titleButton\.underline$|^rowAction\.underline$|^tabs\.(indicator|hoverIndicator)$|^segmented\.indicator$|^avatarGroup\.ringWidth$|^hyprland\.border\.size$)/, "strokes"],
+    [/(^border\.|\.border$|[bB]orderWidth$|^divider\.thickness$|^focusRing\.width$|^titleButton\.underline$|^rowAction\.underline$|^tabs\.(indicator|hoverIndicator)$|^avatarGroup\.ringWidth$|^hyprland\.border\.size$)/, "strokes"],
     [/^(icon\.size\.|button\.size\.[^.]+\.icon$|rowAction\.icon$|bar\.stacked\.icon$|menu\.item\.icon$|slider\.handle$|radio\.dot$)/, "indicator and icon drawing sizes"],
-    [/^(space\.xxs|segmented\.padding|segmented\.gap|toggle\.inset|focusRing\.offset|scrollArea\.barInset|titleButton\.underlineGap|rowAction\.underlineGap)$/, "2 px steps inside one component"],
+    [/^(space\.xxs|toggle\.inset|focusRing\.offset|scrollArea\.barInset|titleButton\.underlineGap|rowAction\.underlineGap)$/, "2 px steps inside one component"],
     [/^textField\.paddingX$/, "optical insets inside one component"],
     [/^(space\.sm|badge\.size\.sm\.paddingX|kbd\.paddingX|menu\.inset)$/, "6 px padding inside a chip, a key cap or a menu's list"],
     [/^groupList\.paddingY$/, "the 6 px that stands a 36 px row in a 48 px box row, the height the owner saw (VGS-2924 design)"],

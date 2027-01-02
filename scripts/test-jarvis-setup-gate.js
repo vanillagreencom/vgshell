@@ -2314,7 +2314,7 @@ const OVER_BUDGET_FILES = {
     "guidance=voice-rules-over-budget": ["Voice rules", "4,096"],
     "guidance=skills-over-budget": ["skill list", "8,192"],
     "guidance=memory-over-budget": ["MEMORY.md", "4,096"],
-    "guidance=start-over-budget": ["start text", "32,768"]
+    "guidance=start-over-budget": ["start of a conversation", "32,768"]
 };
 const VOICE_RULES_CAUSES = ["guidance=voice-rules-twice", "guidance=voice-rules-name", "guidance=voice-rules-missing", "guidance=voice-rules-link"];
 function verifyOverBudget(gate, serviceSource) {

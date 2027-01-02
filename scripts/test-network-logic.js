@@ -435,9 +435,9 @@ console.log("network-logic: control=adapter binding delivered before close red")
 function initialFocusSuite(source) {
     const binding = source.match(/readonly property Item initialFocus: ([^]*?)\n    readonly property string promptName:/);
     assert.ok(binding);
-    const initialFocus = new Function("prompting", "showHotspot", "expanded", "password", "hotspotName", "radio", "list", "root", "unavailable", "unavailableNotice",
+    const initialFocus = new Function("prompting", "showHotspot", "expanded", "password", "hotspotSwitch", "radio", "list", "root", "unavailable", "unavailableNotice",
         "return " + binding[1]);
-    const password = {}, hotspotName = { visible: true, enabled: true }, radio = { visible: true, enabled: true };
+    const password = {}, hotspotSwitch = { visible: true, enabled: true }, radio = { visible: true, enabled: true };
     const list = { visible: true, enabled: true }, root = {}, unavailableNotice = { firstStop: {} };
     for (const [name, expanded, prompting, showHotspot, wifi, networks, expected] of [
         ["Settings starts on Wi-Fi", true, false, false, radio, list, radio],
@@ -445,10 +445,10 @@ function initialFocusSuite(source) {
         ["hidden Wi-Fi switch", true, false, false, { visible: false, enabled: true }, list, list],
         ["disabled Wi-Fi switch", true, false, false, { visible: true, enabled: false }, list, list],
         ["no switch or list", true, false, false, { visible: false, enabled: false }, { visible: false, enabled: true }, root],
-        ["hotspot setup", true, false, true, radio, list, hotspotName],
+        ["hotspot setup", true, false, true, radio, list, hotspotSwitch],
         ["the password prompt takes priority", true, true, true, radio, list, password]
-    ]) assert.equal(initialFocus(prompting, showHotspot, expanded, password, hotspotName, wifi, networks, root, false, unavailableNotice), expected, name);
-    assert.equal(initialFocus(false, false, true, password, hotspotName, radio, list, root, true, unavailableNotice), unavailableNotice.firstStop);
+    ]) assert.equal(initialFocus(prompting, showHotspot, expanded, password, hotspotSwitch, wifi, networks, root, false, unavailableNotice), expected, name);
+    assert.equal(initialFocus(false, false, true, password, hotspotSwitch, radio, list, root, true, unavailableNotice), unavailableNotice.firstStop);
 }
 initialFocusSuite(body);
 assert.throws(() => initialFocusSuite(body.replace("expanded && radio.visible && radio.enabled", "false")));

@@ -1006,7 +1006,8 @@ var CALLOUTS = {
     "keys-missing": { tone: "danger", text: "Add the Client ID and the Client secret, then sign in. Your files are safe here and in Google Drive.", action: { label: "Add the keys", tab: "Settings/keys" } },
     "keyring-locked": { tone: "danger", text: "VGS cannot read the Google Drive keys. Unlock your keyring, then use Sync now.", action: null },
     offline: { tone: "warning", text: "Your files stay as the last complete sync left them. VGS tries again at the next sync.", action: null },
-    "not-set-up": { tone: "warning", text: "VGS could not turn on the hourly sync, so Google Drive does not sync. Turn it on again on the [Google Drive page](page:vgs.google-drive/Settings/schedule).", action: { label: "Open Settings", tab: "Settings/schedule" } },
+    "first-pair": { tone: "warning", text: "Hourly sync starts with the first pair.", action: { label: "Add a folder pair", tui: "add-pair" } },
+    "not-set-up": { tone: "warning", text: "Hourly sync could not start.", action: { label: "Set up again", tui: "setup" } },
     stale: { tone: "warning", text: SCHEDULE_HINTS.stale, action: { label: "Open Settings", tab: "Settings/schedule" } }
 };
 var PAIRS_STOPPED = "VGS copies nothing until you start the list again.";
@@ -1044,11 +1045,24 @@ function openFileEnd(reply) {
     return / reason=missing$/.test(reply) ? "gone" : "failed";
 }
 
+// REVISIT(D175): Independent tasks could need separate setup actions.
+// The first pair needs the keys and the sign-in in that order. The
+// runner can report no pairs before the keyring has answered.
+function firstPairCallout(values) {
+    if (values.cloudKeys === undefined || values.connection === undefined) return null;
+    if (values.cloudKeys.available === false) return { tone: "warning", text: values.cloudKeys.hint, action: null };
+    if (values.cloudKeys.tone !== "ok") return { tone: "warning", text: "Google Drive needs your Client ID and Client secret.", action: CALLOUTS["keys-missing"].action };
+    if (values.connection.available === false) return { tone: "warning", text: values.connection.hint, action: null };
+    if (values.connection.action === "signIn") return { tone: "warning", text: "Choose the Google account to sync.", action: CALLOUTS["signed-out"].action };
+    if (values.connection.action === "again") return CALLOUTS["sign-in-refused"];
+    return values.firstPair?.action === true ? CALLOUTS["first-pair"] : null;
+}
+
 // The popover's problem callout for CLOUD, or null: a sign-in, a key or
 // the keyring, a failed sync, an offline sync, or hourly units absent
 // beside a folder pair or out of date. It takes the place of the error
 // lines under the headline.
-function problemCallout(cloud, now) {
+function problemCallout(cloud, now, values) {
     var head = headline(cloud, now);
     if (head.cause === "authorization-required" || head.cause === "error") {
         var error = causeError(cloud, head.cause);
@@ -1062,6 +1076,7 @@ function problemCallout(cloud, now) {
         var required = setupPairs(cloud);
         return { tone: "warning", text: referenceLiteral(setupMessage(required)), action: setupAction(required) };
     }
+    if (head.cause === "no-pairs" && values !== undefined) return firstPairCallout(values);
     if (head.cause === "not-set-up") return CALLOUTS["not-set-up"];
     if (cloud.state === "offline") return CALLOUTS.offline;
     if (cloud.units === "stale") return CALLOUTS.stale;

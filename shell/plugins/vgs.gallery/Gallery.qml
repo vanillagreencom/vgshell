@@ -262,7 +262,7 @@ Item {
                 Section {
                     title: "Choices"
                     rowSpacing: Theme.stack.group
-                    description: "Switch, checkbox, radio, segments, tiles and select"
+                    description: "Switch, checkbox, radio, tiles and select"
                 Column {
                     width: parent.width
                     spacing: Theme.stack.row
@@ -292,7 +292,6 @@ Item {
                 Flow {
                     width: parent.width
                     spacing: Theme.stack.inline
-                    SegmentedControl { model: ["Day", "Week", "Month"]; currentIndex: 1 }
                     Select { model: ["Default", "Ocean", "Forest"] }
                     Repeater {
                         model: [
@@ -1249,12 +1248,6 @@ Item {
                                 focusPreview: true
                                 text: "Radio"
                                 checked: true
-                            }
-                            SegmentedControl {
-                                property string focusExample: "SegmentedControl"
-                                focusPreview: true
-                                model: ["One", "Two", "Three"]
-                                currentIndex: 1
                             }
                             TileGroup {
                                 property string focusExample: "TileGroup"

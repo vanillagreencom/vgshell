@@ -48,6 +48,9 @@ Item {
 
     // Over what a view's card adds, which is built after these.
     Spinner {
+        id: previewSpinner
+        description: "Loading the theme preview"
+        Tooltip { anchorItem: root; text: previewSpinner.visible ? previewSpinner.description : "" }
         z: 1
         anchors.centerIn: parent
         visible: root.busy

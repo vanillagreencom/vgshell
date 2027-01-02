@@ -671,6 +671,8 @@ function report(format, fields, aurResult) {
             c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
     }
     if (format === "json") {
+        if (status.error === null && method === "package" && manager === AUR_PRIMARY)
+            status.parts = require("./pkg-review.js").installedParts(pkg);
         process.stdout.write(JSON.stringify(status) + "\n");
         return;
     }

@@ -448,11 +448,12 @@ PY
 )" || fail "the partial AUR fixture is unreadable"
   expect "Updates reads the partial AUR check" true ipc smoke invokeInstanceArgs service vgs.updates acceptCache "$fixture"
   expect_poll "Updates keeps the known updates" 6 updates_pending
-  click_in window:Updates window vgs.updates NavigationRow AUR || fail "the AUR row did not open"
+  click_in window:Updates window vgs.updates Disclosure AUR || fail "the AUR row did not open"
   expect_poll "the AUR row lists the known update" True updates_aur_visible
   take "updates-$1-aur"
   box="$(surface_box window:Updates)" || fail "the Updates window box is unreadable"
   record_item "updates-$1-aur" "$box"
+  updates_dependencies_shot "$1" || fail "the VGS dependencies shot failed"
   expect "the Updates window hides" ok ipc shell hide window vgs.updates
   expect_poll "the Updates window is gone" closed updates_window
   if tree_has shell/plugins/vgs.updates/Service.qml 'function takePrepared('; then
@@ -467,6 +468,44 @@ PY
   done
   if "$power_fixture"; then power_stop_mocks; fi
   tree_rescan "the Updates requirement stand-ins are removed"
+}
+
+updates_dependencies_shot() {
+  local fixture
+  fixture="$(node - "$repo" <<'JS'
+const root = process.argv[2];
+const { load } = require(root + "/bin/lib/qml-library.js");
+const PageReference = load(root + "/shell/Commons/PageReference.js");
+const Logic = load(root + "/shell/plugins/vgs.updates/UpdatesLogic.js", { "qs.Commons 1.0": { PageReference } });
+const checkedAt = Date.now();
+const aur = Logic.sourceRow("aur", 2, [
+    { name: "vsys-git", old: "1-1", new: "2-1" },
+    { name: "example-sync", old: "1-1", new: "2-1" }
+], checkedAt);
+const status = { method: "package", package: "vgshell-git", behind: false, step: "none", reason: null, error: null, parts: ["vsys-git"] };
+const vgs = Logic.normalizeSelf({ status: 0, stdout: JSON.stringify(status) }, checkedAt, [aur]);
+const snapshot = { checkedAt, error: null, sources: [aur, vgs] };
+process.stdout.write(JSON.stringify({ args: [JSON.stringify(snapshot)] }));
+JS
+)" || return 1
+  expect "Updates reads the same package candidates" true ipc smoke invokeInstanceArgs service vgs.updates acceptCache "$fixture"
+  expect_poll "Updates counts both packages" 2 updates_pending
+  local label
+  for label in AUR VGS; do
+    if [[ $(ipc smoke readMatchingDescendant window vgs.updates Disclosure text "$label" expandable) == true &&
+          $(ipc smoke readMatchingDescendant window vgs.updates Disclosure text "$label" expanded) == false ]]; then
+      click_in window:Updates window vgs.updates Disclosure "$label" || return 1
+    fi
+  done
+  expect_poll "the package list shows vsys-git" True updates_dependency_visible
+  park_pointer
+  take "updates-$1-dependencies"
+}
+
+updates_dependency_visible() {
+  ipc smoke descendantGeometry window vgs.updates | py_reply 'import json,sys
+print(any(row.get("role") == "itemCode" and row.get("text", "").startswith("vsys-git ")
+          and row["visible"] and row["displayedOwner"] for row in json.load(sys.stdin)))'
 }
 
 updates_aur_visible() {

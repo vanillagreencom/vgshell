@@ -124,7 +124,7 @@ function hotspotView(reading, step, pending, writable, wifiEnabled, stationConne
         : !wifiEnabled ? "Turn on Wi-Fi to start a hotspot."
         : !writable ? "NetworkManager is unavailable for hotspot changes."
         : step === undefined ? "Checking the Wi-Fi card."
-        : tools.length > 0 ? "The hotspot needs Wi-Fi tools packages."
+        : tools.length > 0 ? "To start a hotspot, VGS needs " + tools.join(" and ") + "."
         : !setup && !ready ? reasons[reason] || "Hotspot setup is unavailable."
         : !inactive ? "NetworkManager could not report the hotspot state." : "";
     return {

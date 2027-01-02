@@ -4,9 +4,9 @@ import qs.Ui
 
 // A key/value row: its label at the left edge and its control at the right.
 // A control that takes the row's allocation, a boxed input or a slider, is
-// `field.maxWidth` wide, so every such control of a page shares one column,
-// both edges. One that takes less, such as a switch, a button or a short
-// reading, ends on the same right edge and leaves the rest of the row to
+// `field.maxWidth` wide. Shortcut fields use `field.shortcutWidth` and
+// share the same right edge. A switch, button or short reading takes
+// less room, ends on the same right edge and leaves the rest of the row to
 // the label. A Label that is the control is a reading and ends its text
 // there too. While the row is too narrow for the least label,
 // `field.labelWidth`, beside the least control, `field.minWidth`, the
@@ -192,13 +192,13 @@ Item {
     readonly property real labelRoom: Theme.field.labelWidth + Theme.field.labelGap
     readonly property real tagRoom: tagLoader.active ? tagLoader.width + Theme.stack.inline : 0
     readonly property real markRoom: setupMark !== null && setupMark.width > 0 ? setupMark.width + Theme.stack.inline : 0
-    readonly property real minimumControl: {
-        let minimum = controlMinimumWidth;
+    readonly property real fixedColumnWidth: {
         for (const child of slot.children) {
-            if (child.rowMinimumWidth > minimum) minimum = child.rowMinimumWidth;
+            if (child.rowColumnWidth !== undefined) return child.rowColumnWidth;
         }
-        return minimum;
+        return 0;
     }
+    readonly property real minimumControl: fixedColumnWidth > controlMinimumWidth ? fixedColumnWidth : controlMinimumWidth
     readonly property real minimumLabel: tagRoom > 0 ? Math.min(Theme.field.labelWidth, labelText.implicitWidth) + tagRoom + markRoom : Theme.field.labelWidth
     readonly property bool stacked: labelColumn && width < minimumLabel + Theme.field.labelGap + minimumControl
     readonly property bool beside: labelColumn && !stacked
@@ -208,7 +208,8 @@ Item {
     // A slider says of itself that it fills the row under its label
     // (`fillsStackedRow`); a choice or a text keeps the column's limit there.
     readonly property bool fillsRow: stacked && Array.from(slot.children).some(child => child.fillsStackedRow === true)
-    readonly property real valueLimit: labelColumn && !fillsRow ? Theme.field.maxWidth : Theme.control.maxWidth
+    readonly property real columnLimit: labelColumn ? (fixedColumnWidth || Theme.field.maxWidth) : Theme.control.maxWidth
+    readonly property real valueLimit: fillsRow ? Theme.control.maxWidth : columnLimit
     readonly property real valueWidth: Math.min(valueRoom, valueLimit)
     // How far the control reaches in the slot, up to the room it has.
     readonly property real valueExtent: {
@@ -377,7 +378,7 @@ Item {
     // Smoke rows read this hook to verify all key/value rows use one
     // height without depending on the private tree shape.
     objectName: "fieldRow"
-    implicitWidth: (labelColumn ? labelRoom : 0) + Math.max(Theme.field.minWidth, Math.min(labelColumn ? Theme.field.maxWidth : Theme.control.maxWidth, slot.childrenRect.width))
+    implicitWidth: (labelColumn ? labelRoom : 0) + Math.max(Theme.field.minWidth, Math.min(columnLimit, slot.childrenRect.width))
     implicitHeight: shift + ownHeight
 
     InfoButton {

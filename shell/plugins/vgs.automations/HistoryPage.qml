@@ -148,7 +148,8 @@ FocusScope {
         Spinner {
             objectName: "automation-history-loading"
             visible: page.readState === "pending"
-            Accessible.name: "Loading history"
+            description: "Loading history"
+            Tooltip { text: parent.description }
         }
         Item {
             id: runs

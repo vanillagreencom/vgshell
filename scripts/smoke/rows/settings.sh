@@ -47,9 +47,9 @@
 # change sent as two requests, the control, draws a frame with the top
 # moved.
 # Boxed inputs on every listed plugin's Settings page and the safely
-# mounted Sounds pane use FormRow's allocation. Shortcut tools extend
-# beyond its right edge or wrap below when the value column has no room;
-# caps stay inside the actual box. Controls plant defects in those real
+# mounted Sounds pane use FormRow's allocation. Shortcut tools stay on the
+# first line beyond the keys. The Plugins shortcut takes focus so its tools
+# show. Caps stay inside the actual box. Controls plant defects in those real
 # geometry readings to prove the judge refuses them.
 # loads: bin/vgshell-tui -- a load past a process the row runs, or a copy
 # loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- a load past a process the row runs, or a copy
@@ -94,11 +94,9 @@ for row in rows:
     if not close(x,row["start"]) or not close(w,row["allocation"]) or w <= 0 or h <= 0:
         print("box-misaligned")
         break
-    # A shortcut keeps its tools at the end of its box, clear of its keys,
-    # or on a line under a box too narrow for both.
+    # The tools stay inside the first line, beyond the keys.
     keys_end=max([cx+cw for cx,cy,cw,ch in row["caps"]], default=x)
-    if any((tx < x-0.5 or ty < y+h-0.5) if row["toolsBelow"]
-           else tx < max(keys_end, x+w/2)-0.5 or tx+tw > x+w+0.5 or ty < y-0.5 or ty+th > y+h+0.5 for tx,ty,tw,th in row["tools"]):
+    if any(tx < keys_end-0.5 or tx+tw > x+w+0.5 or ty < y-0.5 or ty+th > y+h+0.5 for tx,ty,tw,th in row["tools"]):
         print("tool-overlap")
         break
     if any(cx < x-0.5 or cy < y-0.5 or cx+cw > x+w+0.5 or cy+ch > y+h+0.5 for cx,cy,cw,ch in row["caps"]):
@@ -112,7 +110,7 @@ settings_inputs_read() {
   reading="$(ipc smoke settingsInputGeometry "$1" "$2")" || return
   [[ $reading == \[* ]] || { printf 'unread=%s\n' "$reading"; return; }
   printf '%s\n' "$reading" >"$smoke_log_dir/settings-inputs-${4:-$2}.json" || return
-  printf '%s\n' "$reading" | settings_inputs_judge "${3:-0}"
+  printf '%s\n' "$reading" | settings_inputs_judge "${3:-0}" "${5:-}"
 }
 
 # The window opens on the plugin list, the tallest page, which the window
@@ -689,7 +687,11 @@ for fit_id in $fit_ids; do
   settings_inputs_minimum=0
   [[ $fit_id != acme.probe && $fit_id != vgs.settings ]] || settings_inputs_minimum=1
   expect_poll "$fit_id boxed inputs share their row allocation" aligned settings_inputs_read window vgs.settings "$settings_inputs_minimum" "$fit_id"
-  if [[ $fit_id == acme.probe || $fit_id == vgs.settings ]]; then
+  if [[ $fit_id == vgs.settings ]]; then
+    expect_poll "the Plugins shortcut takes focus for the tool reading" focused settings_key_invoke focusKeyField
+    expect_poll "control: a shortcut tool over a key is refused" tool-overlap settings_inputs_read window vgs.settings 1 control-vgs.settings tool
+    expect "the focused shortcut keeps its tools clear of the keys" aligned settings_inputs_judge 1 <"$smoke_log_dir/settings-inputs-control-vgs.settings.json"
+  elif [[ $fit_id == acme.probe ]]; then
     cp -- "$smoke_log_dir/settings-inputs-$fit_id.json" "$smoke_log_dir/settings-inputs-control-$fit_id.json" || { fail "the settings input control reading could not be retained"; return 1; }
   fi
   settings_details
@@ -703,7 +705,6 @@ for fit_id in $fit_ids; do
   esac
 done
 expect "control: a caller width leaves the shared box allocation" box-misaligned settings_inputs_judge 1 box <"$smoke_log_dir/settings-inputs-control-acme.probe.json"
-expect "control: a shortcut tool over a key is refused" tool-overlap settings_inputs_judge 1 tool <"$smoke_log_dir/settings-inputs-control-vgs.settings.json"
 expect "control: a shortcut cap outside the box is refused" cap-overflow settings_inputs_judge 1 cap <"$smoke_log_dir/settings-inputs-control-vgs.settings.json"
 expect "the deliberate scroll fixture's Details exceed the window and show the bottom cue" cued fit_judge "$overflow_details"
 # overflow_height READING: the client's height in READING against the cap

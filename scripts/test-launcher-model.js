@@ -483,7 +483,7 @@ verify(load(file));
 const CONTROLS = [
     ["a found row at the top names no description", 'path !== "" ? path : entry.description', "path"],
     ["application source order cannot rank a tie", '(entry.kind === "app" ? 0 : entry.order)', 'entry.order'],
-    ["missing search tools open the group that installs them", "(page:vgs.launcher/Settings/Attention)", "(page:vgs.launcher/Details)"],
+    ["missing search tools open the group that installs them", 'return "To find files, VGS needs " + names.join(" and ") + ". [" + action + "](page:vgs.launcher/Settings/Attention).";', 'return "Check Launcher settings.";'],
     ["a missing launcher needs installation repair", 'if (/reason=launcher-missing/.test(String(reason)))', 'if (false)'],
     ["diagnostics stay out of display text", 'function fileErrorText(reason) {', 'function fileErrorText(reason) { return String(reason);'],
     ["unknown item key", "if (ITEM_KEYS.indexOf(keys[i]) === -1) return at", "if (false) return at"],

@@ -31,6 +31,7 @@ T.TabBar {
     property color active: Theme.tabs.active
     property color indicatorColor: Theme.tabs.indicatorColor
     property bool hoverMark: false
+    property bool naturalWidths: false
 
     implicitWidth: contentItem.implicitWidth
     implicitHeight: Theme.tabs.height
@@ -102,6 +103,7 @@ T.TabBar {
                 ? "" : String(root.unreadCounts[String(modelData)])
             text: String(modelData)
             implicitWidth: implicitContentWidth + leftPadding + rightPadding
+            width: root.naturalWidths ? implicitWidth : undefined
             implicitHeight: Theme.tabs.height
             leftPadding: Theme.tabs.paddingX
             rightPadding: Theme.tabs.paddingX

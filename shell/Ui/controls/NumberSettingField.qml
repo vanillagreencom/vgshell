@@ -325,9 +325,10 @@ Column {
             readonly property real inkAbove: Math.min(bar.y + bar.inkAbove, shown.y + shown.inkAbove)
 
             function commit() {
-                const wanted = bar.value;
+                const moved = bar.value;
+                const wanted = bar.savedValue();
                 bar.value = Qt.binding(() => typeof root.value === "number" ? root.value : bar.from);
-                if (wanted !== root.value) root.apply(wanted);
+                if (moved !== bar.value && wanted !== root.value) root.apply(wanted);
             }
 
             Slider {

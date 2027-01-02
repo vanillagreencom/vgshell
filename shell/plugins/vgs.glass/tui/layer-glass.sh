@@ -10,11 +10,11 @@ root=${VGS_TUI_LIB%/bin/lib/tui.sh}
 source "$VGS_TUI_LIB"
 verb=$1
 for tool in hyprpm hyprctl python3 node; do
-  command -v "$tool" >/dev/null || finish missing-tool 'A tool that this setup needs is missing. Turn on Lens effect again and install it.'
+  command -v "$tool" >/dev/null || finish missing-tool "VGS needs $tool for Lens effect. To install $tool, turn on Lens effect again in Appearance → Glass."
 done
 if [[ $verb == prepare || $verb == rebuild ]]; then
   for tool in cpio cmake pkg-config g++ gcc git; do
-    command -v "$tool" >/dev/null || finish missing-tool 'A tool that this setup needs is missing. Turn on Lens effect again and install it.'
+    command -v "$tool" >/dev/null || finish missing-tool "VGS needs $tool for Lens effect. To install $tool, turn on Lens effect again in Appearance → Glass."
   done
 fi
 

@@ -91,6 +91,10 @@ var MANAGERS = [
         owner: { argv: ["{bin}", "-Qoq", "{path}"], read: /^(\S+)$/ },
         installed: { argv: ["{bin}", "-Q", "--", "{name}"], read: /^\S+ (?:[0-9]+:)?(\S+)-[^-\s]+$/ },
         removable: { argv: ["{bin}", "-Rs", "--print", "--", "{name}"] },
+        // pacman(8) Query Options. The plant in VGS-2924 recorded
+        // pacman -Qq -- vsys returning vsys-git on 2026-12-29.
+        providers: { argv: ["pacman", "-Qq", "--"], exits: { "0": "names" } },
+        foreign: { argv: ["pacman", "-Qmq"], exits: { "0": "names", "1": "none" } },
         picker: {
             install: { list: ["{bin}", "-Slq"], preview: ["{bin}", "-Sii", "{name}"] },
             remove: { list: ["{bin}", "-Qqe"], preview: ["{bin}", "-Qi", "{name}"] }
@@ -997,6 +1001,20 @@ function checkOutcome(check, status, stdout, stderr) {
     var parsed = meaning === "none" ? { ok: true, packages: [] } : PARSERS[check.parser](stdout);
     if (!parsed.ok) return { error: parsed.error };
     return unchecked > 0 ? { packages: parsed.packages, unchecked: unchecked } : { packages: parsed.packages };
+}
+
+function installedPartsQueries(names) {
+    var row = managerRow("pacman");
+    if (!names.length || !names.every(validName)) return null;
+    return [row.providers.argv.concat(names), row.foreign.argv.slice()];
+}
+
+function installedPartsAnswer(query, result) {
+    var meaning = managerRow("pacman")[query].exits[result.status];
+    if (result.error || result.signal || result.stderr || !meaning || typeof result.stdout !== "string") return null;
+    if (meaning === "none") return result.stdout === "" ? [] : null;
+    var names = result.stdout.trim().split("\n");
+    return names.every(validName) ? names : null;
 }
 
 var QUERIES = ["owner", "installed", "removable"];

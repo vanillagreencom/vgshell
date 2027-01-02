@@ -352,7 +352,12 @@ Item {
             compare(list.rowAt(0).height, list.rowAt(1).height, "the words of a busy row move the rows under it");
             verify(!wordsOf(list.rowAt(1)).visible, "a ready row draws its state in words");
             compare(list.rowAt(1).Accessible.name, "Speaker, Not connected");
-            mouseClick(list.rowAt(0));
+            const busyRow = list.rowAt(0);
+            let clicks = 0;
+            busyRow.clicked.connect(() => clicks++);
+            mouseClick(spinnerOf(busyRow));
+            compare(clicks, 1, "the click reaches the row");
+            verify(!spinnerOf(list.rowAt(0)).children.some(child => child instanceof Tooltip), "the spinner adds no press handler");
             compare(acted.count, 0, "a click on a busy row does not act");
             focusList();
             keyClick(Qt.Key_Return);

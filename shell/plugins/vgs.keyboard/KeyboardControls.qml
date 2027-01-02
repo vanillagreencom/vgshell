@@ -154,7 +154,6 @@ Column {
             id: addRow
             objectName: "addInputSource"
             width: parent.width
-            flush: true
             iconName: "plus"
             text: "Add layout"
             GroupList {

@@ -192,7 +192,7 @@ function serviceRow(step, adapters) {
     case "nixos":
         return { tone: "warning", text: "Off", action: true };
     case "absent":
-        return { tone: "warning", text: "Not installed", action: "tools", hint: "Bluetooth is not installed. Install it to use Bluetooth." };
+        return { tone: "warning", text: "Not installed", action: "tools", hint: "To pair with Bluetooth devices, VGS needs BlueZ." };
     case "denied":
         return { tone: "info", text: "Turned off", available: false,
             hint: "An administrator turned Bluetooth off. Only they can turn it on again." };

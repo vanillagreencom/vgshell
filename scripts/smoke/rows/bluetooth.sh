@@ -668,7 +668,6 @@ bt_field_kept() {
   done
   echo kept
 }
-bt_service_action() { ipc smoke readInstance window "${bt_id:-vgs.bluetooth}" serviceAction | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)))'; }
 # bt_status KEY: the status value the service published under KEY.
 bt_status() { ipc smoke statusValues "${bt_id:-vgs.bluetooth}" | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin).get(sys.argv[1])))' "$1"; }
 bt_window_closed() { [[ $(window_count "System Settings") == 0 ]] && echo closed || echo open; }
@@ -1309,12 +1308,23 @@ bt_main() {
   expect "the stopped service's line" "The Bluetooth service is off." bt_view text
   expect_poll "the power reading publishes no action" '{"tone": "warning", "text": "The Bluetooth service is off."}' bt_status power
   expect_poll "the service setup step is open and offers its action" '{"tone": "warning", "text": "Off", "action": true}' bt_status service
+  expect "the bare copy's panel opens" ok ipc shell summon panel acme.bluetooth-bare '{}'
+  expect_poll "the panel offers the service step" true ipc smoke readDescendant panel acme.bluetooth-bare ServiceStep visible
+  expect "the panel hides device controls" false ipc smoke readDescendant panel acme.bluetooth-bare DeviceSections visible
+  forget_record
+  click_in vgs:panel panel acme.bluetooth-bare Button "Turn on the service" || fail "the panel did not start Bluetooth setup"
+  expect_poll "the panel opens the service step" \
+    "$(core_words core/system "System setup" org.vgs.tui system apply service-bluetooth)" recorded
+  expect_run_end "the panel's core/system run ends" core/system
+  expect "the bare panel closes" ok ipc shell hide panel acme.bluetooth-bare
   expect "the bare copy's section summons" ok ipc shell summon window vgs.system '{"pane":"acme.bluetooth-bare"}'
   expect_poll "the bare copy's section mounts" '["acme.bluetooth-bare"]' window_panes
-  expect_poll "the section offers the service status row's action" '{"label": "Turn on the service"}' bt_service_action
+  expect_poll "the section offers the service step" true ipc smoke readDescendant window acme.bluetooth-bare ServiceStep visible
+  expect "the section hides power controls" false ipc smoke readDescendant window acme.bluetooth-bare PowerField visible
+  expect "the section hides device controls" false ipc smoke readDescendant window acme.bluetooth-bare DeviceSections visible
   forget_record
   expect "no terminal is asked for before the click" absent recorded
-  click_in "window:System Settings" window acme.bluetooth-bare RowAction "Turn on the service" || fail "the click on Turn on the service failed"
+  click_in "window:System Settings" window acme.bluetooth-bare Button "Turn on the service" || fail "the click on Turn on the service failed"
   expect_poll "Turn on the service hands the terminal vgshell system apply service-bluetooth" \
     "$(core_words core/system "System setup" org.vgs.tui system apply service-bluetooth)" recorded
   expect_run_end "the Turn on the service core/system run ends" core/system

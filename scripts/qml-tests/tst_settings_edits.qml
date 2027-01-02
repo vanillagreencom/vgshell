@@ -302,6 +302,40 @@ Item {
             return input;
         }
 
+        function test_shortcut_column_fits_three_keys_and_four_tools() {
+            const field = createTemporaryObject(disposableKey, root, { width: 600, capture: pageCapture,
+                bind: { shortcut: "all-apps", key: "SUPER+ALT+SPACE", default: "SUPER+M", description: "All apps" } });
+            const input = field.shortcutField;
+            verify(waitForPolish(root.Window.window));
+            const width = input.width;
+            const start = input.mapToItem(field, 0, 0).x;
+            compare(start + width, field.width);
+            input.pointed = true;
+            const tools = descendants(input).filter(item => item.inUse !== undefined && item.iconName !== undefined).concat(field.actions);
+            compare(tools.length, 4);
+            for (const [key, description] of [
+                ["SUPER+ALT+SPACE", "All apps"],
+                ["SUPER+SHIFT+PRINT", "Screenshot"],
+                ["SUPER+CTRL+SHIFT+Y", "Always allow Jarvis"]
+            ]) {
+                field.bind = Object.assign({}, field.bind, { key, description });
+                verify(waitForPolish(root.Window.window));
+                const caps = descendants(input).find(item => item instanceof KeyCaps && item.visible);
+                verify(caps !== undefined);
+                compare(input.width, width);
+                compare(input.mapToItem(field, 0, 0).x, start);
+                compare(input.height, Theme.textField.height, key);
+                const last = caps.mapToItem(input, caps.naturalWidth, 0).x;
+                const left = tools[0].mapToItem(input, 0, 0).x;
+                verify(last <= left, key);
+                for (const tool of tools) {
+                    verify(tool.visible);
+                    const at = tool.mapToItem(input, 0, 0);
+                    verify(at.x >= left && at.x + tool.width <= width && at.y >= 0 && at.y + tool.height <= input.height);
+                }
+            }
+        }
+
         function test_settings_key_boxes_keep_width_across_bound_unbound_and_reset_states() {
             const original = { shortcut: "spare", key: "SUPER+M", default: "SUPER+M", description: "Spare" };
             const field = disposableKey.createObject(root, {
@@ -317,22 +351,20 @@ Item {
                     if (typeof item.forceLayout === "function") item.forceLayout();
             };
             layout();
-            tryCompare(field.shortcutField, "toolsBelow", false);
             const expected = box().width;
-            const expectedRoom = field.shortcutField.toolsRoom;
+            const expectedHeight = field.shortcutField.height;
             for (const key of [null, "SUPER+N", "SUPER+M"]) {
                 field.bind = Object.assign({}, original, { key: key });
                 const reset = field.actions.find(item => item.label.indexOf("Reset to ") === 0);
                 compare(reset.visible, key !== original.default);
                 layout();
-                tryCompare(field.shortcutField, "toolsBelow", false);
                 tryCompare(box(), "width", expected);
-                tryCompare(field.shortcutField, "toolsRoom", expectedRoom);
+                tryCompare(field.shortcutField, "height", expectedHeight);
             }
             field.destroy();
         }
 
-        // The add button and the reset, each in its place whatever shows:
+        // The visible buttons pack against the right edge:
         // the add button while the text entry is closed, the reset after it
         // while the keys differ from the default.
         function test_key_row_buttons_keep_their_places() {
@@ -342,7 +374,7 @@ Item {
             const add = field.actions.find(item => item.iconName === "plus");
             const left = item => item.mapToItem(field, 0, 0).x;
             verify(waitForPolish(root.Window.window));
-            const at = [left(reset), left(add)];
+            const right = left(reset) + reset.width;
             // [why, set up the row, reset shown, add shown]
             for (const [why, setUp, resetShown, addShown] of [
                 ["keys other than the default", () => {}, true, true],
@@ -355,8 +387,9 @@ Item {
                 verify(waitForPolish(root.Window.window));
                 compare(reset.visible, resetShown, why);
                 compare(add.visible, addShown, why);
-                compare(JSON.stringify([left(reset), left(add)]), JSON.stringify(at), why);
-                verify(left(reset) >= left(add) + add.width, why + ": the reset stands after the add button");
+                const last = resetShown ? reset : add;
+                compare(left(last) + last.width, right, why + ": the last tool stays at the right edge");
+                if (resetShown && addShown) compare(left(reset), left(add) + add.width, why + ": the tools sit together");
             }
             field.shortcutField.stopTyping();
         }

@@ -33,7 +33,6 @@ Item {
                 ["button", Theme.button.radius, Theme.size.control.md],
                 ["round button", Theme.button.roundRadius, Theme.size.control.md],
                 ["textField", Theme.textField.radius, Theme.textField.height],
-                ["segmented", Theme.segmented.radius, Theme.segmented.height],
                 ["tileGroup", Theme.tileGroup.radius, Theme.tileGroup.height],
                 ["checkbox", Theme.checkbox.radius, Theme.checkbox.size],
                 ["badge", Theme.badge.radius, Theme.badge.size.sm.height],
@@ -97,7 +96,6 @@ Item {
             Theme.appearanceInput = JSON.stringify({ controlRadius: data.c });
             compare(Theme.menu.item.radius, Math.min(root.rule(data.c, Theme.menu.item.height), Theme.menu.radius - Theme.menu.inset), "the menu plate runs inside the list's corner");
             compare(Theme.toggle.knobRadius, Theme.toggle.radius - Theme.toggle.inset, "the knob runs inside the track's corner");
-            compare(Theme.segmented.segmentRadius, Math.max(0, Theme.segmented.radius - Theme.segmented.padding), "a segment runs inside the switcher's corner");
         }
     }
 }

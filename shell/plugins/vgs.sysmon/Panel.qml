@@ -63,7 +63,8 @@ FocusScope {
         Spinner {
             objectName: "sysmon-loading"
             visible: root.sampling
-            Accessible.name: "Loading"
+            description: "Reading system activity"
+            Tooltip { text: parent.description }
         }
         Column {
             width: layout.contentWidth

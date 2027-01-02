@@ -124,8 +124,11 @@ Item {
                         placeholderText: "Search tools"
                         escapeReverts: false
                     }
-                    SegmentedControl {
+                    Tabs {
                         id: filter
+                        naturalWidths: true
+                        width: parent.width
+                        Accessible.name: "Filter tools"
                         model: ["All", "Installed", "Updates", "Not installed"]
                     }
                 }

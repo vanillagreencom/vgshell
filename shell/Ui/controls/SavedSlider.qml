@@ -49,9 +49,10 @@ Item {
     implicitHeight: Math.max(bar.implicitHeight, showsReading ? reading.implicitHeight : 0)
 
     function commit() {
-        const wanted = bar.value;
+        const moved = bar.value;
+        const wanted = bar.savedValue();
         bar.value = Qt.binding(() => root.shown);
-        if (Math.abs(wanted - bar.value) > root.tolerance) root.saved(wanted);
+        if (moved !== bar.value && Math.abs(wanted - bar.value) > root.tolerance) root.saved(wanted);
     }
 
     Slider {

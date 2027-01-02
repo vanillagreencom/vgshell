@@ -122,7 +122,13 @@ PY
   expect_poll "The settings reload settles" true ipc smoke configSettled
 }
 sm_control() { # OBJECT_NAME
-  ipc smoke readMatchingDescendant panel "$sm_id" SegmentedControl objectName "$1" currentIndex
+  ipc smoke readMatchingDescendant panel "$sm_id" Select objectName "$1" currentIndex
+}
+sm_choose() { # FIELD CURRENT_TEXT KEY
+  ipc smoke revealText panel "$sm_id" Field "$1" >/dev/null || return
+  click_scoped_in vgs:panel panel "$sm_id" Field "$1" Select "$2" || return
+  expect_poll "The $1 list opens" true ipc smoke scopedItemRead panel "$sm_id" Field "$1" Select listOpen || return
+  type_keys -k "$3" -k Return
 }
 # The two choices the menu draws, not the saved values.
 sm_menu() {
@@ -159,7 +165,7 @@ print(row.get("mode"),row.get("bestFor"),row.get("extendBestFor"),row.get("sound
 expect_poll "Mirror starts with Film" "Mirror Film" sm_menu
 expect_poll "Mirror offers Fill on this output" true sm_read panel fillVisible
 expect_poll "Mirror can use both TVs" '[["Living Room TV", true], ["Hotel Roku", true]]' sm_tvs
-sm_segment_click Extend
+sm_choose Mode Mirror End
 expect_poll "Extend starts with its own Work" "Extend Work" sm_menu
 expect "Extend offers no Fill" false sm_read panel fillVisible
 expect_poll "Extend locks both TVs while Capture is off" '[["Living Room TV", false], ["Hotel Roku", false]]' sm_tvs
@@ -170,12 +176,12 @@ sm_tools_notices || { fail "Capture's notice was not answered"; return 1; }
 expect "Capture turns off again" ok ipc shell setPluginEnabled vgs.capture false
 expect_poll "Capture gives the picker back" released sm_capture_picker
 expect_poll "The Google Cast TV locks again" '[["Living Room TV", false], ["Hotel Roku", false]]' sm_tvs
-sm_segment_click Film
+sm_choose "Best for" Work Home
 expect_poll "Extend takes Film" "Extend Film" sm_menu
-sm_segment_click Mirror
+sm_choose Mode Extend Home
 expect_poll "Mirror still has its own Film" "Mirror Film" sm_menu
-sm_segment_click Work
-sm_segment_click Here
+sm_choose "Best for" Film End
+sm_choose Sound "On the TV" End
 expect_poll "The menu saves each choice, and Extend keeps Film" "mirror desktop film local" sm_choices
 sm_close
 expect_poll "The panel surface is gone" 0 layer_count vgs:panel
@@ -287,7 +293,7 @@ for sm_phase in connecting mirroring; do
   expect "The menu opens after the restart" ok ipc shell summon panel "$sm_id" '{"zone":"right"}'
   expect_poll "The restarted menu has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
   expect_poll "The restarted menu shows Extend and its own Best for" "Extend Film" sm_menu
-  sm_segment_click Mirror
+  sm_choose Mode Extend Home
   expect_poll "The restarted menu keeps the Best for of Mirror" "Mirror Work" sm_menu
   expect_poll "The menu saves Mirror for the next start" "mirror desktop film local" sm_choices
   sm_close

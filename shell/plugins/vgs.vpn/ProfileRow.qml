@@ -62,6 +62,9 @@ Disclosure {
             onClicked: root.installRequested(root.view.install)
         },
         Spinner {
+            id: connectionSpinner
+            description: "Changing the VPN connection"
+            Tooltip { anchorItem: root.focusItem; text: connectionSpinner.visible ? connectionSpinner.description : "" }
             objectName: "vpn-profile-spinner:" + root.modelData.uuid
             anchors.verticalCenter: parent.verticalCenter
             visible: root.view.busy

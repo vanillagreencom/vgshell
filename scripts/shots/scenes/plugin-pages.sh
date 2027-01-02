@@ -83,6 +83,31 @@ plugin_printers_shots() { # MODE REQUESTED_TAB_SUFFIX
 
 plugin_printers_report() { status_row vgs.printers printing | py_reply 'import json,sys; row=json.load(sys.stdin); print(row["report"])'; }
 
+plugin_dock_keys() {
+  local mode="$1" label x y state
+  for state in long short empty wrapped; do
+    label="Minimize window"
+    if [[ $state == long ]]; then label="All apps"; fi
+    if [[ $state == wrapped ]]; then
+      expect "a long key wraps" applied ipc smoke invokeInstance "$settings_kind" vgs.settings applyKey '{"id":"vgs.dock","shortcut":"minimize","key":"SUPER+CTRL+ALT+SHIFT+PAGEDOWN"}'
+      # Bring the row into the upper third before hovering over its two lines.
+      ipc smoke revealText "$settings_kind" vgs.settings KeyField "$label" >/dev/null || return 1
+    fi
+    if [[ $state == empty ]]; then
+      expect "the Dock shortcut is unbound" applied ipc smoke invokeInstance "$settings_kind" vgs.settings applyKey '{"id":"vgs.dock","shortcut":"minimize","key":null}'
+    fi
+    if ! read -r x y < <(window_point "$settings_surface" "$settings_kind" vgs.settings KeyField "$label"); then
+      fail "the Dock shortcut $label is unreadable"
+      break
+    fi
+    hover "$x" "$y" || fail "the pointer did not reach $label"
+    expect_poll "the shortcut tools show" true ipc smoke scopedItemRead "$settings_kind" vgs.settings KeyField "$label" ShortcutField toolsShown
+    take_posed "plugin-pages-$mode-dock-$state"
+    park_pointer
+  done
+  expect "the Dock shortcut returns to its default" applied ipc smoke invokeInstance "$settings_kind" vgs.settings applyKey '{"id":"vgs.dock","shortcut":"minimize"}'
+}
+
 scene_plugin-pages() { # MODE
   local id ids=()
   expect "the Settings window opens for all plugin pages" ok ipc shell summon "$settings_kind" vgs.settings '{}'
@@ -96,6 +121,15 @@ scene_plugin-pages() { # MODE
     fail "the Settings window listed no plugins for plugin page screenshots"
   fi
   for id in "${ids[@]}"; do
+    if [[ $id == vgs.dock:settings ]]; then
+      expect "Dock turns on for its keys" ok ipc shell setPluginEnabled vgs.dock true
+      expect_poll "the Dock service is ready" True record_exists vgs.dock
+      plugin_page_shots "$1" vgs.dock
+      expect_poll "the Dock page is editable" true ipc smoke readDescendant "$settings_kind" vgs.settings PluginPage editable
+      expect_poll "the Dock keys are drawn" true ipc smoke readDescendant "$settings_kind" vgs.settings PluginPage keysDrawn
+      plugin_dock_keys "$1"
+      continue
+    fi
     if [[ ${id%:*} == vgs.printers ]]; then
       plugin_printers_shots "$1" "${id#vgs.printers}"; continue
     fi

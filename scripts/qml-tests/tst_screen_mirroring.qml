@@ -168,17 +168,49 @@ Item {
             verify(renderedFrame(panel));
             for (const name of ["mirror-bestFor", "mirror-sound"]) {
                 const control = findChild(panel, name);
-                tryVerify(() => control.visible && control.widestSegment > 0 && control.width > 0);
+                tryVerify(() => control.visible && control.width > 0);
                 const left = control.mapToItem(panel, 0, 0).x;
                 verify(left >= 0 && left + control.width <= panel.width, name + " stays inside the panel");
                 for (let i = 0; i < control.model.length; ++i) {
-                    const segment = control.contentItem.children[i];
-                    const label = segment.contentItem;
-                    verify(label.width >= label.implicitWidth, name + " fits the full label");
-                    verify(segment.mapToItem(control, segment.width, 0).x <= control.width, name + " fits both segments");
+                    control.choose(i);
+                    compare(control.currentIndex, i);
+                    compare(control.currentText, control.model[i]);
+                    verify(control.contentItem.implicitWidth <= control.contentItem.width, name + " fits its full value");
                 }
             }
         }
+        function test_first_screen_stops_the_spinner_while_search_continues() {
+            function findSpinner(item) {
+                if (item instanceof Spinner) return item;
+                for (const child of item.children) {
+                    const found = findSpinner(child);
+                    if (found !== null) return found;
+                }
+                return null;
+            }
+            const spinner = findSpinner(panel);
+            verify(spinner !== null);
+            const first = root.status.devices[0];
+            const mirror = Object.assign({}, root.status.mirror, { searching: true });
+            root.status = { mirror: mirror, devices: [] };
+            tryVerify(() => spinner.visible && spinner.running);
+            compare(spinner.description, "Searching for screens");
+            const tip = spinner.children.find(child => child instanceof Tooltip);
+            verify(tip !== undefined);
+            mouseMove(spinner, spinner.width / 2, spinner.height / 2);
+            tryCompare(tip, "opened", true);
+            compare(tip.text, "Searching for screens");
+
+            root.status = { mirror: mirror, devices: [first] };
+            tryVerify(() => !spinner.visible && !spinner.running, 1000, "the first screen stops the spinner");
+            tryCompare(tip, "opened", false);
+            verify(tv(first.name).visible);
+            root.showTvs({ searching: true });
+            verify(renderedFrame(panel));
+            verify(tv("Living Room TV").visible && tv(first.name).visible);
+            verify(!spinner.visible && !spinner.running);
+        }
+
         function test_choices() {
             compare(panel.optionsOpen, false);
             compare(panel.devices.length, 1);

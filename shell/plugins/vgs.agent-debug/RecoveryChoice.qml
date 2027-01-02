@@ -36,7 +36,7 @@ FocusScope {
     function missing(agent) {
         if (!waiting) return "Choose Find out why on a notification about a failure first.";
         return shell === null || shell.requirements.missing.indexOf(agent) !== -1
-            ? "Install this agent, then try again." : "";
+            ? "To diagnose this failure, install " + (agent === "claude" ? "Claude Code" : "Codex") + " in Dev Tools." : "";
     }
 
     Pane {

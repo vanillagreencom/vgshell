@@ -16,7 +16,7 @@ Item {
     width: 300
     height: 200
 
-    Spinner { id: spinner }
+    Spinner { id: spinner; description: "Searching for screens" }
     ProgressBar { id: progress; value: 0.25; width: 200; y: 30 }
     ProgressBar { id: busy; indeterminate: true; width: 200; y: 50 }
     ProgressBar { id: mirroredBar; value: 0.25; width: 200; y: 60; LayoutMirroring.enabled: true }
@@ -79,6 +79,12 @@ Item {
             return slot === undefined ? undefined : slot.item;
         }
         function kbdLabel(item) { return item.children[0]; }
+
+        function test_spinner_has_a_name_without_a_pointer_handler() {
+            compare(spinner.Accessible.name, "Searching for screens");
+            compare(spinner.Accessible.role, Accessible.ProgressBar);
+            verify(!spinner.children.some(child => child instanceof Tooltip));
+        }
 
         function test_spinner_turns_and_reduced_motion_stops_it() {
             const checked = instrumentedSpinner();

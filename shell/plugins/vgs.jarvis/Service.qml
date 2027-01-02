@@ -1699,7 +1699,7 @@ Item {
         const value = availability.kind === "available" ? { tone: "ok", text: "Ready" }
             : availability.kind === "checking" ? { tone: "info", text: "Checking" }
             : { tone: "warning", text: availability.reason === "bwrap-missing" ? "Needs bwrap" : "Unavailable", hint: availability.reason === "bwrap-missing"
-                ? "[Install the missing tools](page:vgs.jarvis/Settings/Attention) to enable shell commands"
+                ? "[Install Bubblewrap](page:vgs.jarvis/Settings/tool:bwrap) to run shell commands"
                 : availability.reason === "public-runtime" ? "Jarvis could not prepare protected shell commands"
                 : "This system cannot run protected shell commands" };
         const result = StatusPublication.write(shell.status, "shell", value);

@@ -10,7 +10,7 @@ import qs.Unit
 // strip enters the shown page alone and Shift+Tab returns; Ctrl+Tab,
 // Ctrl+Shift+Tab, Ctrl+PageDown and Ctrl+PageUp step the page from the
 // strip, each its own way and round the ends, and from a control of the
-// shown page, where a Select, a SegmentedControl and a Slider keep the
+// shown page, where a Select and a Slider keep the
 // value they hold; a page that
 // hides while it holds focus hands the current Qt reason to the strip,
 // and one that hides while the keyboard is elsewhere leaves the strip the
@@ -31,7 +31,6 @@ Item {
             Button { id: save; text: "Save" }
             TextField { id: field; width: parent.width }
             Select { id: choice; model: ["one", "two", "three"]; Component.onCompleted: choose(1) }
-            SegmentedControl { id: segments; model: ["a", "b", "c"]; currentIndex: 1 }
             Slider { id: level; from: 0; to: 100; value: 50; width: parent.width }
         }
         Column {
@@ -46,6 +45,26 @@ Item {
     TestCase {
         name: "tabpages"
         when: windowShown
+
+        function test_filter_tabs_fit_narrow_windows_data() {
+            return [
+                { tag: "tools", labels: ["All", "Installed", "Updates", "Not installed"] },
+                { tag: "tasks", labels: ["Open 12", "Answered", "Snoozed 12"] }
+            ];
+        }
+
+        function test_filter_tabs_fit_narrow_windows(data) {
+            const tabs = createTemporaryQmlObject("import QtQuick; import qs.Ui; Tabs { width: 400; naturalWidths: true }", root);
+            tabs.model = data.labels;
+            tryCompare(tabs, "count", data.labels.length);
+            verify(waitForPolish(root.Window.window));
+            verify(tabs.implicitWidth <= tabs.width, "All filter labels fit the content width of a narrow window");
+            for (let i = 0; i < tabs.count; ++i) {
+                const item = tabs.itemAt(i);
+                compare(item.text, data.labels[i]);
+                verify(item.contentItem.width >= item.contentItem.implicitWidth, item.text + " label width " + item.contentItem.width + " needs " + item.contentItem.implicitWidth);
+            }
+        }
 
         function init() {
             UnitTheme.reset();
@@ -148,7 +167,6 @@ Item {
         function test_the_tab_keys_step_from_a_control_with_keys_of_its_own_data() {
             return [
                 { tag: "Select", control: choice, value: "currentIndex" },
-                { tag: "SegmentedControl", control: segments, value: "currentIndex" },
                 { tag: "Slider", control: level, value: "value" }
             ];
         }

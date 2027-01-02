@@ -94,6 +94,8 @@ Item {
                 anchors.centerIn: parent
                 width: Math.min(implicitWidth, parent.width)
                 availableHeight: parent.height
+                initialFocus: bodyLoader.item?.initialFocus ?? null
+                tabItems: bodyLoader.item?.tabItems ?? []
                 title: root.title
                 message: root.message
                 actions: root.actions
@@ -102,6 +104,7 @@ Item {
                 onRejected: root.rejected()
                 Component.onCompleted: forceActiveFocus(Qt.OtherFocusReason)
                 Loader {
+                    id: bodyLoader
                     width: parent.width
                     sourceComponent: root.body
                 }

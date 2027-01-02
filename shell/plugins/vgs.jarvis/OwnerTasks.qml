@@ -392,6 +392,8 @@ Column {
             value: root.pending ? "Wait for your last action to finish." : root.ready ? "" : "Wait for Jarvis to be ready."
         }
         Spinner {
+            description: "Reading your tasks"
+            Tooltip { text: parent.description }
             visible: root.trouble !== null && root.list.reading === true
             anchors.right: parent.right
             anchors.rightMargin: Theme.callout.padding

@@ -148,6 +148,8 @@ FocusScope {
                     width: parent.width
                     spacing: Theme.control.gap
                     Spinner {
+                        description: "Checking for updates"
+                        Tooltip { text: parent.description }
                         anchors.verticalCenter: parent.verticalCenter
                         visible: root.waitingForSources
                     }
@@ -269,6 +271,9 @@ FocusScope {
                             visible: text !== ""
                         },
                         Spinner {
+                            id: sourceSpinner
+                            description: "Checking this source"
+                            Tooltip { anchorItem: source.focusItem; text: sourceSpinner.visible ? sourceSpinner.description : "" }
                             anchors.verticalCenter: parent.verticalCenter
                             visible: source.modelData.spinning
                         },

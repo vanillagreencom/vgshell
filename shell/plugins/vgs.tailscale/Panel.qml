@@ -204,7 +204,8 @@ Item {
         Spinner {
             objectName: "tailscale-loading"
             visible: root.main && body.tailscale.state === "checking"
-            Accessible.name: "Checking Tailscale"
+            description: "Checking Tailscale"
+            Tooltip { text: parent.description }
         }
         TailscaleBody {
             id: body

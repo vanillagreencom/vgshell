@@ -21,7 +21,6 @@ Column {
     readonly property bool pairing: mirror.phase === "code"
     readonly property bool optionsOpen: options.expanded
     readonly property bool fillVisible: !extend && mirror.canFill === true && castTvs.length > 0
-    readonly property int fillIndex: shell && shell.settings.fill ? 1 : 0
     readonly property string sharingNotice: Logic.sharingNotice(mirror.extending, mirror.survivesLock)
     readonly property string fillNotice: mirror.fill === "airplay" ? "The picture keeps its shape. Only Google Cast TVs can be filled."
         : mirror.fill === "skipped" ? "Fill the TV was unavailable. The picture keeps its original shape." : ""
@@ -75,17 +74,20 @@ Column {
         role: "hint"
         text: "Next connection"
     }
-    SegmentedControl {
-        objectName: "mirror-mode"
-        // The panel's full width. The wider System page keeps the same size.
-        width: Math.min(root.width, Theme.size.panel.md)
+    Field {
+        width: root.width
+        inline: true
         visible: root.idle || root.pane
-        Accessible.name: "Mirror or extend"
-        model: ["Mirror", "Extend"]
-        currentIndex: root.extend ? 1 : 0
-        onActivated: index => {
-            root.save("mode", index ? "extend" : "mirror");
-            currentIndex = Qt.binding(() => root.extend ? 1 : 0);
+        label: "Mode"
+        Select {
+            objectName: "mirror-mode"
+            Accessible.name: "Mirror or extend"
+            model: ["Mirror", "Extend"]
+            currentIndex: root.extend ? 1 : 0
+            onActivated: index => {
+                root.save("mode", index ? "extend" : "mirror");
+                currentIndex = Qt.binding(() => root.extend ? 1 : 0);
+            }
         }
     }
     Item {
@@ -104,7 +106,9 @@ Column {
             id: spinner
             anchors.right: parent.right
             y: heading.topForLeadingIcon(height)
-            visible: root.idle && !root.discoveryOff && root.tools.length === 0
+            description: "Searching for screens"
+            Tooltip { text: parent.description }
+            visible: root.idle && root.devices.length === 0 && !root.discoveryOff && root.tools.length === 0
         }
     }
     Column {
@@ -250,12 +254,11 @@ Column {
             Column {
                 width: parent.width
                 spacing: Theme.stack.group
-                // A side label leaves less room than the two segments need.
                 Field {
                     width: parent.width
-                    inline: false
+                    inline: true
                     label: "Best for"
-                    SegmentedControl {
+                    Select {
                         id: best
                         objectName: "mirror-bestFor"
                         model: ["Film", "Work"]
@@ -269,23 +272,25 @@ Column {
                 Field {
                     width: parent.width
                     visible: root.fillVisible
-                    inline: false
+                    inline: true
                     label: "Fill the TV"
-                    SegmentedControl {
+                    Switch {
                         objectName: "mirror-fill"
-                        model: ["Off", "On"]
-                        currentIndex: root.fillIndex
-                        onActivated: index => {
-                            root.save("fill", index === 1);
-                            currentIndex = Qt.binding(() => root.fillIndex);
+                        size: "sm"
+                        Accessible.name: "Fill the TV"
+                        checked: root.shell !== null && root.shell.settings.fill === true
+                        onToggled: {
+                            const wanted = checked;
+                            checked = Qt.binding(() => root.shell !== null && root.shell.settings.fill === true);
+                            root.save("fill", wanted);
                         }
                     }
                 }
                 Field {
                     width: parent.width
-                    inline: false
+                    inline: true
                     label: "Sound"
-                    SegmentedControl {
+                    Select {
                         id: sound
                         objectName: "mirror-sound"
                         model: ["On the TV", "Here"]

@@ -54,7 +54,7 @@ Item {
     // the new value when the core assigned `shell`, and read null (a
     // qml-unit run, 2026-10-18).
     readonly property var header: known ?Logic.panelHeader(cloud, now, Timestamp.text) : null
-    readonly property var callout: known ? Logic.problemCallout(cloud, now) : null
+    readonly property var callout: known ? Logic.problemCallout(cloud, now, shell.status.values) : null
     readonly property var content: known ? Logic.panelContent(cloud, now) : ({ kind: "text", text: "" })
     readonly property string body: content.kind === "text" ? content.text : ""
     readonly property var review: known ? Logic.reviewView(cloud) : ({ needs: [], notes: [], notesLine: "", moreNeeds: "", moreNotes: "" })
@@ -68,7 +68,6 @@ Item {
     property var goneFiles: []
     readonly property string problemLine: problem !== "" ? problem : known ? cloud.problem
         : syncStatus !== undefined && syncStatus !== null && syncStatus.hint !== undefined ? syncStatus.hint : ""
-    ListCursor { id: foldersCursor }
 
     function open(payloadJson) {
         problem = "";
@@ -322,7 +321,7 @@ Item {
                 }
                 InfoButton {
                     width: parent.width
-                    visible: root.header !== null
+                    visible: root.header !== null && root.cloud.pairs.length > 0
                     role: "hint"
                     text: root.header !== null ? root.header.mode : ""
                     title: "Sync mode"
@@ -505,7 +504,6 @@ Item {
             visible: root.known && root.cloud.twoWaySync && root.cloud.pairs.length > 0
             text: "Kept copies and Google documents"
             iconName: "folder"
-            cursor: foldersCursor
             Label {
                 width: parent.width
                 role: "hint"

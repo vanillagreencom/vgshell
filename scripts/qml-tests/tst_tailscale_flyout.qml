@@ -765,7 +765,7 @@ Item {
             mouseMove(child, 22, 10);
             compare(child.cursor.hovered, child);
             compare(cursor.shown, false);
-            compare(network.focusItem.active, true);
+            compare(network.focusItem.active, false);
             mouseMove(device, 22, 10);
             compare(cursor.hovered, device);
             compare(child.cursor.hovered, null);

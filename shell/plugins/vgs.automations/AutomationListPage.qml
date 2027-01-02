@@ -105,7 +105,8 @@ FocusScope {
         Spinner {
             objectName: "automations-loading"
             visible: page.readState === "pending"
-            Accessible.name: "Loading automations"
+            description: "Loading automations"
+            Tooltip { text: parent.description }
         }
         Item {
             visible: page.readState === "ready"

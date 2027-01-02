@@ -96,7 +96,10 @@ status_json() { # VERSION METHOD PACKAGE CURRENT LATEST BEHIND STEP REASON ERROR
   python3 -c 'import json, sys
 v = [None if a == "null" else a for a in sys.argv[1:]]
 b = {"true": True, "false": False, None: None}[v[5]]
-print(json.dumps({"version": v[0], "method": v[1], "package": v[2], "current": v[3], "latest": v[4], "behind": b, "step": v[6], "reason": v[7], "error": v[8]}, separators=(",", ":")))' "$@"
+status = {"version": v[0], "method": v[1], "package": v[2], "current": v[3], "latest": v[4], "behind": b, "step": v[6], "reason": v[7], "error": v[8]}
+if v[1] == "package" and v[8] is None and "arch" in v:
+    status["parts"] = ["vsys-git"]
+print(json.dumps(status, separators=(",", ":")))' "$@"
 }
 
 # Checkout. The upstream is a bare repository; git hooks are live for every
@@ -220,10 +223,16 @@ check "root pruning never deletes a store target" test -d "$tmp/retained-store"
 kill "$fake_shell" 2>/dev/null || true
 inst_env=("${saved_env[@]}")
 
+arch_status_json() { status_json "$@" arch; }
+
 # Package: the tree a package recipe installs, owned by a stub pacman
 # answering -Qoq and -Q as pacman(8) states, for the file and package the
 # row names; any other call exits 99. The os-release fixture names Arch.
 pkg_root="$tmp/pkgroot/usr/share/vgshell"; install_tree "$seed" "$pkg_root"
+for recipe in vgshell vgshell-git; do
+  mkdir -p "$pkg_root/packaging/arch/$recipe"
+  cp -- "$repo/packaging/arch/$recipe/.SRCINFO" "$pkg_root/packaging/arch/$recipe/"
+done
 # The effective Updates settings reader uses the installed manifest and
 # the existing configuration/plugin judges, not a fixture-only config parser.
 node - "$repo" "$pkg_root" <<'JS'
@@ -242,6 +251,13 @@ cp -- "$repo/shell/plugins/vgs.updates/manifest.json" "$pkg_root/shell/plugins/v
 cat >"$stubs/pacman" <<'EOF'
 #!/bin/sh
 case "$1 $2 $3" in
+  "-Qmq  ") printf '%s\n' vsys-git unrelated; exit 0 ;;
+  "-Qq -- "*)
+    shift 2
+    for name; do
+      case "$name" in vsys) echo vsys-git ;; *) echo "$name" ;; esac
+    done
+    exit 0 ;;
   "-Qoq $STUB_OWNED ") [ -n "$STUB_PACKAGE" ] && { echo "$STUB_PACKAGE"; exit 0; } ;;
   "-Q -- $STUB_PACKAGE") echo "$STUB_PACKAGE $STUB_PKGVER-1"; exit 0 ;;
   *) exit 99 ;;
@@ -273,7 +289,7 @@ g -C "$seed" tag -d v0.2.0 >/dev/null
 built_commit="${main_commit:0:7}"
 built="$version_text.r7.g$built_commit"
 inst_env+=(STUB_OWNED="$pkg_root/VERSION" STUB_PACKAGE=vgshell-git STUB_PKGVER="$built")
-INST_BIN="$tmp/bound-vgshell" inst "a vgshell-git package built from main's commit is not behind" "$cfg" "$rt_empty" 0 "$(status_json "$version_text" package vgshell-git "$built" "$main_commit" false none null null)" "" self status --json
+INST_BIN="$tmp/bound-vgshell" inst "a vgshell-git package built from main's commit is not behind" "$cfg" "$rt_empty" 0 "$(arch_status_json "$version_text" package vgshell-git "$built" "$main_commit" false none null null)" "" self status --json
 
 # GitHub's compare of the package's commit with main's, served where the API
 # answers it: the commits main holds past it and each file changed, a
@@ -301,7 +317,7 @@ g -C "$seed" add -A; g -C "$seed" commit -q -m three; g -C "$seed" push -q "$ups
 main_commit="$(g -C "$upstream" rev-parse main)"
 compare_fixture "$built_commit" "$main_commit"
 check "the uninstalled-only compare lists its three files" json_is "$compare_dir/$built_commit...$main_commit" 'sorted(f["filename"] for f in d["files"]) == [".agents/notes.md", ".kendex-lock.json", "docs/guide.md"]'
-INST_BIN="$tmp/bound-vgshell" inst "a main that changed no installed path leaves vgshell-git up to date" "$cfg" "$rt_empty" 0 "$(status_json "$version_text" package vgshell-git "$built" "$main_commit" false none null null)" "" self status --json
+INST_BIN="$tmp/bound-vgshell" inst "a main that changed no installed path leaves vgshell-git up to date" "$cfg" "$rt_empty" 0 "$(arch_status_json "$version_text" package vgshell-git "$built" "$main_commit" false none null null)" "" self status --json
 # The must-fail control: a package tree whose self.js judges by the hash
 # compare it replaced reads that main behind.
 hash_root="$tmp/pkghash/usr/share/vgshell"; mkdir -p "$(dirname -- "$hash_root")"; cp -R -- "$pkg_root" "$hash_root"
@@ -317,7 +333,7 @@ printf 'fixture\n' >"$seed/shell/Core/Probe.js"
 g -C "$seed" add -A; g -C "$seed" commit -q -m four; g -C "$seed" push -q "$upstream" main
 main_commit="$(g -C "$upstream" rev-parse main)"
 compare_fixture "$built_commit" "$main_commit"
-INST_BIN="$tmp/bound-vgshell" inst "a vgshell-git package without an AUR helper offers helper installation" "$cfg" "$rt_empty" 0 "$(status_json "$version_text" package vgshell-git "$built" "$main_commit" true install-helper null null)" "" self status --json
+INST_BIN="$tmp/bound-vgshell" inst "a vgshell-git package without an AUR helper offers helper installation" "$cfg" "$rt_empty" 0 "$(arch_status_json "$version_text" package vgshell-git "$built" "$main_commit" true install-helper null null)" "" self status --json
 INST_BIN="$tmp/bound-vgshell" inst "the text form names helper installation" "$cfg" "$rt_empty" 0 "version=$version_text method=package package=vgshell-git current=$built latest=$main_commit behind=true step=install-helper" "" self status
 # Paru's pending-list marker is the source fact, not merely Devel enabled.
 # Failed reads cannot become a rebuild decision. Yay keeps its old route.
@@ -343,9 +359,9 @@ while IFS='|' read -r helper pending aur expected reason error; do
   esac
   chmod +x "$stubs/$helper"
   if [[ $error == null ]]; then
-    want_json="$(status_json "$version_text" package vgshell-git "$built" "$main_commit" true "$expected" "$reason" null)"
+    want_json="$(arch_status_json "$version_text" package vgshell-git "$built" "$main_commit" true "$expected" "$reason" null)"
   else
-    want_json="$(status_json "$version_text" package vgshell-git "$built" null null null null "$error")"
+    want_json="$(arch_status_json "$version_text" package vgshell-git "$built" null null null null "$error")"
   fi
   INST_BIN="$tmp/bound-vgshell" inst "a git package with $helper pending=$pending aur=${aur:-automatic} selects $expected" "$devel_cfg" "$rt_empty" 0 "$want_json" "" self status --json
   if [[ $error != null ]]; then
@@ -384,9 +400,9 @@ while IFS='|' read -r name body want; do
   else python3 -c 'import json, sys; json.dump(eval(sys.argv[2]), open(sys.argv[1], "w"))' "$compare_file" "$body"
   fi
   case "$want" in
-    behind) want_json="$(status_json "$version_text" package vgshell-git "$built" "$main_commit" true rebuild null null)" ;;
-    current) want_json="$(status_json "$version_text" package vgshell-git "$built" "$main_commit" false none null null)" ;;
-    *) want_json="$(status_json "$version_text" package vgshell-git "$built" null null null null "$want url=$compare_url")" ;;
+    behind) want_json="$(arch_status_json "$version_text" package vgshell-git "$built" "$main_commit" true rebuild null null)" ;;
+    current) want_json="$(arch_status_json "$version_text" package vgshell-git "$built" "$main_commit" false none null null)" ;;
+    *) want_json="$(arch_status_json "$version_text" package vgshell-git "$built" null null null null "$want url=$compare_url")" ;;
   esac
   INST_BIN="$tmp/bound-vgshell" inst "$name" "$cfg" "$rt_empty" 0 "$want_json" "" self status --json
 done <<'ROWS'
@@ -418,7 +434,7 @@ check "self status stopped during main's ls-remote prints no report" test ! -s "
 check "self status returns after the ls-remote TERM stopped has ended" test "$stop_ended/$stop_alive" == yes/no
 INST_BIN="$tmp/bound-vgshell" inst "update refuses a package and names its manager" "$cfg" "$rt_empty" 1 "" "vgshell: refused: method=package package=vgshell-git manager=pacman" self update
 inst_env+=(STUB_PACKAGE=vgshell STUB_PKGVER="$version_text")
-INST_BIN="$tmp/bound-vgshell" inst "an AUR vgshell package without an AUR helper is behind and takes no step" "$cfg" "$rt_empty" 0 "$(status_json "$version_text" package vgshell "$version_text" "$release" true none no-aur-helper null)" "" self status --json
+INST_BIN="$tmp/bound-vgshell" inst "an AUR vgshell package without an AUR helper is behind and takes no step" "$cfg" "$rt_empty" 0 "$(arch_status_json "$version_text" package vgshell "$version_text" "$release" true none no-aur-helper null)" "" self status --json
 # The must-fail control: a package tree whose self.js judges the reason by
 # the package's name, not its manager, sends the same AUR package to the
 # system's update.
@@ -431,7 +447,7 @@ INST_BIN="$tmp/bound-name" inst "the name-judging mutant answers the helperless 
 check "and names the package manager, which the row above refuses" json_is "$tmp/out" 'd["reason"] == "package-manager"'
 inst_env+=(STUB_OWNED="$pkg_root/VERSION")
 printf '#!/bin/sh\nexit 99\n' >"$stubs/paru"; chmod +x "$stubs/paru"
-INST_BIN="$tmp/bound-vgshell" inst "an AUR vgshell package with an AUR helper updates with the system's packages" "$cfg" "$rt_empty" 0 "$(status_json "$version_text" package vgshell "$version_text" "$release" true none package-manager null)" "" self status --json
+INST_BIN="$tmp/bound-vgshell" inst "an AUR vgshell package with an AUR helper updates with the system's packages" "$cfg" "$rt_empty" 0 "$(arch_status_json "$version_text" package vgshell "$version_text" "$release" true none package-manager null)" "" self status --json
 rm -f -- "${stubs:?}/paru"
 # A Fedora vgshell package: dnf's owner and version queries go to a stub rpm
 # under a Fedora os-release, with no AUR helper anywhere.

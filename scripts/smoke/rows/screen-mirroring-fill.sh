@@ -41,6 +41,33 @@ sf_saved() {
 row=next((r for r in json.load(sys.stdin)["plugins"] if r["id"]=="vgs.screen-mirroring"), {})
 print(row.get("fill"))' <"$home/.config/vgshell/shell.json"
 }
+sf_fill_ready() {
+  local rect
+  rect="$(ipc smoke scopedWindowGeometry "$@")" || return 1
+  if [[ $rect == \[* ]]; then echo ready; else printf '%s\n' "$rect"; fi
+}
+# Opening Options animates the panel height and can move the switch after
+# the first geometry read. Use click_item's stable box and hover checks,
+# adding the position of the panel layer to the scoped switch's window box.
+sf_press_fill() (
+  local shown
+  local -a target=(panel "$sm_id" Field "Fill the TV" Switch "")
+  smoke_poll_scope=$((smoke_poll_scope + 1))
+  expect_poll "The Fill switch has a box" ready sf_fill_ready "${target[@]}" || return 1
+  shown="$(ipc smoke revealScopedText "${target[@]}")" || return 1
+  if [[ $shown != unscrolled && ! $shown =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    printf 'sf_press_fill: reveal answered %q\n' "$shown" >&2
+    return 1
+  fi
+  control_box() {
+    local rect layer
+    rect="$(ipc smoke scopedWindowGeometry "$2" "$3" "$4" "$5" "$6" "$7")" || return 1
+    if [[ $rect == absent ]]; then echo absent; return; fi
+    layer="$(surface_box "${1#scoped:}")" || return 1
+    python3 -c 'import json,sys; x,y,w,h=json.loads(sys.argv[1]); left,top,_,_=json.loads(sys.argv[2]); print(json.dumps([left+x,top+y,w,h]))' "$rect" "$layer"
+  }
+  click_item "scoped:vgs:panel" "${target[@]}"
+)
 sf_status() {
   ipc smoke statusValues "$sm_id" | py_reply 'import json,sys; print(json.load(sys.stdin)["mirror"]["fill"])'
 }
@@ -68,7 +95,7 @@ sf_stop() {
 expect "The panel opens over IPC" ok ipc shell summon panel "$sm_id" '{"zone":"right"}'
 expect_poll "The Cast menu offers Fill" true sm_read panel fillVisible
 sm_action toggleOptions >/dev/null
-sm_segment_click On
+sf_press_fill || { fail "The pointer reaches the Fill switch"; return 1; }
 expect_poll "Fill is enabled on disk" True sf_saved
 expect "The panel closes" ok ipc shell hide panel "$sm_id"
 expect_poll "Discovery ends before the first test" false sm_read service helperRunning

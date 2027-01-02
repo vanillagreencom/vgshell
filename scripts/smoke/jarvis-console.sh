@@ -131,17 +131,17 @@ jarvis_console_left() { # PAGE
   page="$(jarvis_console_page)" || return 1
   if [[ $page == "$1" ]]; then echo "$page"; else echo left; fi
 }
-# A section of Owner Tasks, by its segment's own words.
+# A section of Owner Tasks, by its tab’s own words.
 jarvis_tasks_section() { # Open|Answered|Snoozed
   local words
-  words="$(ipc smoke itemValues window vgs.jarvis QQuickButton text,visible | py_reply '
+  words="$(ipc smoke itemValues window vgs.jarvis QQuickTabButton text,visible | py_reply '
 import json,sys
 print(next((r["text"] for r in json.load(sys.stdin) if r.get("visible") and str(r.get("text")).split(" ")[0]==sys.argv[1]), "absent"))' "$1")" || return 1
-  click_item window:Jarvis window vgs.jarvis QQuickButton "$words" || return 1
+  click_item window:Jarvis window vgs.jarvis QQuickTabButton "$words" || return 1
   expect_poll "Owner Tasks shows its $1 section" "$1" jarvis_tasks_shown
 }
 jarvis_tasks_shown() {
-  ipc smoke itemValues window vgs.jarvis SegmentedControl visible,currentIndex | py_reply '
+  ipc smoke itemValues window vgs.jarvis Tabs objectName,visible,currentIndex | py_reply '
 import json,sys
 print(next((["Open","Answered","Snoozed"][int(r["currentIndex"])] for r in json.load(sys.stdin) if r.get("visible")), "absent"))'
 }

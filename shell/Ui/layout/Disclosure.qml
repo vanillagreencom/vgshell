@@ -16,12 +16,10 @@ import qs.Ui
 // in the header while the details are closed. While `expandable` is false, as
 // for a row with nothing to show, the row draws no chevron and takes no
 // click, plate or pointing hand (ListItem.clickable). The content starts at
-// the row's text column, the row's padding plus its icon and icon gap, and
-// ends at the row's padding. The caller sets the width. A list of
+// the page edge for a standalone disclosure or a settings row. A list of
 // disclosures declares one ListCursor beside the positioner that holds
 // them and names it in each one's `cursor`, which the row takes as a
-// ListItem does. Hovering the content releases that plate and keeps the
-// header's accent through ListItem.active.
+// ListItem does. Hovering the content releases the header's plate and accent.
 Column {
     id: root
 
@@ -38,7 +36,7 @@ Column {
     property bool expandable: true
     property bool chevron: true
     // A disclosure among settings rows shares the adjacent rows' edges.
-    property bool flush: false
+    readonly property bool pageAligned: settingsRow || cursor === null
     property alias cursor: row.cursor
     readonly property alias focusItem: row
     // GroupList places its rows in an inner item. Tools arrives through
@@ -48,18 +46,18 @@ Column {
         return column !== null && column.parent instanceof GroupList && column.parent.rowStyle === "settings";
     }
     default property alias content: body.data
-    spacing: flush ? Math.max(0, Theme.groupList.dividerRoom - Math.floor(Theme.inkBelow(row)) - Math.floor(Theme.inkAbove(body))) : 0
+    spacing: pageAligned ? Math.max(0, Theme.groupList.dividerRoom - Math.floor(Theme.inkBelow(row)) - Math.floor(Theme.inkAbove(body))) : 0
 
     // focus-indicator: ListItem draws its FocusRing for the disclosure row
     NavigationRow {
         id: row
         titleInkRole: root.settingsRow ? "label" : "item"
         width: root.width
-        leftPadding: root.flush ? 0 : row.sidePadding
+        leftPadding: root.pageAligned ? 0 : row.sidePadding
+        rightPadding: root.pageAligned ? 0 : row.sidePadding
         chevronName: !root.expandable || !root.chevron ? "" : root.expanded ? "chevron-up" : "chevron-down"
         focusPolicy: Qt.StrongFocus
         clickable: root.expandable
-        active: contentHover.hovered
         onClicked: if (root.expandable) root.expanded = !root.expanded
         Keys.onReturnPressed: if (root.expandable) root.expanded = !root.expanded
         Keys.onEnterPressed: if (root.expandable) root.expanded = !root.expanded
@@ -81,10 +79,11 @@ Column {
 
     Column {
         id: body
-        readonly property real inset: root.flush ? 0 : row.textStart
+        readonly property real inset: root.pageAligned ? 0 : row.textStart
         x: inset
         width: Math.max(0, root.width - inset - row.rightPadding)
         visible: root.expandable && root.expanded
+        bottomPadding: root.pageAligned ? Theme.groupList.paddingY : 0
         // HoverHandler covers its parent, including nested controls:
         // https://doc.qt.io/qt-6/qml-qtquick-hoverhandler.html#hovered-prop
         HoverHandler {

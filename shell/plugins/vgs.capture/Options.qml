@@ -87,7 +87,14 @@ Item {
     function close() {}
     function invoke(name) {
         const reply = shell.ipc.call(name, "");
-        problem = reply === "ok" ? "" : reply.indexOf("capture=missing") >= 0 ? "Install the missing tools to use this action." : "Capture is busy. Wait for it to finish.";
+        const missing = /^refused: capture=missing ([a-z0-9-]+(?:,[a-z0-9-]+)*)$/.exec(reply);
+        if (missing) {
+            const names = missing[1].split(",");
+            const purpose = mode === "Text" ? "copy text from the screen" : mode === "Record" ? "record the screen" : "take a screenshot";
+            problem = "To " + purpose + ", Capture needs " + names.join(" and ") + ". Choose Install in the notice.";
+        } else {
+            problem = reply === "ok" ? "" : "Capture is busy. Wait for it to finish.";
+        }
         if (reply === "ok") shell.surfaces.hide("window");
         return reply;
     }

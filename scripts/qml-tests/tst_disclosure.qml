@@ -83,7 +83,7 @@ Item {
             compare(chevron().name, "chevron-down");
         }
 
-        function test_content_releases_the_header_plate_and_keeps_its_accent() {
+        function test_content_releases_the_header_plate_and_accent() {
             compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
             disclosure.expanded = true;
             nested.visible = true;
@@ -94,13 +94,13 @@ Item {
             mouseMove(line, 20, line.height / 2);
             compare(cursor.hovered, null, "plain content releases the header plate");
             compare(cursor.shown, false);
-            compare(row().active, true);
-            compare(row().lit, true);
+            compare(row().active, false);
+            compare(row().lit, false);
             mouseMove(nested.rowAt(0), 20, 10);
             mouseMove(nested.rowAt(0), 22, 10);
             compare(nested.rowAt(0).cursor.hovered, nested.rowAt(0));
             compare(cursor.shown, false, "only the child row draws a plate");
-            compare(row().active, true, "the header keeps its accent over a child row");
+            compare(row().lit, false, "the header stays quiet over a child row");
             mouseMove(row(), 22, 10);
             compare(cursor.hovered, row());
             compare(row().active, false);

@@ -206,7 +206,6 @@ f share/vgshell/shell/Ui/controls/ResultsFilter.qml
 f share/vgshell/shell/Ui/controls/RowAction.qml
 f share/vgshell/shell/Ui/controls/RowActions.qml
 f share/vgshell/shell/Ui/controls/SavedSlider.qml
-f share/vgshell/shell/Ui/controls/SegmentedControl.qml
 f share/vgshell/shell/Ui/controls/Select.qml
 f share/vgshell/shell/Ui/controls/SettingField.qml
 f share/vgshell/shell/Ui/controls/SetupWarning.qml
@@ -389,6 +388,7 @@ f share/vgshell/shell/plugins/vgs.bluetooth/Power.qml
 f share/vgshell/shell/plugins/vgs.bluetooth/PowerField.qml
 f share/vgshell/shell/plugins/vgs.bluetooth/Prompt.qml
 f share/vgshell/shell/plugins/vgs.bluetooth/Service.qml
+f share/vgshell/shell/plugins/vgs.bluetooth/ServiceStep.qml
 f share/vgshell/shell/plugins/vgs.bluetooth/Widget.qml
 f share/vgshell/shell/plugins/vgs.bluetooth/airpods.py
 f share/vgshell/shell/plugins/vgs.bluetooth/manifest.json

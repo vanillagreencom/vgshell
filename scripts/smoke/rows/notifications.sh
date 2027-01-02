@@ -3417,7 +3417,7 @@ expect_poll "the last toast's exit has played" 0 layer_count vgs:layer
 # token, with what each workspace's field takes, and the Settings page
 # draws a line per account beside the Slack photos field, with no head of
 # its own, and none on Details. Each line reads what the keyring holds as
-# plain text, its steps, its hint and the list's Create Slack app. The probe runs
+# plain text, its steps and the list's Create Slack app. A saved key hides its input hint. The probe runs
 # when the service starts, so each set of states is read after a disable
 # and an enable. No state here makes the photo helper call Slack.
 note_logic_value() { # TREE MEMBER
@@ -3476,7 +3476,7 @@ for item in items.split(";"):
     account, state = item.split(",")
     rows.append({"label": labels[account], "value": state, "hint": hint, "info": "", "tone": tones[state], "secret": account, "access": accesses[state]})
     if what == "rows": continue
-    under = [] if account == errored else [" ".join([hint] + ([notes[state]] if what == "drawn" and state in notes else []))]
+    under = [] if account == errored or state == "present" else [" ".join([hint] + ([notes[state]] if what == "drawn" and state in notes else []))]
     drawn += [labels[account]] + steps[what][state] + under + [source]
 print(json.dumps([[entry["label"], "reported", "", rows]]) if what == "rows" else json.dumps([drawn]))
 PY

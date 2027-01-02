@@ -48,7 +48,7 @@ var MESSAGES = [
     [/^refused: sound=\S+ reason=undeclared$/, "This sound is no longer available. Close Sounds and open it again."],
     [/^refused: sound=\S+ reason=value$|^refused: feedback=.* reason=value$/, "Choose a sound from the list."],
     [/^refused: sound=\S+ reason=unheld$/, "The plugin is unavailable. Open it and try again."],
-    [/^refused: feedback=.* reason=voxtype-missing$/, "Voice needs its dictation tool. Set up Voice and try again."],
+    [/^refused: feedback=.* reason=voxtype-missing$/, "Voice needs voxtype for dictation. Install it in Voice and try again."],
     [/^refused: (?:setting|user-config|appearance|sound|feedback)=/, "VGS could not save this setting. It could not tell why. Try again."],
     [/^refused: key=\S+ undeclared$/, "This shortcut is no longer available. Close Plugins and open it again."],
     [/^refused: key=\S+ (?:want=string-or-null|must be a string such as SUPER\+SPACE)$/, "Select the shortcut field and press its new keys."],

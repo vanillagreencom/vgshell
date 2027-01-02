@@ -232,15 +232,13 @@ Item {
             compare(buttonLabelled(readOnly, "Remove shortcut"), null);
         }
 
-        function test_unbound_keeps_the_bound_box_width_and_clear_slot() {
+        function test_unbound_keeps_the_bound_box_width_without_clear() {
             const width = box(field).width;
             field.keys = [];
             waitForItemPolished(box(field).parent);
             compare(box(field).width, width);
             const clear = buttonLabelled(field, "Remove shortcut");
-            verify(clear !== null && clear.visible);
-            compare(clear.enabled, false);
-            compare(clear.opacity, 0);
+            verify(clear === null || !clear.visible);
             field.keys = ["SUPER+M"];
         }
 
@@ -573,24 +571,23 @@ Item {
             const keyboard = tool(field, "keyboard");
             const clear = tool(field, "x");
             verify(waitForPolish(root.Window.window));
-            const at = [slotX(keyboard), slotX(clear)];
+            const at = slotX(clear);
             const width = box(field).width;
-            compare(clear.opacity, 1);
+            compare(clear.visible, true);
             press(field, "Type the keys");
             compare(field.typing, true);
             verify(waitForPolish(root.Window.window));
             compare(keyboard.visible, true, "the keyboard keeps its slot");
             compare(keyboard.checked, true);
-            compare(JSON.stringify([slotX(keyboard), slotX(clear)]), JSON.stringify(at));
-            compare(clear.opacity, 0, "no unbind while the entry is open");
-            compare(clear.enabled, false);
+            compare(slotX(keyboard), at);
+            compare(clear.visible, false, "no unbind while the entry is open");
             compare(descendant(field, item => item.escapeReverts === true).width, width);
             for (const c of "SUPER+K") keyClick(c);
             press(field, "Type the keys");
             compare(field.typing, false, "a second press closes the entry");
             compare(JSON.stringify(root.events), "[]", "and drops the typed text");
             compare(keyboard.checked, false);
-            compare(clear.opacity, 1);
+            compare(clear.visible, true);
         }
 
         // An open entry keeps the tools shown, the keyboard checked, while
@@ -641,12 +638,12 @@ Item {
                 pair.stopTyping();
                 pair.add();
                 compare(pair.capturing, true, why);
-                compare(clear.opacity, 0, why + ": no unbind for the new alternative");
+                compare(clear.visible, false, why + ": no unbind for the new alternative");
                 end();
                 compare(pair.capturing, false, why);
                 compare(pair.adding, adding, why);
                 compare(pair.editing, adding ? 2 : 1, why);
-                if (!adding) compare(clear.opacity, 1, why + ": the keys shown can be removed");
+                if (!adding) compare(clear.visible, true, why + ": the keys shown can be removed");
             }
         }
 
@@ -657,7 +654,7 @@ Item {
             const b = box(field);
             tryVerify(() => b.leftPadding > field.inset, 1000, "padding " + b.leftPadding);
             compare(b.leftPadding, field.sidePadding);
-            compare(b.rightPadding, field.endPadding);
+            compare(b.rightPadding, field.toolsRoom);
             const cap = descendant(b, item => item.text === "Super" && item.radius !== undefined);
             compare(cap.mapToItem(b, 0, 0).x, b.leftPadding);
         }
@@ -754,24 +751,23 @@ Item {
                 }
             };
             verify(waitForPolish(root.Window.window));
-            oneLine();
-            // At the width of the keys plus their insets the tools must
-            // move below, even when a shorter chord leaves them room at 240.
-            pair.width = Math.ceil(pair.keyMeasures.together + 2 * pair.sidePadding);
-            tryCompare(pair, "toolsBelow", true);
+            if (b.height === Theme.textField.height) oneLine();
+            // Hover and focus must never move the next row.
+            pair.width = Math.ceil(b.contentItem.children[0].children.reduce((sum, child) => sum + child.implicitWidth, 0) + Theme.space.sm + pair.sidePadding + pair.toolsRoom);
             verify(waitForPolish(root.Window.window));
+            const restingHeight = pair.height;
             compare(tools.opacity, 0);
-            compare(pair.height, b.height, "hidden tools take no line");
-            oneLine();
+            compare(restingHeight, b.height);
             pair.pointed = true;
-            tryVerify(() => pair.height > b.height && rect(tools, b).top >= b.height);
-            compare(tools.opacity, 1);
-            oneLine();
+            tryCompare(tools, "opacity", 1);
+            compare(pair.height, restingHeight);
+            verify(inside(rect(tools, b), b));
             pair.pointed = false;
-            tryCompare(pair, "height", b.height);
+            tryCompare(tools, "opacity", 0);
+            compare(pair.height, restingHeight);
             b.forceActiveFocus(Qt.TabFocusReason);
-            tryVerify(() => pair.height > b.height && rect(tools, b).top >= b.height);
-            oneLine();
+            tryVerify(() => pair.height === b.height && inside(rect(tools, b), b));
+            if (b.height === Theme.textField.height) oneLine();
             keyClick(Qt.Key_Tab);
             verify(tool(pair, "keyboard").button.activeFocus);
         }
@@ -821,11 +817,9 @@ Item {
             compare(caps(narrow).length, 5);
         }
 
-        // Caps wrap inside the box and leave the tools their room: at the
-        // box's trailing end where both fit, and on a line under it where
-        // they do not, so no tool covers a key.
+        // Caps wrap inside the box. The tools stay on the first line.
         function test_the_keys_leave_the_tools_their_room_data() {
-            return [{ tag: "inside", width: Theme.field.maxWidth, below: false }, { tag: "below", width: Theme.size.panel.sm / 2, below: true }];
+            return [{ tag: "wide", width: Theme.field.maxWidth }, { tag: "narrow", width: Theme.size.panel.sm / 2 }];
         }
         function test_the_keys_leave_the_tools_their_room(data) {
             narrowPair();
@@ -833,15 +827,12 @@ Item {
             const b = box(narrow);
             verify(waitForPolish(root.Window.window));
             compare(b.width, narrow.width, "the visible box takes the allocation");
-            compare(narrow.toolsBelow, data.below);
             tryVerify(() => caps(narrow).every(cap => inside(rect(cap, b), b)), 1000, "a cap lies outside the box " + b.width + " wide");
             const tools = ["Type the keys", "Remove Super+Space"].map(label => rect(buttonLabelled(narrow, label), b));
             for (const at of tools) {
-                if (data.below) verify(at.top >= b.height && at.right <= b.width);
-                else verify(inside(at, b) && Math.abs((at.top + at.bottom - b.height) / 2) <= 1);
+                verify(inside(at, b) && Math.abs((at.top + at.bottom - Theme.textField.height) / 2) <= 1);
                 verify(caps(narrow).every(cap => rect(cap, b).right <= at.left || rect(cap, b).bottom <= at.top), "a tool covers a key");
             }
-            if (!data.below) compare(b.width - tools[1].right, (Theme.textField.height - Theme.size.control.sm) / 2, "as far from the end as from the top");
         }
 
         function test_one_long_chord_wraps_between_caps_inside_its_allocation() {

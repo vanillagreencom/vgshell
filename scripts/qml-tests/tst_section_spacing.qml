@@ -7,12 +7,13 @@ import qs.Ui
 import qs.Unit
 import "../../shell/plugins/vgs.settings"
 import "../../shell/plugins/vgs.network" as Network
+import "../../shell/plugins/vgs.network/NetworkLogic.js" as NetworkLogic
 
 // The space above a Settings section heading, read off the drawn page: from
 // the lowest row of ink above the heading to its capitals' top row is
 // `stack.heading` on the System monitor, Capture and Displays pages, built
 // from their shipped manifests, whatever row ends the section above: a
-// switch, a select, a segmented control, a slider or a help line, one
+// switch, a select, a slider or a help line, one
 // with descenders or, planted, one without, and after a status hint with
 // a link: one inside running text, whose underline, not its glyphs, ends
 // the ink, and one that is the whole hint, whose glyphs end it, since its
@@ -320,6 +321,107 @@ Item {
 
         function init() { UnitTheme.reset(); }
 
+        function test_hotspot_return_writes_once_and_reports_a_failed_save() {
+            const page = createTemporaryObject(networkPane, root);
+            const body = findChild(page, "network-body");
+            const modal = findChild(page, "network-hotspot-dialog");
+            page.open('{"hotspot":true}');
+            const card = createTemporaryQmlObject("import QtQuick; import qs.Ui; Dialog { width: 500; property alias form: loader.item; Loader { id: loader; width: parent.width } }", root);
+            card.content[0].sourceComponent = modal.body;
+            const form = card.form;
+            const name = findChild(form, "network-hotspot-name");
+            const password = findChild(form, "network-hotspot-password");
+            card.actions = Qt.binding(() => modal.actions);
+            card.initialFocus = name;
+            card.tabItems = form.tabItems;
+            card.accepted.connect(() => modal.accepted());
+            let feed = null;
+            let calls = 0;
+            function publish(changes) {
+                const network = page.shell.status.values.network;
+                const hotspot = Object.assign({}, network.hotspot, changes);
+                page.shell = Object.assign({}, page.shell, { status: { values: { network: Object.assign({}, network, { hotspot }) } } });
+            }
+            const service = {
+                startHotspot: (kind, owner, write) => {
+                    calls++;
+                    feed = write;
+                    publish({ pending: "checking" });
+                    return "ok";
+                },
+                cancelHotspotInput: () => { feed = null; }
+            };
+            NetworkLogic.attachService(service);
+            try {
+                name.forceActiveFocus(Qt.TabFocusReason);
+                for (const character of "travel") keyClick(character);
+                publish({ name: "" });
+                compare(name.text, "travel");
+                password.forceActiveFocus(Qt.TabFocusReason);
+                for (const character of "fixture-password") keyClick(character);
+                keyClick(Qt.Key_Return);
+                compare(calls, 1);
+                verify(feed !== null);
+                compare(name.text, "travel");
+                compare(password.length, "fixture-password".length);
+                publish({ pending: "configure" });
+                const write = feed;
+                feed = null;
+                let written = false;
+                write({ write: value => {
+                    const request = JSON.parse(value);
+                    written = request.name === "travel" && request.password === "fixture-password";
+                } });
+                verify(written);
+                compare(password.length, 0);
+                publish({ pending: "", problem: "NetworkManager refused the hotspot." });
+                verify(modal.shown);
+                compare(name.text, "travel");
+                verify(modal.message.includes("NetworkManager refused the hotspot."));
+                password.forceActiveFocus(Qt.TabFocusReason);
+                for (const character of "fixture-password") keyClick(character);
+                keyClick(Qt.Key_Enter);
+                compare(calls, 2);
+                const retry = feed;
+                feed = null;
+                retry({ write: () => {} });
+                compare(password.length, 0);
+                publish({ pending: "", state: "active", problem: "", saved: true, name: "travel" });
+                verify(!modal.shown);
+                verify(!body.showHotspot);
+            } finally {
+                NetworkLogic.releaseService(service);
+                page.close();
+            }
+        }
+
+        function test_hotspot_setup_closes_without_starting() {
+            const page = createTemporaryObject(networkPane, root);
+            const body = findChild(page, "network-body");
+            const toggle = findChild(page, "network-hotspot-action");
+            const dialog = findChild(page, "network-hotspot-dialog");
+            verify(toggle.enabled && !toggle.checked);
+            page.open('{"hotspot":true}');
+            compare(dialog.shown, true);
+            compare(dialog.actions[1].enabled, false);
+            const form = createTemporaryObject(dialog.body, page, { width: page.width });
+            const name = findChild(form, "network-hotspot-name");
+            const password = findChild(form, "network-hotspot-password");
+            const stops = Array.from(form.tabItems);
+            compare(form.initialFocus, name);
+            compare(stops[1], name);
+            compare(stops[3], password);
+            for (const help of [stops[0], stops[2]]) {
+                verify(help instanceof InfoButton && help.activeFocusOnTab && help.info !== "");
+            }
+            name.text = "Travel";
+            password.insert(0, "fixture-password");
+            compare(dialog.actions[1].enabled, true);
+            dialog.rejected();
+            compare([password.length, dialog.shown, toggle.checked], [0, false, false]);
+            page.close();
+        }
+
         function test_page_headings_keep_the_full_space_above_them() {
             const column = createTemporaryQmlObject('import QtQuick; import qs.Ui; Column { width: 400; '
                 + 'Label { text: "Introduction"; readonly property real followingHeadingSpace: 40 } '
@@ -456,9 +558,9 @@ Item {
             verify(row.stateText.includes("82%"));
 
             const hotspot = findChild(page, "network-hotspot");
-            const fields = hotspot.children.filter(item => item.visible);
-            compare(fields.length, 5);
-            for (let i = 2; i < fields.length; ++i) {
+            const fields = hotspot.children.filter(item => item.visible && !(item instanceof ModalDialog));
+            compare(fields.length, 2);
+            for (let i = 1; i < fields.length; ++i) {
                 const previous = fields[i - 1];
                 compare(fields[i].y - previous.y - previous.height, Theme.stack.group);
             }

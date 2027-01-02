@@ -667,6 +667,21 @@ function verify(L) {
     ]) same(step(L.statusValues(rec, p, "", "", NOW, HOME).firstPair), want, "first pair: " + label);
     assert.ok(L.statusValues(invalid(), null, "", "", NOW, HOME).firstPair.hint.includes(JSON.parse(fs.readFileSync(MANIFEST, "utf8")).status.pairList.action.label), "an unreadable list's step names its repair, the Folder pair list step's action");
 
+    // A fresh panel must offer the first action the user can take.
+    const noPairs = well({ state: "not-set-up", units: "absent", pairs: [] });
+    for (const [label, p, action] of [
+        ["checking", null, undefined],
+        ["locked key", L.parseProbe(JSON.stringify(probe({ "client-id": { presence: "locked" } }))).presence, undefined],
+        ["locked token", L.parseProbe(JSON.stringify(probe({ token: { presence: "locked" } }))).presence, undefined],
+        ["missing key", L.parseProbe(JSON.stringify(probe({ "client-id": { presence: "absent" } }))).presence, "Settings/keys"],
+        ["signed out", signedOutProbe, "connect"],
+        ["signed in", presence, "add-pair"]
+    ]) {
+        const current = L.statusValues(noPairs, p, "", "", NOW, HOME);
+        const callout = L.problemCallout(current.cloud, NOW, current);
+        assert.equal(callout?.action?.tab || callout?.action?.tui, action, "first setup action: " + label);
+    }
+
     // schedule: Set up again only while the units are out of date, or
     // absent beside a folder pair, whose add could not install them; with
     // no pair nothing asks for setup (VGS-1744), so the step reads Not
@@ -926,7 +941,7 @@ function verify(L) {
         ["a pair list that cannot be read", invalid(), ["danger", "tui:reset-pairs"]],
         ["offline", STATE_OF("offline", { kind: "offline" }), ["warning", null]],
         ["offline with a file that needs you", Object.assign(STATE_OF("offline", { kind: "offline" }), { conflicts: CONFLICTS.slice(0, 1), needsYou: 1 }), ["warning", null]],
-        ["a folder pair whose hourly sync did not install", well({ state: "not-set-up", units: "absent" }), ["warning", "tab:Settings/schedule"]],
+        ["a folder pair whose hourly sync did not install", well({ state: "not-set-up", units: "absent" }), ["warning", "tui:setup"]],
         ["an hourly sync out of date", well({ units: "stale" }), ["warning", "tab:Settings/schedule"]]
     ];
     for (const [label, rec, want] of CALLOUT_ROWS) same(callout(rec), want, "callout: " + label);
@@ -1225,6 +1240,7 @@ const controls = [
     ["an offline sync says so", "if (cloud.state === \"offline\") return CALLOUTS.offline;", ""],
     ["a failed sync names its fix", "action: hasOwn(FAILED_ACTIONS, kind) ? FAILED_ACTIONS[kind] : null };", "action: null };"],
     ["out-of-date units offer their fix", "if (cloud.units === \"stale\") return CALLOUTS.stale;", ""],
+    ["no pairs offer no setup", 'if (head.cause === "no-pairs" && values !== undefined) return firstPairCallout(values);', ""],
     ["absent units offer their fix", "if (head.cause === \"not-set-up\") return CALLOUTS[\"not-set-up\"];", ""],
     ["an unreadable pair list offers its repair in the popover", "action: { label: \"Start the list again\", tui: \"reset-pairs\" } };", "action: null };"],
     ["the popover says a pause", 'if (cloud.paused) return { kind: "text", text: (head.cause', 'if (false) return { kind: "text", text: (head.cause'],

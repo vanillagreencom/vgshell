@@ -227,7 +227,7 @@ function verify(logic) {
     same(values.catalog.requirements, ok([{ owner: "core", ownerName: "VGS", name: "gum", title: "gum", purpose: "Draws the dialogs", optional: false, package: { manager: "pacman", name: "gum" } }]), "the catalog holds the missing requirements alone");
     same(logic.statusValues({ catalog: ok(list({}, [], { present: false, version: null })) }).mise, { tone: "warning", text: "Not installed" }, "a missing mise offers no step: Install all missing installs it");
     const failed = logic.statusValues({ catalog: { value: null, error: "mise=absent" }, updates: { value: null, error: "timeout=120" }, requirements: { value: null, error: "exit=1" } });
-    same(failed.mise, { tone: "danger", text: "Check failed", hint: "A required tool is missing. Use Install to add it." });
+    same(failed.mise, { tone: "danger", text: "Check failed", hint: "To manage developer tools, VGS needs mise. Use Install to add it." });
     // A chip elides at its column's width and a hint wraps, so the chip
     // holds a state word and the hint the whole sentence of what failed.
     for (const diagnostic of ["start=failed", "unparseable", "timeout=120", "mise=absent", "runtime=podman exit=1", "release=unreachable", "pkg=failed", "unexpected: key=value"]) {
@@ -370,7 +370,7 @@ function verify(logic) {
     same(logic.sections(Object.assign({}, catalog, { requirements: ok([]) }), "", false)[0].lines, ["All required tools are installed"]);
     same(logic.sections(Object.assign({}, catalog, { requirements: { value: null, error: "exit=1" } }), "", false)[0].lines, ["The check failed. Close Dev Tools and open it again to retry."]);
     same(logic.sections({ tools: { value: null, error: "mise=absent" }, requirements: null, vgs: null, updates: null, latest: null, launchers: null }, "", false).map(s => [s.title, s.lines]),
-        [["VGS", []]].concat(logic.TOOL_SECTIONS.map(s => [s.title, ["A required tool is missing. Use Install to add it."]])), "a failed list names its error in every section");
+        [["VGS", []]].concat(logic.TOOL_SECTIONS.map(s => [s.title, ["To manage developer tools, VGS needs mise. Use Install to add it."]])), "a failed list names its error in every section");
     assert.equal(logic.summary(catalog), "mise 2026.9.9 · 2 installed · 3 updates");
     assert.equal(logic.summary(null), "Loading the tools");
     assert.equal(logic.summary({ tools: { value: null, error: "x" }, updates: null, latest: null, launchers: null }), "The tool list failed");

@@ -838,16 +838,18 @@ FocusScope {
                 onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
             }
             // Owner Tasks' sections, over the list they filter.
-            SegmentedControl {
+            Tabs {
                 id: taskFilter
+                naturalWidths: true
+                width: parent.width
                 objectName: "taskFilter"
                 visible: root.tasksShown && ownerTasks.list.kind !== "unsupported"
                 Accessible.name: "Your tasks"
                 model: ownerTasks.sectionNames
                 currentIndex: ownerTasks.sectionKeys.indexOf(ownerTasks.section)
-                onActivated: index => {
-                    ownerTasks.section = ownerTasks.sectionKeys[index];
-                    currentIndex = Qt.binding(() => ownerTasks.sectionKeys.indexOf(ownerTasks.section));
+                onCurrentIndexChanged: {
+                    if (currentIndex < 0 || currentIndex >= ownerTasks.sectionKeys.length) return;
+                    ownerTasks.section = ownerTasks.sectionKeys[currentIndex];
                     layout.scrollArea.contentY = 0;
                 }
             }

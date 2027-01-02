@@ -307,7 +307,7 @@ SETTINGS_PAGE_HOST = os.path.join("vgs.settings", "PluginPage.qml")
 # These shared row and boxed-input APIs are the composition contract;
 # plugin-owned subclasses are resolved from the discovered source files.
 SETTINGS_ROW_TYPES = frozenset(("FormRow", "Field", "BindField"))
-SETTINGS_INPUT_TYPES = frozenset(("TextField", "PasswordField", "TextArea", "Select", "ResultsFilter", "ShortcutField", "Slider", "SavedSlider", "LevelSlider", "PathField", "DateField", "TimeField", "TimeChipList", "WeekdayChipGroup", "TileGroup", "SegmentedControl"))
+SETTINGS_INPUT_TYPES = frozenset(("TextField", "PasswordField", "TextArea", "Select", "ResultsFilter", "ShortcutField", "Slider", "SavedSlider", "LevelSlider", "PathField", "DateField", "TimeField", "TimeChipList", "WeekdayChipGroup", "TileGroup"))
 INPUT_WIDTH_BINDING = re.compile(r"(?:^|[;\n])\s*(width|implicitWidth|Layout\.(?:minimumWidth|maximumWidth|preferredWidth|fillWidth)|anchors\.(?:fill|left|right|horizontalCenter))\s*:")
 INPUT_WIDTH_GROUP = re.compile(r"(?:^|[;\n])\s*(minimumWidth|maximumWidth|preferredWidth|fillWidth|fill|left|right|horizontalCenter)\s*:")
 # A gap binding at the start of a statement, a property declaration's

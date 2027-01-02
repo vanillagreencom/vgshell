@@ -2,7 +2,8 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 
-// The Bluetooth flyout: the shared title-row power switch, your devices
+// The Bluetooth flyout: the service step while Bluetooth cannot run,
+// otherwise the shared title-row power switch, your devices
 // and the devices nearby (DeviceSections.qml). A click on one of your
 // devices connects or disconnects it; a click on a nearby device opens the
 // System window's Bluetooth section, which pairs it, since pairing asks
@@ -17,9 +18,9 @@ Item {
     // again when the plugin's settings change.
     property var shell: null
     property bool opened: false
-    property Item initialFocus: powerSwitch.control
+    property Item initialFocus: setup.blocked ? setup.firstAction : powerSwitch.control
 
-    function open(payloadJson) { opened = true; power.problem = ""; }
+    function open(payloadJson) { opened = true; power.problem = ""; setup.refusal = ""; }
     function close() { opened = false; }
 
     // Open the Bluetooth section on ADDRESS, which pairs it there.
@@ -70,29 +71,37 @@ Item {
                 id: powerSwitch
                 objectName: "bluetooth-power-switch"
                 name: "Bluetooth"
+                shown: !setup.blocked
                 checked: power.powerOn
                 enabled: power.power !== null && power.power.canToggle
                 onToggled: checked => power.setPower(checked)
             }
         ]
 
+        ServiceStep {
+            id: setup
+            shell: root.shell
+            width: layout.contentWidth
+        }
+
         Callout {
             objectName: "bluetooth-power-problem"
             width: layout.contentWidth
-            visible: text !== ""
+            visible: !setup.blocked && text !== ""
             tone: "danger"
             text: power.line.error
         }
 
         Label {
             width: layout.contentWidth
-            visible: text !== ""
+            visible: !setup.blocked && text !== ""
             role: "hint"
             text: power.line.hint
             wrapMode: Text.Wrap
         }
 
         DeviceSections {
+            visible: !setup.blocked
             shell: root.shell
             width: layout.contentWidth
             opened: root.opened

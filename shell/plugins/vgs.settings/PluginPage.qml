@@ -231,7 +231,6 @@ FocusScope {
     Component {
         id: toolsDisclosure
         Disclosure {
-            flush: true
             text: "Tools"
             trailing: [
                 Label {

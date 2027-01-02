@@ -101,7 +101,8 @@ var ERROR_TEXT = [
     [/start=failed|runner=failed/, "The check could not start.", "retry"],
     [/unparseable|not-json/, "The check returned an unreadable result.", "retry"],
     [/timeout=/, "The check took too long.", "retry"],
-    [/manager=\S+ reason=absent|mise=absent/, "A required tool is missing. Use Install to add it.", "install"],
+    [/mise=absent/, "To manage developer tools, VGS needs mise. Use Install to add it.", "install"],
+    [/manager=\S+ reason=absent/, "To install this tool, VGS needs your system package manager. Check the requirements in Dev Tools.", "install"],
     [/runtime=/, "The database check failed.", "retry"],
     [/fetch|remote|curl|release/, "VGS could not check for updates. Check your connection.", "retry"],
     [/mise=|pkg=/, "The tool check failed.", "retry"]
@@ -139,7 +140,7 @@ var ACTION_ERRORS = [
     [/reason=unsupported|arch=/, "This tool is not available for this computer."],
     [/state=foreign|state=managedBy/, "Another installer manages this tool. VGS cannot change it."],
     [/state=absent/, "This tool is not installed."],
-    [/mise=absent/, "The tool installer is missing. Open Dev Tools to check its requirements."],
+    [/mise=absent/, "To install this tool, VGS needs mise. Install it in Dev Tools."],
     [/channel=/, "This version is not available. Choose another version in Dev Tools."],
     [/reason=unknown|id=missing|mise-tool=/, "This tool is unavailable. Choose another tool in Dev Tools."],
     [/runner=failed|no-terminal|caller=shell/, "The tool action could not start. Open the action from Dev Tools."],

@@ -892,14 +892,15 @@ _updates_plan() { # ID
 # check could not be read, whose cause goes to the developer log. A check
 # a Ctrl-C, a closed window or TERM stopped ends the run with its status,
 # as a source step does.
-_updates_pending() { # SOURCE
+_updates_pending() { # SOURCE [VGS DEPENDENCIES...]
   local out facts key value status=0
   _updates_pending_count=""
+  _updates_pending_parts=()
   out="$("$_updates_vgshell" pkg check --json --source "$1")" || status=$?
   case "$status" in
     129|130|143) _updates_diagnostic "updates: stopped check=$1 exit=$status"; exit "$status" ;;
   esac
-  if [[ $status != 0 ]] || ! facts="$(_updates_facts check "$1" <<<"$out")"; then
+  if [[ $status != 0 ]] || ! facts="$(_updates_facts check "$@" <<<"$out")"; then
     _updates_diagnostic "updates: check=unread source=$1 exit=$status"
     return 2
   fi
@@ -908,6 +909,7 @@ _updates_pending() { # SOURCE
     case "$key" in
       error) _updates_diagnostic "updates: check=failed source=$1 error=$value"; return 2 ;;
       count) _updates_pending_count="$value"; [[ $value != 0 ]] || return 1 ;;
+      part) _updates_pending_parts+=("$value") ;;
     esac
   done <<<"$facts"
 }
@@ -1254,7 +1256,7 @@ _updates_main() {
   # plan the table refuses, as it refuses nix's, leaves the run.
   local -A labels=()
   local plan=() kept=() id label vgs_package="" vgs_step="" vgs_reason="" vgs_latest="" vgs_unread=0 plugins=() themes=()
-  local elevator="" elevator_refused=""
+  local elevator="" elevator_refused="" vgs_parts=() pending_parts=()
   local _updates_plan_text _updates_plan_elevator _updates_plan_elevator_refused
   if _updates_in vgs "${run[@]}" || _updates_in aur "${run[@]}"; then
     if out="$("$_updates_vgshell" self status --json)" && facts="$(_updates_facts self <<<"$out")"; then
@@ -1264,6 +1266,7 @@ _updates_main() {
           latest) vgs_latest="$value" ;;
           step) vgs_step="$value" ;;
           reason) vgs_reason="$value" ;;
+          part) vgs_parts+=("$value") ;;
           error) _updates_diagnostic "VGS: $value"; vgs_unread=1 ;;
         esac
       done <<<"$facts"
@@ -1282,6 +1285,19 @@ _updates_main() {
   local aur_ignore=()
   if [[ $vgs_unread == 0 && $vgs_package == vgshell-git && $vgs_step == none && -z $vgs_reason ]]; then
     aur_ignore=(--ignore vgshell-git)
+  fi
+  if [[ $only == aur && ${#vgs_parts[@]} -gt 0 ]]; then
+    if [[ ${#aur_ignore[@]} == 0 ]]; then aur_ignore=(--ignore); fi
+    aur_ignore+=("${vgs_parts[@]}")
+  elif [[ $only == vgs && $aur_here == 1 && ${#vgs_parts[@]} -gt 0 ]]; then
+    status=0
+    _updates_pending aur "${vgs_parts[@]}" || status=$?
+    if [[ $status == 0 ]]; then
+      pending_parts=("${_updates_pending_parts[@]}")
+      if [[ ${#pending_parts[@]} -gt 0 && $vgs_step == none ]]; then vgs_step=parts; fi
+    elif [[ $status == 2 ]]; then
+      _updates_results+=("VGS could not check the AUR for updates to the packages it needs. Try Update again later.")
+    fi
   fi
   local system_text="" system_blocked="" system_unread=0
   facts="$(_updates_facts run-sources "$primary" "$mode" "$vgs_step" "${run[@]}")"
@@ -1361,6 +1377,7 @@ _updates_main() {
     plan+=("Quickshell, the program VGS runs on: check after the updates")
   fi
   if [[ $aur_current == 1 ]]; then plan+=("AUR: current"); fi
+  if [[ ${#pending_parts[@]} -gt 0 ]]; then plan+=("Packages VGS needs: ${pending_parts[*]}"); fi
   local snapshot_tool="" snapshot_line="" upgrades=0 rebuild=0 replaces=0 build_version=""
   if [[ $snapshot_setting == auto && -z $system_blocked ]]; then
     snapshot_tool="$(_updates_snapshot_tool)" || snapshot_tool=""
@@ -1436,7 +1453,7 @@ _updates_main() {
   local box=("Update ${only:-all}" "")
   [[ -z $snapshot_line ]] || box+=("$snapshot_line")
   box+=("${plan[@]}")
-  if [[ $rebuild == 1 ]] || _updates_in aur "${run[@]}"; then box+=("AUR packages come last."); fi
+  if [[ $rebuild == 1 || ${#pending_parts[@]} -gt 0 ]] || _updates_in aur "${run[@]}"; then box+=("AUR packages come last."); fi
   box+=("" "Log: $_updates_log")
   vgs_tui_header "${box[@]}"
   if [[ $_updates_yes != 1 ]]; then
@@ -1475,7 +1492,7 @@ _updates_main() {
       if _updates_in "$id" "${file_sources[@]}"; then skipped+=("${labels[$id],,}"); fi
     done
     if _updates_in aur "${run[@]}"; then skipped+=("AUR packages"); fi
-    if [[ $rebuild_run == 1 ]]; then skipped+=("the VGS package"); fi
+    if [[ $rebuild_run == 1 || ${#pending_parts[@]} -gt 0 ]]; then skipped+=("the VGS package"); fi
     for ((i = 0; i < ${#skipped[@]}; i++)); do
       if ((i == 0)); then skipped_text="${skipped[i]}"
       elif ((i == ${#skipped[@]} - 1)); then skipped_text+=" and ${skipped[i]}"
@@ -1575,12 +1592,12 @@ _updates_main() {
   if [[ -n $aur_blocked ]]; then
     if _updates_in aur "${run[@]}"; then _updates_results+=("AUR skipped. ${aur_blocked^}."); fi
     # A tracked devel vgshell-git (aur-upgrade) builds in the AUR step.
-    if [[ $rebuild_run == 1 ]] || { _updates_in vgs "${run[@]}" && [[ $vgs_step == aur-upgrade ]]; }; then
+    if [[ $rebuild_run == 1 || ${#pending_parts[@]} -gt 0 ]] || { _updates_in vgs "${run[@]}" && [[ $vgs_step == aur-upgrade ]]; }; then
       _updates_results+=("VGS package skipped. ${aur_blocked^}.")
     fi
   elif [[ $denied == 1 ]]; then
     : # The refusal's one result line stands for the AUR and the VGS package.
-  elif [[ $rebuild == 1 ]] || _updates_in aur "${run[@]}"; then
+  elif [[ $rebuild == 1 || ${#pending_parts[@]} -gt 0 ]] || _updates_in aur "${run[@]}"; then
     local guarded=0
     if command -v sudo >/dev/null; then
       vgs_tui_sudo_session guard
@@ -1622,9 +1639,15 @@ _updates_main() {
         esac
       fi
     fi
-    if [[ $rebuild_run == 1 ]]; then
-      vgs_tui_step "Installing the new VGS"
-      _updates_source vgshell-git "VGS package" "$_updates_vgshell" pkg run reinstall --manager aur vgshell-git
+    if [[ $rebuild_run == 1 || ${#pending_parts[@]} -gt 0 ]]; then
+      local targets=("${pending_parts[@]}")
+      if [[ $rebuild_run == 1 ]]; then targets+=(vgshell-git); fi
+      if [[ ${#pending_parts[@]} -gt 0 ]]; then
+        vgs_tui_step "Updating VGS packages"
+      else
+        vgs_tui_step "Installing the new VGS"
+      fi
+      _updates_source vgshell-git "VGS package" "$_updates_vgshell" pkg run reinstall --manager aur "${targets[@]}"
     fi
     if [[ $guarded == 1 ]]; then vgs_tui_sudo_session end; fi
   fi

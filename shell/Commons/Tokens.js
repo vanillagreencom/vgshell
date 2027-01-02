@@ -426,8 +426,7 @@ var TOKENS = {
     },
 
     // The rhythm every one-line control follows: a button, a text field, a
-    // select and a segmented control are `size.control.md` tall. A segment
-    // uses `control.paddingX`; a field and select use their optical inset.
+    // select are `size.control.md` tall. A field and select use their optical inset.
     // `control.gap` stands between an icon and its text. `sm` and `lg` hold
     // the same two for a button of that size. The values are Radix Themes'
     // button sizes 1, 2 and 3 on the 4 px unit.
@@ -614,7 +613,7 @@ var TOKENS = {
             }
         },
         variant: {
-            primary: variant("button.variant.primary", "{color.accent}", 700, "palette.foreground", "palette.background"),
+            primary: variant("button.variant.primary", "{color.accent}", 600, "palette.foreground", "palette.background"),
             secondary: merge(variant("button.variant.secondary", "alpha({palette.background}, 0)", 500, "palette.foreground", "palette.foreground"), {
                 foreground: color("{color.text}"),
                 hover: color("{color.surfaceHover}"),
@@ -642,33 +641,6 @@ var TOKENS = {
         }
     },
 
-    segmented: {
-        height: length("{size.control.md}"),
-        radius: rounded("{segmented.height}"),
-        // A segment runs inside the track's curve, `padding` from it.
-        segmentRadius: length("nested({segmented.radius}, {segmented.padding}, {segmented.radius})"),
-        padding: length("{space.xxs}"),
-        paddingX: length("{control.paddingX}"),
-        gap: length("{space.xxs}"),
-        background: color("{color.surfaceSunken}"),
-        border: color("{color.borderControl}"),
-        foreground: color("{color.textMuted}"),
-        selected: color("{color.surfaceRaised}"),
-        selectedForeground: color("{color.text}"),
-        // The chosen segment's mark: an accent stroke along its foot, as a
-        // chosen tab draws, since the raised fill alone barely parts from
-        // the track.
-        indicator: length("{border.thick}"),
-        indicatorColor: color("{color.accent}"),
-        hover: color("{color.surfaceHover}"),
-        pressed: color("{color.border}")
-    },
-
-    // A row of equal tiles, each an icon over a caption, that picks one
-    // choice. The chosen tile takes the checked button's accent outline and
-    // tint, not an accent fill, which is a surface's one primary action.
-    // The focus ring draws in `focus`, which the chosen tile's accent
-    // border is not, so the ring shows on it.
     tileGroup: {
         height: length("mul({size.control.lg}, 1.6)"),
         paddingX: length("{control.sm.paddingX}"),
@@ -787,8 +759,7 @@ var TOKENS = {
         paddingX: step(2.5),
         searchPadding: length(0),
         gap: length("{control.gap}"),
-        // Halfway between the raised surface and the hover fill, near the
-        // switcher's chosen segment (`segmented.selected`).
+        // Halfway between the raised surface and the hover fill.
         background: color("mix({color.surfaceRaised}, {color.surfaceHover}, 0.5)"),
         borderColor: color("{color.borderRest}"),
         hover: color("{color.textFaint}"),
@@ -809,6 +780,7 @@ var TOKENS = {
     field: {
         minWidth: step(32),
         maxWidth: step(60),
+        shortcutWidth: step(72),
         inline: flag(false),
         paddingX: length(0),
         labelWidth: length("{row.labelWidth}"),

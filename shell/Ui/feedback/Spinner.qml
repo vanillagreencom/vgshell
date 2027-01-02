@@ -13,6 +13,11 @@ Item {
     property real strokeWidth: Theme.spinner.stroke
     property int duration: Theme.spinner.duration
     property bool running: visible
+    property string description: ""
+
+    Accessible.role: Accessible.ProgressBar
+    Accessible.name: description
+    Accessible.ignored: description === ""
 
     implicitWidth: size
     implicitHeight: size

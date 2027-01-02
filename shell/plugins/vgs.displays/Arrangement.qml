@@ -93,12 +93,10 @@ T.Control {
                 width: modelData.width * root.fit.scale
                 height: modelData.height * root.fit.scale
 
-                // Inset by the gap that parts a segmented control's
-                // segments, so two displays that touch draw two outlines
-                // apart, as two segments do, not one doubled line.
                 Rectangle {
                     anchors.fill: parent
-                    anchors.margins: Theme.segmented.gap
+                    // Leave room for each display's outline when two touch.
+                    anchors.margins: Theme.border.thick
                     radius: Theme.radius.sm
                     color: tile.current ? Theme.color.accentSubtle : Theme.color.surfaceRaised
                     border.width: tile.current ? Theme.border.thick : Theme.border.thin

@@ -271,6 +271,7 @@ case "self": {
     if (typeof answer.latest === "string") line("latest", answer.latest);
     line("step", answer.step);
     if (answer.reason !== null) line("reason", answer.reason);
+    if (logic().validParts(answer)) for (const name of answer.parts) line("part", name);
     break;
 }
 case "run-sources": {
@@ -301,7 +302,11 @@ case "check": {
     if (found.length !== rows.length || found.length > 1) refuse("check=malformed source=" + source, 1);
     if (found.length === 0) break;
     if (typeof found[0].error === "string") line("error", found[0].error);
-    else if (Number.isInteger(found[0].count) && found[0].count >= 0) line("count", found[0].count);
+    else if (Number.isInteger(found[0].count) && found[0].count >= 0) {
+        line("count", found[0].count);
+        if (source === "aur") for (const pkg of found[0].packages)
+            if (args.includes(pkg.name)) line("part", pkg.name);
+    }
     else refuse("check=malformed source=" + source, 1);
     break;
 }
