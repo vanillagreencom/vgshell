@@ -190,45 +190,46 @@ Item {
                 "the noise field and shader clock advance");
         }
 
-        // One input curve, the same for capture and playback: 0 at 0 and 1
-        // at 1, rising, with no step between neighbouring levels. Quiet
-        // speech moves the orb visibly and a loud voice clearly more.
+        // Playback reaches the curve directly. The orb's target rises
+        // from 0 to 1 without a step between neighbouring levels.
         function test_the_input_curve_is_continuous_and_rising() {
-            compare(orb.response(0), 0);
-            compare(orb.response(1), 1);
-            let previous = orb.response(0);
+            orb.phase = "speaking";
+            compare(orb.target, 0);
+            let previous = orb.target;
             for (let i = 1; i <= 1000; i++) {
-                const value = orb.response(i / 1000);
+                orb.playback = i / 1000;
+                const value = orb.target;
                 verify(value >= previous, "rising at level " + i / 1000);
                 verify(value - previous <= 0.005, "no step at level " + i / 1000 + ": " + (value - previous));
                 previous = value;
             }
-            verify(orb.response(0.1) >= 0.2, "quiet speech moves the orb: " + orb.response(0.1));
-            verify(orb.response(0.5) >= orb.response(0.1) + 0.4, "a loud voice moves it clearly more: " + orb.response(0.5));
+            compare(orb.target, 1);
         }
 
-        // The level a look reads goes through the curve; a level the look
-        // does not read adds nothing. A voice at the microphone's speech
-        // levels, an RMS near 0.015 when quiet and 0.05 at full voice, moves
-        // the orb clearly, and room noise barely; Jarvis's own voice goes
-        // through the curve as it is.
+        // The orb keeps its original targets across the microphone and
+        // playback ranges, including the small response to room noise.
         function test_the_driving_level_goes_through_the_curve_data() {
-            return [
-                { tag: "a quiet voice", phase: "listening", capture: 0.015, least: 0.3 },
-                { tag: "a full voice", phase: "listening", capture: 0.05, least: 0.75 },
-                { tag: "room noise", phase: "listening", capture: 0.001, most: 0.05 },
-                { tag: "speaking", phase: "speaking", playback: 0.3, target: 0.3 },
-                { tag: "a level the look does not read", phase: "idle", capture: 0.5, playback: 0.5, target: 0 }
+            const rows = [
+                { tag: "room noise", phase: "listening", capture: 0.001, playback: 0, target: 0.03110299330564522 },
+                { tag: "no drive", phase: "idle", capture: 0.5, playback: 0.5, target: 0 }
             ];
+            for (const [level, capture, playback] of [
+                [0, 0, 0], [0.01, 0.27276178916350663, 0.03110299330564522],
+                [0.015, 0.38135857376282767, 0.04630806075362391],
+                [0.05, 0.8175744761936438, 0.14659032616582773],
+                [0.2, 1, 0.47482869248157733], [1, 1, 1]
+            ]) {
+                rows.push({ tag: "capture " + level, phase: "listening", capture: level, playback: 0.5, target: capture });
+                rows.push({ tag: "playback " + level, phase: "speaking", capture: 0.5, playback: level, target: playback });
+            }
+            return rows;
         }
 
         function test_the_driving_level_goes_through_the_curve(data) {
             orb.phase = data.phase;
-            orb.capture = data.capture || 0;
-            orb.playback = data.playback || 0;
-            if (data.least !== undefined) verify(orb.target >= data.least, data.tag + " moves the orb " + orb.target);
-            else if (data.most !== undefined) verify(orb.target <= data.most, data.tag + " moves the orb " + orb.target);
-            else compare(orb.target, data.target === 0 ? 0 : orb.response(data.target));
+            orb.capture = data.capture;
+            orb.playback = data.playback;
+            compare(orb.target, data.target);
         }
 
         // A clock left running for days wraps where the drawn motion

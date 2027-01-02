@@ -729,9 +729,17 @@ function orbName(state, fault, micMuted) {
     return STATES[orbState(state, micMuted)].name;
 }
 
+var CAPTURE_NOISE_FLOOR = 0.001;
+var NORMAL_VOICE_FLOOR = 0.01;
+
 // A capture request needs the same steady green dot before admission and
 // while the microphone is open. The J still shows the work in progress.
 function meter(status, state, levels, skydive) {
+    // Raw RMS includes the room. Start at zero there and join the orb's
+    // unaltered input at the bottom of the normal voice range.
+    var capture = Number.isFinite(levels?.capture) ? levels.capture : 0;
+    if (capture < NORMAL_VOICE_FLOOR)
+        capture = NORMAL_VOICE_FLOOR * Math.max(0, capture - CAPTURE_NOISE_FLOOR) / (NORMAL_VOICE_FLOOR - CAPTURE_NOISE_FLOOR);
     var key;
     if (skydive) key = "acting";
     else switch (status) {
@@ -743,12 +751,12 @@ function meter(status, state, levels, skydive) {
     case "muted": key = "muting"; break;
     case "listening":
         key = orbState(state, false);
-        if (key === "idle" || key === "listening") key = levels?.capture > 0 ? "hearing" : "listening";
+        if (key === "idle" || key === "listening") key = capture > 0 ? "hearing" : "listening";
         break;
     default: key = orbState(state, false);
     }
     var style = STATES[key];
-    var level = levels?.[style.drive];
+    var level = style.drive === "capture" ? capture : levels?.[style.drive];
     var result = Object.assign({ key: key, motion: "none", level: Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0 }, style);
     if (status === "listening") {
         result.dot = "success";

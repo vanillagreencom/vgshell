@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Effects
 import qs.Commons
 import qs.Ui
+import "Appearance.js" as Appearance
 import "WidgetView.js" as View
 import "AccountProviders.js" as Providers
 
@@ -129,9 +130,15 @@ BarWidget {
             height: width
             readonly property bool still: Theme.motion.scale === 0
             readonly property real extent: mask.painted[3] - mask.painted[1]
+            readonly property real level: Appearance.voiceResponse(root.meter.level, root.meter.drive)
             readonly property bool active: fill > 0 || brightness > 0 || bandStrength > 0 || beat.running || baseChange.running
-            property real fill: root.meter.drive === "capture" ? (still ? 2 / 3 : root.meter.level) : 0
-            property real brightness: root.meter.drive === "playback" ? (still ? 2 / 3 : root.meter.level) : 0
+            property real fill: {
+                if (root.meter.drive !== "capture") return 0;
+                if (!still) return level;
+                // Keep the still pose for speech so the room does not flash it on.
+                return root.meter.level >= View.NORMAL_VOICE_FLOOR ? 2 / 3 : 0;
+            }
+            property real brightness: root.meter.drive === "playback" ? (still ? 2 / 3 : level) : 0
             property real bandStrength: root.meter.band === undefined ? 0 : 1
             property color base: item.tone
             Behavior on base {

@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import "Appearance.js" as Appearance
 
 // Jarvis's orb, drawn in the style its bubble hands it: one look per
 // Session phase from the plugin's own table (Appearance.js `state`), in
@@ -45,8 +46,8 @@ Item {
     readonly property var host: QsWindow.window
     // The driving level through the input curve, the microphone's after
     // the look's input gain.
-    readonly property real target: response(tone.drive === "capture" ? capture * look.orb.inputGain
-        : tone.drive === "playback" ? playback : 0)
+    readonly property real target: Appearance.voiceResponse(
+        tone.drive === "capture" ? capture : tone.drive === "playback" ? playback : 0, tone.drive, look.orb)
     // Whether the clocks move.
     readonly property bool moving: root.active && root.visible && root.look.motion.scale > 0
                                    && root.host !== null && root.host.visible
@@ -69,14 +70,6 @@ Item {
     readonly property real flowTurn: 10 * latticePeriod
     readonly property real twinkleTurn: 2 * Math.PI
     readonly property real swirlTurn: 20 * 2 * Math.PI
-
-    // The look's input curve, (1 - e^(-k x)) / (1 - e^(-k)): 0 at 0, 1 at 1,
-    // continuous and rising.
-    function response(level) {
-        const x = Math.max(0, Math.min(1, level));
-        const k = look.orb.response;
-        return (1 - Math.exp(-k * x)) / (1 - Math.exp(-k));
-    }
 
     implicitWidth: look.orb.size
     implicitHeight: look.orb.size

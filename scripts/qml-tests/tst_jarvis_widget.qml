@@ -369,18 +369,31 @@ Item {
             const ink = find(widget, n => n.objectName === "jarvis-ink");
             const fill = find(ink, n => n.objectName === "jarvis-fill");
             const bounds = icon().painted;
-            for (const level of [0, 0.25, 1, 0.5, 0]) {
+            // The bar leaves room noise empty and joins the orb at the voice range.
+            for (const [level, response] of [
+                [0, 0], [0.00099, 0], [0.001, 0], [0.00101, 0.00035074010556521964],
+                [0.01, 0.27276178916350663], [0.015, 0.38135857376282767],
+                [0.05, 0.8175744761936438], [0.2, 1], [1, 1], [0, 0]
+            ]) {
                 const values = root.ready({ capture: capture, visibility: { kind: "hidden" } });
                 values.level = { capture: level, playback: 1 };
                 widget.shell = root.shellWith(values);
                 compare(widget.presentationKey, "0:listening");
                 compare(button().stateDot, "success");
                 tryCompare(ink, "base", button().tone);
-                tryCompare(fill, "height", level * (bounds[3] - bounds[1]));
+                tryCompare(fill, "height", response * (bounds[3] - bounds[1]));
                 fuzzyCompare(fill.y + fill.height, bounds[3], 0.001);
-                tryCompare(fill, "visible", level > 0);
+                tryCompare(fill, "visible", response > 0);
             }
             compare(String(fill.gradient.stops[1].color), String(Qt.color(Theme.color.warning)));
+
+            compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
+            const values = root.ready({ capture: capture, visibility: { kind: "hidden" } });
+            for (const [level, still] of [[0.00101, 0], [0.00999, 0], [0.01, 2 / 3], [0.05, 2 / 3], [0, 0]]) {
+                values.level = { capture: level, playback: 1 };
+                widget.shell = root.shellWith(values);
+                compare(ink.fill, still);
+            }
         }
 
         function test_duplex_playback_keeps_the_capture_indicator() {
@@ -389,15 +402,18 @@ Item {
                 playback: { kind: "playing", gen: 1, op: 5, source: 4, interruptible: true,
                     admission: { kind: "started" }, deadline: null } });
             const ink = find(widget, n => n.objectName === "jarvis-ink");
-            for (const level of [0.8, 0.3, 0]) {
+            for (const [level, response] of [
+                [0, 0], [0.01, 0.03110299330564522], [0.015, 0.04630806075362391],
+                [0.05, 0.14659032616582773], [0.2, 0.47482869248157733], [1, 1], [0, 0]
+            ]) {
                 values.level = { capture: 0.5, playback: level };
                 widget.shell = root.shellWith(values);
                 compare(widget.presentationKey, "0:listening");
                 compare(button().stateDot, "success");
                 compare(button().stateDotMotion, "none");
                 compare(widget.meter.key, "speaking");
-                compare(ink.fill, 0);
-                tryCompare(ink, "brightness", level);
+                tryCompare(ink, "fill", 0);
+                tryCompare(ink, "brightness", response);
                 tryCompare(ink, "base", Qt.color(Theme.color.success));
             }
         }
@@ -453,13 +469,27 @@ Item {
                 wait(ms);
                 return frames.count;
             }
-            let quiet = false;
-            for (let attempt = 0; attempt < 6 && !quiet; attempt++)
-                quiet = swapsDuring(300) === 0;
-            verify(quiet, "the window must settle before the idle reading");
+            function settle() {
+                for (let attempt = 0; attempt < 6; attempt++)
+                    if (swapsDuring(300) === 0) return;
+                fail("the window must settle before the idle reading");
+            }
+            settle();
             compare(swapsDuring(1000), 0, "the resting widget schedules no frames");
-            subject.shell = root.shellWith(root.ready({ capture: { kind: "open", gen: 1, op: 2, mode: "conversation" } }));
+            const listening = root.ready({ capture: { kind: "open", gen: 1, op: 2, mode: "conversation" } });
+            subject.shell = root.shellWith(listening);
             tryVerify(() => frames.count > 0, 1000, "a changed state draws");
+            settle();
+            for (const level of [0.0005, 0.00099, 0.001, 0]) {
+                frames.clear();
+                listening.level = { capture: level, playback: 0 };
+                subject.shell = root.shellWith(listening);
+                compare(subject.meter.key, "listening");
+                compare(ink.active, false);
+                // Record swaps across the quiet input update.
+                wait(300);
+                compare(frames.count, 0, "quiet microphone input schedules no frames");
+            }
 
             // The same observer and interval must reject a repeating
             // drawing, beyond the first frame of the state change.

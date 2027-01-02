@@ -46,6 +46,15 @@ function gain(value) { return number(value, 0, 4); }
 function choice(value, options) { return { type: "choice", value: value, options: options }; }
 function easing(value) { return { type: "easing", value: value }; }
 
+// The bar uses the orb's default tuning. The orb itself uses its resolved look.
+function voiceResponse(level, drive, orb) {
+    if (!Number.isFinite(level)) return 0;
+    const inputGain = orb === undefined ? TOKENS.orb.inputGain.value : orb.inputGain;
+    const k = orb === undefined ? TOKENS.orb.response.value : orb.response;
+    const x = Math.max(0, Math.min(1, drive === "capture" ? level * inputGain : level));
+    return (1 - Math.exp(-k * x)) / (1 - Math.exp(-k));
+}
+
 // The reference palette: the owner's orb (tmp/vgs-2210 ref-colour.png).
 var REFERENCE = { top: "#478cfa", upper: "#8052eb", lower: "#f24285", bottom: "#ff6b29", core: "#125c80", hot: "#ffd18c" };
 
