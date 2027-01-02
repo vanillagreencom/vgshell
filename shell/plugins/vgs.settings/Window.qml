@@ -145,7 +145,7 @@ FocusScope {
         cancelLeave();
         askedFrom = null;
         showList();
-        notice = gone + " is no longer listed.";
+        notice = gone + " is no longer listed. Choose another plugin from the list.";
     }
 
     // Run `then`, which leaves the shown plugin page: now when the page
@@ -289,7 +289,7 @@ FocusScope {
             if (payload.plugin === undefined) showList(Qt.OtherFocusReason);
             else if (rowOf(payload.plugin) === null) {
                 showList(Qt.OtherFocusReason);
-                notice = "No plugin named " + payload.plugin + " is available.";
+                notice = "No plugin named " + payload.plugin + " is available. Choose a plugin from the list.";
                 result = "unknown: " + payload.plugin;
             } else {
                 const target = settingPage(payload.plugin, payload.tab ?? "");

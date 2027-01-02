@@ -45,6 +45,20 @@ function verify(logic) {
     const unavailable = logic.unattendedRestartState({ state: "unknown", reason: "" }).unattendedRestart;
     assert.equal(unavailable.tone, "info");
     assert.equal(unavailable.available, false);
+    const interrupted = logic.unattendedRestartState({ state: "unknown", reason: "reconcile" }).unattendedRestart;
+    assert.equal(interrupted.action, "off");
+    assert.match(interrupted.text, /unfinished/);
+    assert.match(interrupted.hint, /may still start without passwords.*Turn off/);
+    const leftover = logic.unattendedRestartState({ state: "ready", reason: "leftover" }).unattendedRestart;
+    assert.equal(leftover.action, "off");
+    assert.match(leftover.hint, /disk key.*Turn off/);
+    for (const [reason, cause] of [["journal-unreadable", /record/], ["root-unreadable", /system disk/], ["boot-setup-unverified", /startup setup/]]) {
+        const row = logic.unattendedRestartState({ state: "unknown", reason }).unattendedRestart;
+        assert.equal(row.available, false);
+        assert.match(row.text, cause);
+        assert.match(row.hint, /administrator.*check/);
+    }
+    assert.match(unavailable.hint, /Open Settings again/);
 
     // Accounts: uids 1000 to 59999 with a login shell, in getent's order.
     const PASSWD = [

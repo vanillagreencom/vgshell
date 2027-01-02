@@ -132,8 +132,9 @@ function namesText(names) {
 // command line (D061).
 var FAILURE_VERBS = { install: "Installing", update: "Updating" };
 function failureText(failure) {
-    return FAILURE_VERBS[failure.action] + " " + namesText(failure.packages) + " did not finish"
-        + (failure.lines.length === 0 ? ", and VGS could not read what the package manager printed" : "");
+    const step = FAILURE_VERBS[failure.action] + " " + namesText(failure.packages);
+    if (failure.run === null) return step + " could not start. VGS could not open the setup window.";
+    return step + " did not finish" + (failure.lines.length === 0 ? ". VGS could not tell why." : "");
 }
 // Whether FAILURE, a failed install or null, held requirement ROW: a
 // missing or outdated one whose package for FAILURE's manager is among its

@@ -583,7 +583,7 @@ lock_busctl unreadable
 set_setting lockBeforeSleep null
 expect_poll "unknown preparation still holds the hook" 1 lock_sleep_count 'unconfirmed '
 status_hinted() { ipc smoke statusValues vgs.lock | py_reply 'import json,sys; v=json.load(sys.stdin).get(sys.argv[1]); print(json.dumps(v if v is None else [v["tone"], v["text"], v.get("hint")]))' "$1"; }
-expect_poll "the unconfirmed hook is published apart from a working one" '["info", "The screen locks before sleep", "Temporary unlock waits until VGS knows if the computer goes to sleep."]' status_hinted sleep
+expect_poll "the unconfirmed hook is published apart from a working one" '["info", "VGS could not read the sleep state", "Temporary unlock waits while VGS checks again. Before sleep, use the lock key and check the lock screen."]' status_hinted sleep
 expect "unknown preparation cannot establish readiness" false lock_service sleepReady
 expect "unknown preparation emitted no ready" "$lock_ready_before" lock_sleep_count 'ready '
 expect "unknown preparation refuses temporary access" 'refused: delegate-unlock=sleep' lock_delegate '{"seconds":60}'
@@ -634,7 +634,7 @@ if [[ $got == unlocked\ samples=* ]]; then ok "control: the sampler reads the un
 expect "takeover: the core ended the lock the other client's unlock released" '[false, false, true]' core_lock
 expect "takeover: the session is unlocked" unlocked session_lock
 expect_poll "takeover: the plugin counted the end" '[1, false, false]' lock_status refusals locked secure
-expect "takeover: the lock status warns of it" '["warning", "The last lock did not hold. Another lock screen may be running."]' status_value lock
+expect "takeover: the lock status warns of it" '["warning", "The last lock did not hold.", "Use the lock key again and check the lock screen"]' status_hinted lock
 expect "takeover: vgshell lock locks again" "ok exit=0" vgshell_lock
 expect_poll "takeover: the core holds the confirmed lock again" '[true, true, true]' core_lock
 expect "takeover: the lock status is ready again" '["ok", "Ready"]' status_value lock
@@ -658,10 +658,10 @@ expect_poll "timeout: the hook read the short delay" "ready budget_ms=1" tail -n
 : >"$sleep_trigger"
 expect_poll "timeout: the hook let the sleep go on its budget" "released reason=timeout" bash -c 'grep -x "released reason=timeout" -- "$1" || :' _ "$sleep_log"
 expect_poll "timeout: the sleep still locked the session" locked session_lock
-expect_poll "timeout: the last sleep is published as unconfirmed" '["danger", "The computer slept before the lock was sure"]' status_value lastSleep
+expect_poll "timeout: the last sleep is published as unconfirmed" '["danger", "VGS ran out of time to confirm the lock.", "Before sleep, use the lock key and check the lock screen"]' status_hinted lastSleep
 expect "timeout: no notification shows over the lock screen" quiet lock_no_card_for
 release "the timed-out sleep lock"
-expect_poll "timeout: the user is told once back at the desktop" '[["The screen was not locked before sleep", "danger", 2, "lock-open"]]' lock_cards
+expect_poll "timeout: the user is told once back at the desktop" '[["VGS could not confirm the lock before sleep", "danger", 2, "lock-open"]]' lock_cards
 notes_off "lock timeout"
 lock_busctl 'b false'
 retake_hook "logind's default delay"
@@ -677,7 +677,7 @@ printf '#!/nonexistent/interpreter\n' >"$lock_shim_keep/inhibit-broken"
 chmod 755 "$lock_shim_keep/inhibit-broken"
 mv -T -- "$lock_shim_keep/inhibit-broken" "$shim/systemd-inhibit"
 set_setting lockBeforeSleep null
-expect_poll "a hook that cannot start is published as such" '["warning", "VGS cannot lock before sleep. Lock the screen yourself first."]' status_value sleep
+expect_poll "a hook that cannot start is published as such" '["warning", "VGS could not start the sleep check.", "Lock the screen yourself before sleep and check the lock screen"]' status_hinted sleep
 mv -T -- "$lock_shim_keep/systemd-inhibit.good" "$shim/systemd-inhibit"
 set_setting lockBeforeSleep false
 expect_poll "the setting off again" info sleep_status

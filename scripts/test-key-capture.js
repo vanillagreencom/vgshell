@@ -159,8 +159,8 @@ function suite(ctx, check) {
         ["a plugin with no name by its id", [keys], false, "read", "Also used by acme.keys (open)."],
         ["the user's binds after every plugin", [keys, launcher], true, "read", "Also used by acme.keys (open), Launcher (toggle), your other shortcuts."],
         ["the user's binds alone", [], true, "read", "Also used by your other shortcuts."],
-        ["a failed read with nobody else", [], false, "failed", "VGS could not check your other shortcuts."],
-        ["a failed read beside a plugin", [launcher], false, "failed", "Also used by Launcher (toggle) (VGS could not check other shortcuts)."],
+        ["a failed read with nobody else", [], false, "failed", "VGS could not check your other shortcuts. Check your Hyprland configuration before assigning this key."],
+        ["a failed read beside a plugin", [launcher], false, "failed", "Also used by Launcher (toggle). VGS could not check your other shortcuts. Check your Hyprland configuration before assigning this key."],
         ["the user's bind by its file and line", [], true, "read", "Also used by your Hyprland config at ~/.config/hypr/binds.lua line 12.", binds.slice(0, 1)],
         ["each of the user's binds after every plugin", [launcher], true, "read", "Also used by Launcher (toggle), your Hyprland config at ~/.config/hypr/binds.lua line 12 and ~/.config/hypr/hyprland.lua line 3.", binds],
         ["no recorded line names the user's other shortcuts", [], true, "read", "Also used by your other shortcuts.", []]

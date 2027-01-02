@@ -1001,6 +1001,7 @@ for request in apply:unknown:status-unavailable undo:unknown:status-unavailable 
   check "$verb on $reading uses fresh sudo and no mode" test "$(sudo_calls)" == "$(session "-- $(p python3) -I $unattended_lib $verb $uid")"
   if [[ $request == apply:unknown:status-unavailable ]]; then
     check "a committed enrollment reports unavailable status separately" out_has "ok system=unattended-restart state=unknown reason=status-unavailable enrollment=committed"
+    check "an unavailable reading offers a fresh check" out_has "Start without passwords is on. VGS could not read the status for Settings. Open Settings again to check."
   fi
 done
 rm -f -- "$root/restart-reading"
@@ -1120,6 +1121,44 @@ def refusal_lines(error):
     with contextlib.redirect_stderr(diagnostics):
         owner.report_refusal(error)
     return diagnostics.getvalue().splitlines()
+
+def check_repair_messages():
+    original_load = owner.load
+    try:
+        owner.load = lambda: None
+        cases = {
+            "enrollment-commit-unverified": "could not verify that the new disk key was saved",
+            "enrollment-ownership-uncertain": "cannot tell which disk key belongs to VGS",
+            "enrollment-revocation-unverified": "could not verify that the disk key was removed",
+            "incomplete-operation": "could not finish the disk key change",
+            "journal-invalid": "record of the disk key change is invalid",
+            "luks-header-changed": "disk encryption settings changed during the check",
+            "unmarked-key token=3 slot=8": "disk key has no VGS mark",
+        }
+        for reason, expected in cases.items():
+            lines = refusal_lines(owner.Refusal(reason))
+            assert len(lines) == 2 and expected in lines[0], lines
+            assert "before restarting" in lines[0] and "disk password" in lines[0], lines
+            assert "still works" not in lines[0] and "slot=" not in lines[0], lines
+            assert lines[-1] == f"{owner.TAG}: refused: {reason}"
+        for phase in ("arming", "armed", "enrolling", "disarming", "unreadable"):
+            def read_record():
+                if phase == "unreadable":
+                    raise OSError()
+                return {"phase": phase}
+            owner.load = read_record
+            lines = refusal_lines(owner.Refusal("root-required"))
+            if phase in {"arming", "armed"}:
+                assert len(lines) == 2, lines
+            else:
+                assert len(lines) == 3 and "before restarting" in lines[1], lines
+                assert ("could not read" if phase == "unreadable" else "unfinished") in lines[1], lines
+                assert "still works" not in lines[1], lines
+            assert lines[-1] == f"{owner.TAG}: refused: root-required"
+    finally:
+        owner.load = original_load
+
+check_repair_messages()
 
 def exercise(case, root):
     device = prepare(root)
@@ -1356,7 +1395,9 @@ def exercise(case, root):
         with contextlib.redirect_stderr(diagnostics):
             owner.report_refusal(error)
         if case in {"failed-wipe", "changed-recovery"}:
-            assert owner.REPAIR_TEXT in diagnostics.getvalue()
+            assert "before restarting" in diagnostics.getvalue()
+            assert ("could not verify that the disk key was removed" if case == "changed-recovery"
+                    else "unfinished attempt at removing a disk key") in diagnostics.getvalue()
             assert owner.load()["phase"] == "disarming"
             assert not owner.READING.exists() and owner.status("", uid) == "unknown reconcile"
             owner.CONSUMED.rmdir()
@@ -1368,7 +1409,7 @@ def exercise(case, root):
             assert "wipe" not in events and disk == before
             if case in {"bad-password", "bad-password-disarming"}:
                 assert str(error) == "recovery-check-failed"
-                assert (owner.REPAIR_TEXT in diagnostics.getvalue()) == (case == "bad-password-disarming")
+                assert ("unfinished attempt at removing a disk key" in diagnostics.getvalue()) == (case == "bad-password-disarming")
                 assert owner.load() == rec and events[-1] == "recovery"
             if case == "unmarked":
                 assert str(error) == "unmarked-key token=3 slot=8"
@@ -3378,7 +3419,7 @@ check "the foreign-blind mutant overwrites the foreign rule" cmp -s -- "$rule_sr
 control symlink-blind 'no_symlink() { [[ ! -L $1 ]] ||' 'no_symlink() { true ||'
 printf 'elsewhere\n' >"$tmp/elsewhere"; ln -s "$tmp/elsewhere" "$rule"
 run "the symlink-blind mutant reaches the foreign check" 1 "vgs-system: refused: destination=foreign path=$rule" apply apple-displays
-control unattended-apply "VGS_TUI_UNATTENDED='' vgs_tui_confirm \"Run these commands as root?\"" 'vgs_tui_confirm "Run these commands as root?"'
+control unattended-apply "VGS_TUI_UNATTENDED='' vgs_tui_confirm \"Run these commands as administrator?\"" 'vgs_tui_confirm "Run these commands as administrator?"'
 tty_env=(VGS_TUI_UNATTENDED=1); printf '1\n' >"$tmp/gum-answer"
 run_tty "the unattended mutant applies unasked" 0 apply apple-displays
 check "the unattended mutant asks nothing" test ! -e "$tmp/gum.log"

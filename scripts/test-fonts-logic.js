@@ -10,6 +10,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
+const vm = require("node:vm");
 const { load } = require("../bin/lib/qml-library.js");
 
 const repo = path.join(__dirname, "..");
@@ -70,6 +71,26 @@ function verify(logic) {
 }
 
 verify(load(logicFile));
+
+function verifyFontRetry() {
+    const pane = fs.readFileSync(path.join(path.dirname(logicFile), "Pane.qml"), "utf8");
+    const system = fs.readFileSync(path.join(repo, "shell/plugins/vgs.system/Window.qml"), "utf8");
+    const message = pane.match(/visible: root\.fonts\.state === "failed"[\s\S]*?text: "([^"]+)"/)[1];
+    assert.match(message, /could not read.*another section.*return to Fonts.*try again/);
+    assert.match(pane, /command: \["fc-list".*\n\s*running: true/);
+    const shown = [];
+    const world = {
+        paneId: "vgs.fonts", Qt: { TabFocusReason: 0 }, detail: { forceActiveFocus() {} },
+        show(id) { shown.push(id); world.paneId = id; return "ok"; }
+    };
+    vm.runInNewContext(system.match(/    function enterPane\([^]*?\n    \}/)[0], world);
+    world.enterPane("vgs.fonts");
+    same(shown, [], "selecting the mounted pane only focuses it");
+    world.enterPane("vgs.windows");
+    world.enterPane("vgs.fonts");
+    same(shown, ["vgs.windows", "vgs.fonts"], "returning to Fonts mounts it again");
+}
+verifyFontRetry();
 
 const CONTROLS = [
     ["a style-name entry is dropped", `return first[family] === true || other[family] !== true;`, `return true;`],

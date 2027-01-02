@@ -7,7 +7,7 @@ var QUICK_EXIT_LIMIT = 3;
 var CONVERT_LIMIT_MS = 20000;
 
 var ART_PROBLEMS = {
-    image: "VGS could not read the picture",
+    image: "VGS could not use the picture",
     file: "VGS could not read the file",
     type: "Choose a PNG or SVG picture, or a text file",
     slow: "This picture takes too long to convert. Choose a simpler one",
@@ -225,7 +225,11 @@ function artResult(inUse, next, problem) {
 
 function artStatus(problem) {
     if (problem === "") return null;
-    return { tone: "warning", text: ART_PROBLEMS[problem] || ART_PROBLEMS.file };
+    const text = ART_PROBLEMS[problem] || ART_PROBLEMS.file;
+    if (text !== ART_PROBLEMS.image && text !== ART_PROBLEMS.file) return { tone: "warning", text: text };
+    const step = problem === "image" ? "Choose another PNG or SVG under Picture or text."
+        : "Check the path under Picture or text or choose another text file.";
+    return { tone: "warning", text: text, hint: step + " VGS keeps the previous art if it can still read it, or shows its logo." };
 }
 
 function textArtProblem(text) {

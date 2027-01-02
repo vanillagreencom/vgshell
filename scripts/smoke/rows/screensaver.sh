@@ -339,7 +339,7 @@ expect "screensaver stops by IPC after text art" ok ipc vgs.screensaver invoke s
 expect_poll "cover is gone after text art stop" 0 layer_count vgs:cover
 set_screensaver "$(art_patch "$sandbox/screensaver-missing.png")"
 expect "reload config for a missing art image" ok ipc shell reloadConfig
-expect_poll "a missing art image shows the art problem" "VGS could not read the picture" art_status
+expect_poll "a missing art image shows the art problem" "VGS could not use the picture" art_status
 expect "a failed image keeps the text art in use" "$text_art" art_in_use
 : >"$ss_log"
 expect "starts after failed image art" ok ipc vgs.screensaver invoke start ''
@@ -361,7 +361,7 @@ printf '#!/usr/bin/env bash\nexit 1\n' >"$shim/magick"
 chmod 755 "$shim/magick"
 set_screensaver "$(art_patch "$fixture")"
 expect "reload config for a failing image conversion" ok ipc shell reloadConfig
-expect_poll "a failed image conversion shows the art problem" "VGS could not read the picture" art_status
+expect_poll "a failed image conversion shows the art problem" "VGS could not use the picture" art_status
 ss_remove_magick
 rescan "rescan after a failed conversion answers ok"
 expect_poll "a failed conversion retries after a rescan" absent art_status

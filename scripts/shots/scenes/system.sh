@@ -177,7 +177,7 @@ EOF
       park_pointer
       take "system-$1-sound"
       expect "disabling vgs.sound while its section is shown is allowed" ok ipc shell setPluginEnabled vgs.sound false
-      expect_poll "the window names the Sound section that left" '"Sound is no longer enabled."' ipc smoke readInstance window vgs.system notice
+      expect_poll "the window names the Sound section that left" '"Sound is no longer enabled. Choose another page or check Plugins."' ipc smoke readInstance window vgs.system notice
       park_pointer
       take "system-$1-sound-disabled"
       expect "the System window hides after the Sound shot" ok ipc shell hide window vgs.system

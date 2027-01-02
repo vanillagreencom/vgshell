@@ -113,6 +113,40 @@ assert.equal(logic.airplayLine("unavailable"), "unavailable");
 // A problem word with no message of its own leaves the menu silent.
 assert.equal(logic.toolNames(["uxplay"]), "UxPlay");
 assert.equal(logic.toolNames(["python3", "avahi-browse"]), "Python and Avahi");
+const mirrorRoot = path.join(__dirname, "../shell/plugins/vgs.screen-mirroring");
+const serviceSource = fs.readFileSync(path.join(mirrorRoot, "Service.qml"), "utf8");
+const bodySource = fs.readFileSync(path.join(mirrorRoot, "MirrorBody.qml"), "utf8");
+const serviceView = { Logic: logic };
+vm.runInNewContext(serviceSource.match(/    function setup\([^]*?\n    \}/)[0], serviceView);
+const discoveryRows = [
+    ["denied", "unit-masked", /Avahi.*blocked.*administrator/i],
+    ["unknown", "systemctl-failed", /could not check.*Avahi.*Settings/i],
+    ["unknown", "load-state", /could not check.*Avahi.*Settings/i],
+    ["unknown", "systemctl-missing", /systemctl.*administrator/i]
+];
+for (const [state, reason, message] of discoveryRows) {
+    const value = serviceView.setup({ state, reason }, true);
+    assert.equal(value.available, false);
+    assert.equal(value.action, undefined);
+    assert.match(value.hint, message, reason);
+    assert.doesNotMatch(value.hint, /is off/);
+}
+assert.equal(serviceView.setup({ state: "needed", reason: "inactive" }, true).action, true);
+assert.equal(serviceView.setup({ state: "absent", reason: "unit-missing" }, true).action, "tools");
+assert.match(serviceView.setup({ state: "denied", reason: "firewalld-active" }, false).hint, /firewalld.*administrator/i);
+assert.match(serviceView.setup({ state: "denied", reason: "nixos-unsupported" }, false).hint, /NixOS.*administrator/i);
+assert.match(serviceView.setup({ state: "denied", reason: "other-account" }, false).hint, /another account.*owner/i);
+assert.match(bodySource, /visible: root.idle && root.devices.length === 0 && !root.discoveryBlocked/);
+assert.match(bodySource, /visible: root.discoveryBlocked \|\| root.tools.length > 0/);
+assert.match(bodySource, /block === "discovery".*root.discoveryMessage/);
+assert.match(bodySource, /Tooltip \{ text: parent.description \}/);
+for (const [problem, message] of [
+    ["lost", /lost.*reconnect/i], ["locked", /locked.*unlock/i], ["fillLost", /screen changed.*choose/i],
+    ["displays", /added or removed.*choose/i], ["picker", /Capture stopped.*turn on Capture/i],
+    ["receiverStopped", /stopped on the TV.*start again/i], ["encoder", /cannot encode.*HDMI/i],
+    ["discovery", /could not find TVs.*network.*reopen/i], ["unavailable", /could not start AirPlay.*why.*try again/i],
+    ["failed", /stopped.*why.*try again/i], ["busy", /busy.*wait/i]
+]) assert.match(logic.message({ problem, name: "TV", extending: false }), message, problem);
 const ends = ["displays", "failed", "lost", "locked", "bar", "receiverStopped", "timeout", "unreachable",
     "refused", "encoder", "missing", "busy"];
 for (const extending of [false, true]) {

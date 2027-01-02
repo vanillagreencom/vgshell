@@ -50,6 +50,8 @@ const ROWS = [
 // VALUE with its hint read as whether it carries one.
 const shape = value => value.hint === undefined ? value : Object.assign({}, value, { hint: typeof value.hint === "string" && value.hint !== "" });
 function verify(logic) {
+    assert.match(logic.browserTheming("", 1).hint, /Open Settings again/);
+    assert.match(logic.browserTheming('{"setups":[]}', 0).hint, /Check for an update/);
     for (const [label, text, code, want] of ROWS) same(shape(logic.browserTheming(text, code)), want, label);
 }
 
@@ -58,7 +60,7 @@ verify(load(file));
 const WIRING_ROWS = [
     ...["no Oh My Posh init line", "dynamic Oh My Posh init form", "complex Oh My Posh init form"].map(reason => [
         "a disconnected prompt names its cause", wiringReport([{ name: "oh-my-posh", app: "Oh My Posh", file: "/home/alice/.bashrc", line: null, state: "not-wired", reason }]), 0,
-        [{ label: "Oh My Posh", value: "absent", hint: "~/.bashrc: VGS did not change this file: " + reason }]
+        [{ label: "Oh My Posh", value: "absent", hint: "~/.bashrc: VGS did not change this file: " + reason + ". Check the file and apply the theme again." }]
     ]),
     ...[undefined, null, "", 1].map(reason => ["a disconnected row needs a reason", wiringReport([
         { name: "oh-my-posh", app: "Oh My Posh", file: "/home/alice/.bashrc", line: null, state: "not-wired", reason }
@@ -73,7 +75,7 @@ const WIRING_ROWS = [
     ["an unreadable row is unavailable", wiringReport([
         { name: "foot", app: "foot", file: "/home/alice/.config/foot/foot.ini", line: null, state: "unreadable" }
     ]), 0, [
-        { label: "foot", value: "unavailable", hint: "~/.config/foot/foot.ini" }
+        { label: "foot", value: "unavailable", hint: "~/.config/foot/foot.ini: VGS could not read the file. Check its permissions and apply the theme again." }
     ]],
     ["a failed report publishes nothing", wiringReport([]), 1, null],
     ["an unparseable report publishes nothing", "setup=chromium\n", 0, null]

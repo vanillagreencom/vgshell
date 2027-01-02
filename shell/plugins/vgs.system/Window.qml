@@ -76,7 +76,7 @@ FocusScope {
         paneName = "";
         paneDisposer = null;
         const reply = panes.length > 0 ? show(panes[0].id, "{}") : "ok";
-        if (left !== "" && reply === "ok") notice = left + " is no longer enabled.";
+        if (left !== "" && reply === "ok") notice = left + " is no longer enabled. Choose another page or check Plugins.";
     }
 
     function open(payloadJson) {
@@ -96,7 +96,7 @@ FocusScope {
         delete rest.pane;
         if (rowOf(payload.pane) === null) {
             showLast();
-            notice = "That page is not available.";
+            notice = "That page is not among the enabled pages. Choose one in the sidebar or check Plugins.";
             console.warn("system: no section " + payload.pane);
             return;
         }
@@ -122,7 +122,7 @@ FocusScope {
         const target = rowOf(id);
         const result = shell.panes.mount(id, mountBox, payloadJson);
         if (typeof result !== "function") {
-            notice = "Could not open " + (target === null ? id : target.name) + ".";
+            notice = "Could not open " + (target === null ? "that page" : target.name) + ". " + mountProblem(result);
             console.warn("system: mount " + id + " " + result);
             return result;
         }
@@ -133,6 +133,20 @@ FocusScope {
         Memory.remember(id);
         sidebar.select(id);
         return "ok";
+    }
+
+    function mountProblem(reply) {
+        if (reply.startsWith("unknown: ")) return "The page is no longer listed. Choose another in the sidebar.";
+        if (reply === "refused: scan=pending") return "VGS is scanning for plugins. Try again shortly.";
+        if (reply === "refused: config=pending") return "VGS is loading settings. Try again shortly.";
+        if (reply === "refused: config=unreadable") return "VGS could not read its default settings. Check the installation and restart VGS.";
+        if (reply === "refused: config=newer") return "The default settings need a newer version of VGS. Update VGS and try again.";
+        if (/^refused: config=(?:malformed|unparseable)$/.test(reply)) return "The default settings have an error. Reinstall VGS and try again.";
+        if (reply === "refused: panes=host-missing") return "VGS is missing the part that opens pages. Restart VGS and try again.";
+        if (reply === "refused: pane-container=missing") return "The space for this page is missing. Close System Settings and try again.";
+        if (reply === "refused: pane-container=create-failed") return "VGS could not create the page. Close System Settings and try again.";
+        if (/^refused: (?:disabled=|capability=|hyprland\.monitors=|restart=owed$)/.test(reply)) return Reply.line(reply);
+        return "VGS could not tell why. Close System Settings and try again.";
     }
 
     // Enter section `id`: mount it unless it is shown, then give it the
@@ -157,10 +171,18 @@ FocusScope {
         if (target === null) return "unknown: " + id;
         const reply = shell.panes.setPlaced(id, !target.placed);
         if (reply !== "ok") {
-            notice = "Could not change " + target.name + " in the bar.";
+            notice = "Could not change " + target.name + " in the bar. " + placementProblem(reply);
             console.warn("system: setPlaced " + id + " " + reply);
         }
         return reply;
+    }
+
+    function placementProblem(reply) {
+        if (reply.startsWith("unknown: ")) return "The page is no longer listed. Choose another in the sidebar.";
+        if (Reply.settingsFileRefusal(reply)) return Reply.line(reply) + " Check shell.json and try again.";
+        if (/^refused: placed=\S+ reason=no-bar-widget$/.test(reply)) return Reply.line(reply) + " Choose a page with a bar item.";
+        if (/^refused: (?:user-config=|placed=\S+ reason=disabled$)/.test(reply)) return Reply.line(reply);
+        return "VGS could not tell why. Try again.";
     }
 
     // Open the Plugins window, the plugin manager, through the shell's
@@ -169,7 +191,8 @@ FocusScope {
     function openSettings() {
         const reply = shell.run.detached(["vgshell", "ipc", "call", "shell", "summon", "window", "vgs.settings", "{}"]);
         if (reply !== "ok") {
-            notice = "Could not open Plugins.";
+            notice = "Could not open Plugins. " + (reply.startsWith("refused: argv=")
+                ? "VGS rejected the launch command." : "VGS could not tell why.") + " Choose Plugin settings in the launcher.";
             console.warn("system: open Plugins " + reply);
         }
         return reply;

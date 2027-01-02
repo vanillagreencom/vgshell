@@ -73,6 +73,27 @@ function verify(logic, files) {
     const launcherMissing = logic.reasonText("refused: tui=core/theme-add reason=launcher-missing");
     assert.notEqual(launcherMissing, logic.reasonText("missing"), "a missing terminal is not a missing theme");
     assert.notEqual(launcherMissing, logic.reasonText("unexpected: key=value"), "a missing terminal names its repair");
+    assert.match(logic.reasonText("unexpected: key=value"), /could not tell why.*Try again/);
+    assert.match(logic.reasonText("output-unreadable"), /could not read the result.*check/i);
+    assert.match(logic.listProblem("output-unreadable"), /result.*reopen/i);
+    assert.match(logic.listProblem("start-failed"), /start.*reopen/i);
+    assert.match(logic.listProblem("unreadable"), /read.*reopen/i);
+    assert.match(logic.appProblem("unreadable"), /app.*settings.*apply/i);
+    assert.match(logic.appProblem("placeholder"), /template.*update/i);
+    assert.match(logic.appProblem("reload-timeout"), /too long.*reopen/i);
+    assert.match(logic.appProblem("reload-refused"), /refused.*reopen/i);
+    assert.match(logic.appProblem("reload-failed"), /reload.*reopen/i);
+    assert.match(logic.appProblem("smoke-reason"), /could not tell why.*apply/i);
+    assert.match(logic.wallpaperProblem("no-image"), /no images.*wallpaper/i);
+    assert.match(logic.wallpaperProblem("oversize"), /too large.*wallpaper/i);
+    assert.match(logic.wallpaperProblem("no-backgrounds"), /no wallpapers.*choose/i);
+    assert.match(logic.wallpaperProblem("not-applied"), /apply a theme.*try again/i);
+    assert.match(logic.wallpaperProblem("malformed-screen"), /screen.*choose/i);
+    assert.match(logic.wallpaperProblem("unreadable"), /wallpaper.*try again/i);
+    assert.match(logic.wallpaperProblem("unknown"), /could not tell why.*wallpaper/i);
+    assert.match(logic.problem("install", "nord", { state: "failed", reason: "exists" }, []), /already exists.*choose/i);
+    assert.match(logic.problem("apply", "nord", { state: "partial", reason: null }, []), /Themes panel.*apply.*again/i);
+    assert.match(logic.applyNotice("nord", { state: "partial", reason: null }, []).message, /Themes panel.*apply.*again/i);
 
     // Views and payloads.
     same(logic.VIEWS.map(v => [v.name, v.label, v.source]), [["themes", "Themes", "ThemeView.qml"], ["wallpapers", "Wallpapers", "WallpaperView.qml"]]);
@@ -245,22 +266,22 @@ function verify(logic, files) {
     for (const [state, want] of [["applied", true], ["unchanged", true], ["partial", true], ["failed", false]])
         assert.equal(logic.applied({ state }), want, "applied " + state);
     assert.equal(logic.problem("install", "nord", { state: "ok", reason: null }, []), "");
-    assert.equal(logic.problem("install", "nord", { state: "failed", reason: "exists" }, []), "Could not install Nord. That did not work. Try again or choose another theme.");
+    assert.equal(logic.problem("install", "nord", { state: "failed", reason: "exists" }, []), "Could not install Nord. A theme folder already exists. Choose another theme.");
     assert.equal(logic.problem("apply", "nord", { state: "applied", reason: null }, []), "");
     assert.equal(logic.problem("apply", "nord", { state: "unchanged", reason: null }, []), "");
-    assert.equal(logic.problem("apply", "nord", { state: "partial", reason: null }, []), "Nord is on, but some apps did not change. The Themes panel says which.");
+    assert.equal(logic.problem("apply", "nord", { state: "partial", reason: null }, []), "Nord is on, but some apps did not change. The Themes panel lists them. Check their settings and apply the theme again.");
     assert.equal(logic.problem("apply", "nord", { state: "failed", reason: "busy" }, []), "Could not apply Nord. VGS is still changing a theme. Wait until it is finished.");
     assert.equal(logic.problem("download", "nord", { state: "ok", reason: null }, []), "");
     assert.equal(logic.problem("download", "nord", { state: "failed", reason: "sha256" }, []), "Could not download wallpapers for Nord. The downloaded file is not the one VGS expected. Try the download again.");
     assert.equal(logic.problem("update", "nord", { state: "ok", reason: null }, []), "");
-    assert.equal(logic.problem("update", "nord", { state: "failed", reason: "changed" }, []), "Could not update wallpapers for Nord. That did not work. Try again or choose another theme.");
+    assert.equal(logic.problem("update", "nord", { state: "failed", reason: "changed" }, []), "Could not update wallpapers for Nord. The theme or catalog changed during the download. Reopen Wallpapers and try again.");
     assert.equal(logic.problem("set", "a.jpg", { state: "ok", reason: null }, []), "");
-    assert.equal(logic.problem("set", "a.jpg", { state: "failed", reason: "outside" }, []), "Could not set a.jpg. VGS cannot use this theme. Choose another one.");
+    assert.equal(logic.problem("set", "a.jpg", { state: "failed", reason: "outside" }, []), "Could not set a.jpg. This image is outside the available wallpaper folders. Choose another wallpaper.");
     assert.throws(() => logic.problem("remove", "nord", { state: "ok" }, []), /step="remove"/);
     // The service's notice for an answer the closed browser handed over.
     assert.equal(logic.applyNotice("nord", { state: "applied", reason: null }, []), null);
     assert.equal(logic.applyNotice("nord", { state: "unchanged", reason: null }, []), null);
-    same(logic.applyNotice("nord", { state: "partial", reason: null }, []), { title: "Some apps did not take Nord", message: "The Themes panel lists them.", tone: "warning", icon: "palette" });
+    same(logic.applyNotice("nord", { state: "partial", reason: null }, []), { title: "Some apps did not take Nord", message: "The Themes panel lists them. Check their settings and apply the theme again.", tone: "warning", icon: "palette" });
     same(logic.applyNotice("nord", { state: "failed", reason: "busy" }, []), { title: "Could not apply Nord", message: "VGS is still changing a theme. Wait until it is finished.", tone: "danger", icon: "palette" });
 
     verifyWallpapers(logic);
@@ -488,7 +509,7 @@ const CONTROLS = [
     ["the displayed theme waits for the answer", "|| job.shown ||", "||"],
     ["only the applied theme's publish closes", "|| published !== job.name) return false;", ") return false;"],
     ["only an apply closes on the publish", "|| job.step !== \"apply\" ||", "||"],
-    ["an applied partial notice warns", 'The Themes panel lists them.", tone: "warning"', 'The Themes panel lists them.", tone: "danger"'],
+    ["an applied partial notice warns", 'The Themes panel lists them. Check their settings and apply the theme again.", tone: "warning"', 'The Themes panel lists them. Check their settings and apply the theme again.", tone: "danger"'],
     ["rail key holds the generation", "return JSON.stringify([generation, key]);", "return JSON.stringify([key]);"],
     ["key holds the preview inputs", "return JSON.stringify([card.name, card.label, card.previewImage, card.palette, card.tokens, card.terminal]);", "return JSON.stringify([card.name, card.label]);"],
     ["swatches read every slot", "var SWATCH_COUNT = 16;", "var SWATCH_COUNT = 8;"],

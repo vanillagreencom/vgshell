@@ -90,13 +90,22 @@ Item {
         if (step === undefined) return null;
         if (step.state === "ready") return { tone: "ok", text: "Ready" };
         if (step.reason === "firewalld-active")
-            return { tone: "info", text: "Unavailable", available: false, hint: "AirPlay is unavailable while firewalld is running" };
+            return { tone: "info", text: "Unavailable", available: false, hint: "AirPlay is unavailable while firewalld is running. Ask your administrator about using AirPlay on this network." };
+        if (!discovery && step.reason === "nixos-unsupported")
+            return { tone: "info", text: "Unavailable", available: false, hint: "NixOS manages the firewall. Ask your administrator to check the NixOS settings for AirPlay." };
+        if (!discovery && step.reason === "other-account")
+            return { tone: "info", text: "Unavailable", available: false, hint: "Another account owns the AirPlay firewall settings. Ask that account’s owner to check them." };
         if (step.state === "needed" || step.state === "nixos")
             return { tone: "warning", text: discovery ? "Off" : "Blocked", action: true };
         if (discovery && step.state === "absent")
-            return { tone: "warning", text: "Not installed", action: "tools" };
+            return { tone: "warning", text: "Not installed", action: "tools", hint: "The Avahi service is missing. Ask your administrator to check the Avahi installation." };
+        if (discovery && step.reason === "unit-masked")
+            return { tone: "info", text: "Unavailable", available: false, hint: "Avahi is blocked. Ask your administrator to check the Avahi service." };
+        if (discovery && step.reason === "systemctl-missing")
+            return { tone: "info", text: "Unavailable", available: false, hint: "VGS needs systemctl to check Avahi. Ask your administrator to check the installation." };
         return { tone: "info", text: "Unavailable", available: false,
-            hint: discovery ? "Check the discovery service on this computer" : "Check the firewall on this computer" };
+            hint: discovery ? "VGS could not check Avahi. Open Settings again to retry the check."
+                : "VGS could not check the firewall. Open Settings again to retry the check." };
     }
 
     onMirrorChanged: publish("mirror", mirror)

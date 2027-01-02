@@ -70,30 +70,61 @@ function hotspotInput(name, password, saved) {
     return hotspotNameValid(name) && /^[\x20-\x7e]{8,63}$/.test(password) ? "configure" : "";
 }
 
+// The saved profile can fail several checks. None identifies its owner.
+var HOTSPOT_PROFILE = "VGS cannot use the saved hotspot profile. It may have an invalid name, incompatible settings or belong to another account. Ask your administrator to check it in NetworkManager.";
+
 // WRITTEN: NetworkManager confirmed this action's new name and password.
 function hotspotFailure(kind, reason, written) {
     const kept = kind === "configure" && written ? " The name and password are saved." : "";
+    const action = kind === "stop" ? "stop" : "start";
+    const check = "Check the hotspot state before trying again.";
     const causes = {
-        "activation-failed": "NetworkManager could not start the hotspot." + kept,
-        "activation-refused": "NetworkManager refused to start the hotspot." + kept,
-        "channel-unavailable": "The Wi-Fi channel cannot host a hotspot while the connection is active.",
-        "device-busy": "The Wi-Fi card is busy. Wait for the connection to settle and try again.",
-        "device-unavailable": "The Wi-Fi card is unavailable for the hotspot.",
-        "foreign-profile": "Another profile is using the hotspot’s identity.",
+        "activation-failed": "NetworkManager could not start the hotspot. VGS could not tell why. Check the Wi-Fi connection and try again.",
+        "activation-refused": "NetworkManager refused to start the hotspot. Check the hotspot settings and try again.",
+        "channel-unavailable": "The Wi-Fi channel cannot host a hotspot while the connection is active. Disconnect Wi-Fi or connect to another network, then try again.",
+        "device-busy": "The Wi-Fi card or another hotspot change is busy. Wait for the connection to settle and try again.",
+        "device-unavailable": "The Wi-Fi card is unavailable for the hotspot. Check that it is connected and try again.",
+        "foreign-profile": HOTSPOT_PROFILE,
         "invalid-input": "Check the hotspot name and password.",
-        "networkmanager-unreadable": "NetworkManager did not answer. Try again.",
-        "no-reply": "NetworkManager did not answer in time. Checking the hotspot again.",
+        "networkmanager-unreadable": "VGS could not read NetworkManager’s reply. " + check,
+        "no-reply": "NetworkManager did not answer in time. VGS is checking the hotspot again. Wait for the result before trying again.",
         "no-saved-profile": "Set the hotspot name and password in Network settings.",
         "no-secrets": "NetworkManager has no saved password for the hotspot. Enter it in Network settings.",
-        "permission-denied": "NetworkManager denied the hotspot change.",
-        "profile-write-failed": "NetworkManager could not save the hotspot.",
+        "permission-denied": "NetworkManager denied the hotspot change. Ask your administrator to check your permissions.",
+        "profile-write-failed": "NetworkManager could not save the hotspot. VGS could not tell why. Check the hotspot settings and try again.",
         "radio-changed": "The Wi-Fi card changed. Try starting the hotspot again.",
         "radio-unreadable": "Network could not read the Wi-Fi card. Try again.",
-        "single-radio-firewall": "This card needs to disconnect from Wi-Fi to start a hotspot. The firewall blocks sharing on this card.",
-        "timeout": (kind === "stop" ? "The hotspot did not stop in time." : "The hotspot did not start in time.") + kept,
-        "unreadable": "The hotspot helper stopped without an answer."
+        "single-radio-firewall": "This card needs to disconnect from Wi-Fi to start a hotspot. The firewall blocks sharing on this card. Use another Wi-Fi card that supports both connections.",
+        "stop-failed": "NetworkManager could not stop the hotspot. Check whether it is still on and try again.",
+        "timeout": "The hotspot did not " + action + " in time. " + check,
+        "unavailable": "VGS could not confirm the hotspot " + action + ". " + check,
+        "unreadable": "VGS could not confirm the hotspot " + action + ". The helper returned no usable answer. " + check
     };
-    return causes[reason] || (kind === "stop" ? "The hotspot could not stop." : "The hotspot could not start.");
+    const failure = Object.prototype.hasOwnProperty.call(causes, reason) ? causes[reason]
+        : "The hotspot could not " + action + ". VGS could not tell why. " + check;
+    return failure + kept;
+}
+
+function hotspotStatusProblem(reason) {
+    if (reason === "foreign-profile") return HOTSPOT_PROFILE;
+    if (reason === "permission-denied") return "NetworkManager denied the hotspot check. Ask your administrator to check your permissions.";
+    if (reason === "no-reply" || reason === "timeout") return "The hotspot check took too long. VGS is checking again.";
+    if (reason === "unreadable" || reason === "networkmanager-unreadable") return "VGS could not read the hotspot state. VGS is checking again.";
+    return "VGS could not check the hotspot. It could not tell why. Reopen Network to check again.";
+}
+
+function hotspotSetupProblem(reason) {
+    if (reason === "busy" || reason.endsWith(" reason=busy-other"))
+        return "Another system change is in progress. Wait for it to finish and try again.";
+    if (reason === "launcher-missing" || reason.endsWith(" reason=launcher-missing"))
+        return Commons.Reply.line("refused: tui=core/system reason=launcher-missing");
+    if (reason === "launcher-failed" || reason === "unstarted")
+        return "VGS could not open the hotspot setup window. Try again.";
+    if (reason === "refused: system=action reason=unreported")
+        return "VGS could not check the hotspot setup. Reopen Network and try again.";
+    if (reason === "vanished")
+        return "VGS could not confirm whether hotspot setup finished. Check Hotspot in Network settings before trying again.";
+    return "Hotspot setup did not finish. VGS could not tell why. Check Hotspot in Network settings before trying again.";
 }
 
 // MISSINGSECRET: NetworkManager reported no password for this revision of
@@ -105,13 +136,14 @@ function hotspotView(reading, step, pending, writable, wifiEnabled, stationConne
     const setup = step?.state === "needed" && reason === "setup";
     const ready = step?.state === "ready" && (reason === "configured" || reason === "single-radio");
     const reasons = {
-        "ambiguous-radio": "Network could not choose a Wi-Fi card for the hotspot.",
-        "ap-unsupported": "This Wi-Fi card cannot run a hotspot.",
-        "firewall-unreadable": "Network could not read the firewall state.",
-        "firewalld-active": "The hotspot is unavailable while firewalld is running.",
-        "interface-foreign": "Another service is using the hotspot interface.",
-        "nixos-unsupported": "NixOS manages the system changes this hotspot needs.",
-        "other-account": "Another account set up the hotspot.",
+        "ambiguous-radio": "VGS could not choose a Wi-Fi card for the hotspot. Connect to Wi-Fi on the card you want to use, then reopen Network.",
+        "ap-unsupported": "This Wi-Fi card cannot run a hotspot. Use a card that supports access point mode.",
+        "wifi-missing": "VGS could not find a Wi-Fi card. Connect one and reopen Network.",
+        "firewall-unreadable": "VGS could not read the firewall state. Ask your administrator to check it, then reopen Network.",
+        "firewalld-active": "The hotspot is unavailable while firewalld is running. Ask your administrator about sharing your connection.",
+        "interface-foreign": "Another service is using the hotspot interface. Ask your administrator to check which service uses it.",
+        "nixos-unsupported": "NixOS manages the system changes this hotspot needs. Check your NixOS configuration.",
+        "other-account": "Another account set up the hotspot. Ask that account’s owner to check its settings.",
         "radio-unreadable": hotspotFailure("start", "radio-unreadable"),
         "single-radio-firewall": hotspotFailure("start", reason)
     };
@@ -121,12 +153,13 @@ function hotspotView(reading, step, pending, writable, wifiEnabled, stationConne
     const disabledReason = pending !== "" || transition !== "" ? ""
         : reading.state === "active" || reading.state === "connecting" ? ""
         : reading.reason === "stale" ? "Checking the hotspot."
+        : reading.reason === "foreign-profile" ? HOTSPOT_PROFILE
         : !wifiEnabled ? "Turn on Wi-Fi to start a hotspot."
-        : !writable ? "NetworkManager is unavailable for hotspot changes."
+        : !writable ? "NetworkManager is unavailable for hotspot changes. Check the network service and reopen Network."
         : step === undefined ? "Checking the Wi-Fi card."
         : tools.length > 0 ? "To start a hotspot, VGS needs " + tools.join(" and ") + "."
-        : !setup && !ready ? reasons[reason] || "Hotspot setup is unavailable."
-        : !inactive ? "NetworkManager could not report the hotspot state." : "";
+        : !setup && !ready ? reasons[reason] || "VGS could not confirm hotspot setup. It could not tell why. Reopen Network to check again."
+        : !inactive ? hotspotStatusProblem(reading.reason) : "";
     return {
         state: reading.state, saved: reading.saved && !missingSecret, name: reading.name, pending: pending || transition,
         // A confirmed refusal shows in the flyout even while its checkbox

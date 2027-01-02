@@ -31,7 +31,16 @@ NAME = re.compile(r"[a-zA-Z0-9_-]+")
 NUMBER = re.compile(r"[0-9]{1,2}")
 HASH = re.compile(r"[0-9a-f]{64}")
 OVERLAY_TEXT = "You started the computer from a snapshot. Restart it without choosing a snapshot to change this."
-REPAIR_TEXT = "The disk key needs repair. Check the disk before you restart."
+REPAIR_REASONS = {
+    "enrollment-commit-unverified": "VGS could not verify that the new disk key was saved. Ask your administrator to check whether the disk has the new key.",
+    "enrollment-ownership-uncertain": "VGS cannot tell which disk key belongs to VGS. Ask your administrator to check who added the keys.",
+    "enrollment-revocation-unverified": "VGS could not verify that the disk key was removed. Ask your administrator to check whether the automatic startup key remains.",
+    "incomplete-operation": "VGS could not finish the disk key change. It could not tell why. Ask your administrator to check whether the change took effect.",
+    "journal-invalid": "The record of the disk key change is invalid. Ask your administrator to compare it with the keys on the disk.",
+    "luks-header-changed": "The disk encryption settings changed during the check. Ask your administrator to check what changed.",
+    "unmarked-key": "The disk key has no VGS mark. Ask your administrator to check which setup added it.",
+}
+CHECK_PASSWORD = "Make sure your disk password works before restarting."
 
 
 class Refusal(Exception):
@@ -608,46 +617,45 @@ def main():
 
 def report_refusal(problem):
     messages = {
-        "account-locked": "Your account cannot sign in with a password now. Correct that first.",
-        "account-unsupported": "Your account cannot use Start without passwords. It works only with an account of this computer.",
+        "account-locked": "VGS could not confirm that your account can sign in with a password. Ask your administrator to check the account first.",
+        "account-unsupported": "VGS cannot use this account for Start without passwords. Ask your administrator to check that it is a local account with a supported login shell.",
         "boot-arguments-unsupported": "VGS does not recognize this disk's startup settings; ask your administrator to check them.",
-        "boot-setup-unsupported": "This computer cannot use Start without passwords.",
-        "enrollment-commit-unverified": REPAIR_TEXT,
-        "enrollment-failed": "VGS could not add the disk key; check your disk passphrase before trying again.",
-        "enrollment-ownership-uncertain": REPAIR_TEXT,
-        "enrollment-revocation-unverified": REPAIR_TEXT,
+        "boot-setup-unsupported": "VGS cannot use Start without passwords with this startup setup. Ask your administrator to check the encrypted disk, security chip and VGS login screen.",
+        "enrollment-failed": "VGS could not add the disk key. It could not tell why. Check your disk password before trying again.",
         "file-not-regular": "A required settings file is not a regular file; ask your administrator to check it.",
         "foreign-unlock-policy": "VGS found another disk unlock setting; ask your administrator to check it before trying again.",
         "greeter-foreign": "VGS could not verify the sign-in setup; ask your administrator to check it.",
         "greeter-unsupported": "Set up the VGS login screen first.",
-        "header-read-timeout": "The disk did not answer in time. Check it, then try again.",
-        "incomplete-operation": REPAIR_TEXT,
-        "journal-invalid": REPAIR_TEXT,
-        "luks-header-changed": REPAIR_TEXT,
-        "luks2-header-unreadable": "VGS could not read the disk's encryption settings; check the disk before trying again.",
+        "header-read-timeout": "The disk did not answer in time. Check that the system disk is available, then try again.",
+        "luks2-header-unreadable": "VGS could not read the disk's encryption settings. Ask your administrator to check the system disk before trying again.",
         "other-account": "Another user turned this on. Only they can turn it off.",
         "overlay-root": OVERLAY_TEXT,
-        "recovery-check-failed": "VGS left the disk key unchanged because it could not verify the passphrase; try again with the passphrase you use at startup.",
-        "recovery-slot-unverified": "VGS could not verify the disk's passphrase key; check the disk before trying again.",
+        "recovery-check-failed": "VGS left the disk key unchanged because it could not verify the disk password. Try again with the password you use at startup.",
+        "recovery-slot-unverified": "VGS could not verify the key for your disk password. Ask your administrator to check the disk's encryption settings before trying again.",
         "root-mapping-unsupported": "VGS could not verify the system disk; ask your administrator to check the disk setup.",
         "terminal-required": "Open this again from Settings.",
-        "turn-off-before-rearming": "Turn off Start without passwords first. An earlier setup is not finished.",
-        "unmarked-key": REPAIR_TEXT,
+        "turn-off-before-rearming": "The disk key record belongs to another account or a change is unfinished. Check Start without passwords in Settings. Only the account that set it up can turn it off.",
+        "systemd-cryptenroll-failed": "The disk password worked before VGS tried to remove the key. VGS could not confirm removal. Ask your administrator to check the disk keys before restarting.",
         "untrusted-file": "VGS could not trust a required settings file; ask your administrator to check its permissions.",
         "wrong-disk": "The disk is not the one this computer starts from. Ask the person who manages this computer.",
     }
     code = str(problem).partition(" ")[0]
-    text = messages.get(code, "VGS could not finish the change; ask your administrator to check the details below.")
+    text = messages.get(code, "VGS could not finish the change. Ask your administrator to check the details below.")
+    if code in REPAIR_REASONS:
+        text = f"{REPAIR_REASONS[code]} {CHECK_PASSWORD}"
     print(text, file=sys.stderr)
-    if text not in (OVERLAY_TEXT, REPAIR_TEXT):
+    if text != OVERLAY_TEXT and code not in REPAIR_REASONS:
         # An armed record alone says nothing about a failed write.
         try:
             rec = load()
         except (Refusal, OSError, ValueError, KeyError, TypeError):
-            print(REPAIR_TEXT, file=sys.stderr)
+            print("VGS could not read the record of the disk key change. "
+                  f"Ask your administrator to check the record against the disk. {CHECK_PASSWORD}", file=sys.stderr)
         else:
             if rec is not None and rec["phase"] in {"enrolling", "disarming"}:
-                print(REPAIR_TEXT, file=sys.stderr)
+                change = "adding" if rec["phase"] == "enrolling" else "removing"
+                print(f"VGS found an unfinished attempt at {change} a disk key. "
+                      f"Ask your administrator to check whether the key is present. {CHECK_PASSWORD}", file=sys.stderr)
     print(f"{TAG}: refused: {problem}", file=sys.stderr)
 
 

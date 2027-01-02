@@ -68,6 +68,31 @@ sm_restore() {
 smoke_row_abandon=(sm_restore)
 sm_setup "$source_repo" || return 1
 
+# The service is blocked before the first discovery. Both directions must
+# explain the same check without offering to turn on a masked service.
+sm_avahi_value() {
+  ipc smoke statusValues "$sm_id" | py_reply 'import json,sys; print((json.load(sys.stdin).get("discovery") or {}).get(sys.argv[1],"absent"))' "$1"
+}
+sm_blocked_discovery() {
+  local hint="$3"
+  device_reply systemctl "$1" "$2" show --property=LoadState --value avahi-daemon.service || return 1
+  rescan "The private Avahi reading changes" --allow-plain-ok
+  expect_poll "The service reports the blocked check" "$hint" sm_avahi_value hint
+  expect "The blocked menu opens" ok ipc shell summon panel "$sm_id" '{"zone":"right"}'
+  expect_poll "The sender explains the blocked check" true ipc smoke readMatchingDescendant panel "$sm_id" Callout text "$hint" visible
+  expect_poll "The receiver explains the same check" "\"$hint\"" ipc smoke readMatchingDescendant panel "$sm_id" Field objectName airplay-receiver-field hint
+  expect "The blocked service starts no helper" false sm_read service helperRunning
+  expect "The receiver switch is disabled" false ipc smoke readMatchingDescendant panel "$sm_id" Switch objectName airplay-receiver enabled
+  expect "The blocked menu closes" ok ipc shell hide panel "$sm_id"
+  expect_poll "The blocked menu is gone" absent sm_read panel optionsOpen
+}
+device_reply systemctl 3 "" is-active --quiet avahi-daemon.service
+sm_blocked_discovery 0 masked "Avahi is blocked. Ask your administrator to check the Avahi service." || return 1
+sm_blocked_discovery 1 "" "VGS could not check Avahi. Open Settings again to retry the check." || return 1
+device_reply systemctl 0 "" is-active --quiet avahi-daemon.service
+rescan "The private Avahi service is available again" --allow-plain-ok
+expect_poll "Avahi is ready before discovery" Ready sm_avahi_value text
+
 sm_status() {
   ipc smoke statusValues "$sm_id" | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["mirror"][sys.argv[1]]))' "$1"
 }

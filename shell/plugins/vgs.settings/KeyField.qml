@@ -102,7 +102,7 @@ BindField {
             }
             if (!reply.ok) {
                 console.warn("settings: remove-bind " + reply.error);
-                root.problem = "VGS could not remove that line.";
+                root.problem = bindFailure(reply.error, false);
                 return;
             }
             root.removed = { token: reply.token, place: row.place, line: reply.line };
@@ -117,11 +117,48 @@ BindField {
             if (life.gone) return;
             if (!reply.ok) {
                 console.warn("settings: restore-bind " + reply.error);
-                root.problem = "VGS could not put that line back.";
+                root.problem = bindFailure(reply.error, true);
                 return;
             }
             root.removed = null;
         });
+    }
+
+    function bindFailure(error, restoring) {
+        const failed = restoring ? "VGS could not put the line back. " : "VGS could not remove the line. ";
+        if (error === "refused: user-bind=busy")
+            return failed + "Another shortcut change is underway. Wait for it to finish and try again.";
+        if (error.startsWith("refused: user-bind=no-undo "))
+            return "Undo is no longer available. Put the shortcut back manually in your Hyprland config.";
+        if (error.startsWith("refused: user-bind=unread "))
+            return "VGS removed the line but could not read the instructions for Undo. To restore it, add the shortcut manually in your Hyprland config.";
+        if (error.startsWith("refused: user-bind=no-plugin-key "))
+            return failed + "The plugin no longer uses this key. Check its shortcuts in Keys.";
+        if (error.startsWith("refused: user-bind=lines count="))
+            return failed + (error.startsWith("refused: user-bind=lines count=0 ")
+                ? "VGS found no removable line for this key." : "VGS found more than one removable line for this key.") + " Check your Hyprland config.";
+        // The editor includes a file path before the refusal. Only use the fixed reason.
+        if (error.startsWith("refused: hypr=user-bind path=")) {
+            if (/ moved line=\d+ places=\d+$/.test(error))
+                return failed + "VGS could not find the original spot. Restore the shortcut manually in your Hyprland config.";
+            if (/ no-line line=\d+ lines=\d+$/.test(error))
+                return failed + "That line is missing. Check your Hyprland config.";
+            if (/ not-whole line=\d+ key=\S+$/.test(error))
+                return failed + "The line no longer holds that shortcut on its own. Check your Hyprland config.";
+            if (error.endsWith(" undo-unread") || / not-whole line=\d+$/.test(error))
+                return failed + "VGS could not read the shortcut for Undo. Restore it manually in your Hyprland config.";
+        }
+        if (error.startsWith("refused: hypr=wiring-file-absent "))
+            return failed + "The file is missing. Check your Hyprland config.";
+        if (error.startsWith("refused: hypr=unreadable path="))
+            return failed + "VGS could not read the file. Check that you can open it and try again.";
+        if (error.startsWith("refused: hypr=unwritable path="))
+            return failed + "VGS could not write to the file. Check that you can save changes to it and try again.";
+        if (error.startsWith("refused: hypr=changed path="))
+            return failed + "The file changed during the edit. Check your Hyprland config before trying again.";
+        if (error.startsWith("refused: hypr=outside-config path="))
+            return failed + "VGS treats this file as outside your Hyprland config. Edit the shortcut manually.";
+        return failed + "VGS could not tell why. Check your Hyprland config before trying again.";
     }
 
     function pickAnotherKey() {

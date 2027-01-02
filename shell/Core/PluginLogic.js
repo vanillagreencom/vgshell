@@ -2540,8 +2540,9 @@ function conflictHint(found, names) {
         return (hasOwn(names, p.id) ? names[p.id] : p.id) + " (" + p.shortcut + ")";
     }).concat(!found.user ? [] : places.length > 0 ? ["your Hyprland config at " + places.join(" and ")] : ["your other shortcuts"]);
     var unread = found.binds === "failed";
-    if (holders.length === 0) return unread ? "VGS could not check your other shortcuts." : "";
-    return "Also used by " + holders.join(", ") + (unread ? " (VGS could not check other shortcuts)." : ".");
+    var warning = unread ? "VGS could not check your other shortcuts. Check your Hyprland configuration before assigning this key." : "";
+    if (holders.length === 0) return warning;
+    return "Also used by " + holders.join(", ") + "." + (unread ? " " + warning : "");
 }
 
 function keyValues(value) {
@@ -3689,7 +3690,11 @@ var WELCOME = {
     firstLine: "VGS adds a bar and many plugins to your Hyprland. Turn plugins on and off with the plugins button at the top right of the bar.",
     connectLine: "Choose Connect to add one line at the top of your hyprland.lua. Without it, the shortcuts of VGS and its settings for windows, displays, keyboard and mouse do not work. VGS changes nothing else in the file.",
     notNowLine: "If you choose Not now, VGS changes nothing and asks again the next time Hyprland starts.",
-    settledLine: "VGS loads its settings with one line at the top of your hyprland.lua. It changes nothing else in the file.",
+    closeLines: {
+        wired: "Your hyprland.lua already loads VGS settings.",
+        declined: "VGS will leave hyprland.lua unchanged this session. To connect, restart Hyprland.",
+        settled: "VGS could not confirm that Hyprland loads VGS settings. Check your Hyprland configuration."
+    },
     link: { text: "hyprland.lua", path: "hypr/hyprland.lua" },
     keysTitle: "Shortcuts to start with",
     close: "Close"
@@ -3740,7 +3745,7 @@ function consentSlotView(consent, welcomeState, shipped, sections, bindPlan) {
         welcome: true,
         title: WELCOME.title,
         message: "",
-        lines: asking ? [WELCOME.firstLine, WELCOME.connectLine, WELCOME.notNowLine] : [WELCOME.firstLine, WELCOME.settledLine],
+        lines: asking ? [WELCOME.firstLine, WELCOME.connectLine, WELCOME.notNowLine] : [WELCOME.firstLine, WELCOME.closeLines[consent.phase]],
         link: consent.phase === "settled" ? null : WELCOME.link,
         keys: keyRows,
         keysTitle: WELCOME.keysTitle,

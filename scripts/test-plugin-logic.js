@@ -466,6 +466,11 @@ function keyClashResets(ctx, check) {
         hyprland: { binds: [{ shortcut: "toggle", key: defaults }] }
     }, "/fixture").manifest;
     const loser = manifest("acme.loser", "System Settings", key);
+    for (const plugins of [[], [{ id: "acme.holder", shortcut: "toggle" }]]) {
+        const hint = ctx.conflictHint({ plugins, user: false, binds: "failed" }, { "acme.holder": "Plugins" });
+        check("an unread shortcut has a next step", hint.includes("Check your Hyprland configuration"), true);
+        check("a known holder still appears", hint.includes("Plugins (toggle)"), plugins.length > 0);
+    }
     // Producer: Settings' saved keys, including the incident's Plugins key.
     for (const [name, defaults, saved, foreign, pluginHolder, reset, current = "present"] of [
         ["saved non-default holder", "SUPER+PERIOD", key, [], true, true],

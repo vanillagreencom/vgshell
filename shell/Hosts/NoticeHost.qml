@@ -106,12 +106,23 @@ Scope {
     function failureLine(shown, failure) {
         switch (failure.kind) {
         case "failed":
-            if (shown.action !== null && shown.action.action === "retry") return Reply.line(failure.reason);
-            return "The last " + step(shown).toLowerCase() + " did not finish: " + failure.reason;
+            if (failure.reason === "launcher-missing") return Reply.line("refused: tui=core/requirements-install reason=launcher-missing");
+            if (failure.reason === "launcher-failed") return "VGS could not open the setup window.";
+            if (/^refused: (?:install|tui)=\S+ reason=busy$/.test(failure.reason)) return "Another installation is running. Wait for it to finish.";
+            if (failure.reason.startsWith("refused: tui=")) return Reply.line(failure.reason);
+            if (failure.reason === "unconfirmed" || failure.reason === "vanished") return "VGS could not confirm whether the last setup step finished.";
+            return "The last " + (step(shown).toLowerCase() || "setup step") + " did not finish. VGS could not tell why.";
         case "unchanged":
             return failure.left.map(entry => leftLine(shown, entry)).join(" ");
         }
         throw new Error("notices: failure kind " + JSON.stringify(failure.kind) + " has no line");
+    }
+
+    function connectionFailure(reason) {
+        if (reason === "") return "";
+        if (reason.startsWith("reload")) return "hyprland.lua loads VGS, but Hyprland could not reload its settings. Check your configuration and choose Connect again.";
+        if (reason.startsWith("wire")) return "VGS could not add the line to hyprland.lua. Check the file and choose Connect again.";
+        return "VGS could not connect to Hyprland. It could not tell why. Choose Connect again.";
     }
 
     function leftLine(shown, entry) {
@@ -313,7 +324,7 @@ Scope {
                     width: parent.width
                     wrapMode: Text.Wrap
                     visible: Notices.showingSettingsError ? host.settingsOpenError !== "" : win.consentMode ? win.consent.failure !== "" : Notices.failure !== null
-                    text: Notices.showingSettingsError ? host.settingsOpenError : win.consentMode ? "The last connection did not finish: " + win.consent.failure : win.shown !== null && Notices.failure !== null ? host.failureLine(win.shown, Notices.failure) : ""
+                    text: Notices.showingSettingsError ? host.settingsOpenError : win.consentMode ? host.connectionFailure(win.consent.failure) : win.shown !== null && Notices.failure !== null ? host.failureLine(win.shown, Notices.failure) : ""
                 }
             }
 

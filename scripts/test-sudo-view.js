@@ -48,6 +48,9 @@ function verify(view) {
         nixos: view.tooltip(state("nixos"), timeOf),
     };
     assert.equal(new Set(Object.values(tipOf)).size, 3, "the off, unknown and NixOS tooltips are three: " + JSON.stringify(tipOf));
+    assert.match(tipOf.unknown, /could not read.*vgshell sudo status/);
+    assert.match(tipOf.nixos, /cannot read.*Check.*NixOS configuration/);
+    assert.doesNotMatch(tipOf.nixos, /is off|is on|vgshell sudo status/);
     for (const [name, s, active, look, kind] of tips) {
         same(view.active(s), active, "active: " + name);
         same([view.look(s).icon, view.look(s).tone], look, "look: " + name);
@@ -67,9 +70,10 @@ function verify(view) {
     const notices = [
         ["a declined grant", "grant", "inactive", state("inactive"), null],
         ["a cancelled first grant", "grant", "absent", state("absent"), null],
-        ["a failed read after a grant", "grant", "inactive", state("unknown"), ["warning", "circle-question-mark", []]],
-        ["a failed read after a revoke", "revoke", "active", state("unknown"), ["warning", "circle-question-mark", []]],
+        ["a failed read after a grant", "grant", "inactive", state("unknown"), ["warning", "circle-question-mark", ["could not read", "vgshell sudo status"]]],
+        ["a failed read after a revoke", "revoke", "active", state("unknown"), ["warning", "circle-question-mark", ["could not read", "vgshell sudo status"]]],
         ["a NixOS grant run", "grant", "nixos", state("nixos"), null],
+        ["a NixOS reading after an active grant", "revoke", "active", state("nixos"), ["warning", "snowflake", ["cannot read", "NixOS configuration"]]],
         ["a grant of 1 hour", "grant", "inactive", state("active", timed(60)), ["warning", "lock-open", [view.durationText(60), timeOf(timed(60))]]],
         ["a grant read 20 s late", "grant", "inactive", state("active", timed(15 - 1 / 3)), ["warning", "lock-open", [view.durationText(15)]]],
         ["a grant whose window stayed open 2 minutes", "grant", "inactive", state("active", timed(58)), ["warning", "lock-open", [view.durationText(58)]]],
@@ -90,6 +94,9 @@ function verify(view) {
         assert.ok(got !== null, "notice: " + name + " sends one");
         same([got.tone, got.icon], want.slice(0, 2), "notice: " + name);
         assert.ok(typeof got.title === "string" && got.title.length > 0, "notice: " + name + " has a title");
+        if (result.state === "unknown" || result.state === "nixos") {
+            assert.doesNotMatch(got.title + " " + got.message, /is off|is on|turn it on|click the lock/i, name);
+        }
         for (const words of want[2]) assert.ok(got.message.indexOf(words) !== -1, "notice: " + name + " names " + words + ": " + got.message);
     }
     const on = view.notice("grant", "inactive", state("active", "indefinite"), NOW, timeOf);

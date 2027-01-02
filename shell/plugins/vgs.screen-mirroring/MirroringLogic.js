@@ -205,25 +205,25 @@ function message(mirror, tools) {
     const text = words(mirror.extending);
     switch (mirror.problem) {
     case "unreachable": return "Cannot reach " + name + ".";
-    case "lost": return "The connection to " + name + " was lost.";
-    case "locked": return text.active + " stopped when the screen locked.";
-    case "fillLost": return "Mirroring stopped when the screen changed.";
-    case "displays": return text.active + " stopped when a display was added or removed.";
-    case "picker": return text.active + " stopped because Capture stopped.";
+    case "lost": return "The connection to " + name + " was lost. Check the network and reconnect.";
+    case "locked": return text.active + " stopped when the screen locked. Unlock it and choose the TV again.";
+    case "fillLost": return "Mirroring stopped when the screen changed. Choose the TV again.";
+    case "displays": return text.active + " stopped when a display was added or removed. Choose the TV again.";
+    case "picker": return text.active + " stopped because Capture stopped. Turn on Capture and choose the TV again.";
     case "bar": return text.bar;
-    case "receiverStopped": return text.active + " was stopped on the TV.";
+    case "receiverStopped": return text.active + " was stopped on the TV. Choose it to start again.";
     case "refused": return "The TV refused. Allow casting in its settings.";
-    case "encoder": return "This computer cannot encode video for the TV.";
+    case "encoder": return "This computer cannot encode video for the TV. Use an HDMI cable instead.";
     case "timeout": return text.retry;
     case "pairing": return "Pairing failed. Check the code on the TV and try again.";
     case "firewall": return "Your firewall blocks AirPlay to the TV.";
     case "doubletake": return "To share to this TV with AirPlay, install doubletake.";
-    case "discovery": return "VGS could not find TVs on this network.";
+    case "discovery": return "VGS could not find TVs on this network. Check the connection and reopen Screen mirroring.";
     case "update": return "Update cast-helper to find TVs.";
     case "missing": return "To share to a TV, install " + (toolNames(tools || []) || "what is missing") + ".";
-    case "busy": return "The TV is busy.";
-    case "unavailable": return "VGS could not start AirPlay.";
-    case "failed": return text.active + " stopped. Try again.";
+    case "busy": return "The TV is busy. Wait until it is free and try again.";
+    case "unavailable": return "VGS could not start AirPlay. It could not tell why. Check the TV and try again.";
+    case "failed": return text.active + " stopped. VGS could not tell why. Try again.";
     default: return "";
     }
 }

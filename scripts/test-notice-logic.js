@@ -524,6 +524,14 @@ function suite(ctx, check) {
     ];
     for (const [name, consent, state, file, sections, want] of slotRows)
         check("consentSlotView: " + name, shape(ctx.consentSlotView(consent, state, file, sections)), want);
+    for (const [name, line] of [
+        ["wired", "Your hyprland.lua already loads VGS settings."],
+        ["declined", "VGS will leave hyprland.lua unchanged this session. To connect, restart Hyprland."],
+        ["settled", "VGS could not confirm that Hyprland loads VGS settings. Check your Hyprland configuration."],
+    ]) {
+        const view = ctx.consentSlotView(phase(name), "unseen", shipped, [themes]);
+        check("the welcome explains " + name, view.lines[1], line);
+    }
     const throws = (fn) => { try { fn(); return "returned"; } catch (e) { return e.message.split(":")[0]; } };
     check("consentSlotView: an unknown welcome state is refused", throws(() => ctx.consentSlotView(phase("asking"), "maybe", shipped, [])), "consentSlotView");
     check("consentSlotView: an unknown consent phase is refused", throws(() => ctx.consentSlotView(phase("later"), "unseen", shipped, [])), "consentSlotView");
@@ -755,6 +763,7 @@ const CONTROLS = [
     ["a key row needs its bind", "return typeof key === \"string\" ? { shortcut: key, text: row.text } : null;", "return { shortcut: typeof key === \"string\" ? key : \"SUPER+SLASH\", text: row.text };"],
     ["the question carries the welcome file link", "lines: [question.message], link: WELCOME.link, keys: []", "lines: [question.message], link: null, keys: []"],
     ["the welcome carries its file link except settled", "link: consent.phase === \"settled\" ? null : WELCOME.link,", "link: null,"],
+    ["each closed question keeps its own explanation", "WELCOME.closeLines[consent.phase]", "WELCOME.closeLines.wired"],
     ["a settled consent offers Close alone", "actions: question === null ? [{ label: WELCOME.close, role: \"cancel\", answer: \"close\" }] : actions,", "actions: actions,"],
     ["a read records the marker", "return { welcome: event.seen ? \"seen\" : \"unseen\", write: false };", "return { welcome: \"unseen\", write: false };"],
     ["Not now waits for the decline", "        case \"connect\":\n        case \"decline\":\n            return keep;\n", "        case \"connect\":\n            return keep;\n        case \"decline\":\n            return seen;\n"],
@@ -784,6 +793,33 @@ const CONTROLS = [
 // each read that started, one list per read, and how often a detection ran.
 const NOTICES = fs.readFileSync(path.join(CORE, "Notices.qml"), "utf8");
 const HOST = fs.readFileSync(path.join(CORE, "../Hosts/NoticeHost.qml"), "utf8");
+
+function failureWording() {
+    const world = vm.createContext({ Reply: load(path.join(CORE, "../Commons/Reply.js")) });
+    world.Notices = { failure: { kind: "failed" } };
+    for (const name of ["step", "actionLabel", "failureLine", "connectionFailure"]) {
+        const method = HOST.match(new RegExp("    function " + name + "\\([^\\n]*\\) \\{[\\s\\S]*?\\n    \\}"));
+        if (method) vm.runInContext(method[0], world);
+    }
+    const shown = { run: { installs: ["one"], updates: [] }, action: { action: "install" }, packageFailure: null };
+    const failure = reason => world.failureLine(shown, { kind: "failed", reason });
+    report("failed launch names the setup window", /setup window/.test(failure("launcher-failed")), true);
+    report("a missing launcher keeps its install guidance", /xdg-terminal-exec/.test(failure("launcher-missing")), true);
+    report("an unknown exit names the failed step and hides the code", /install.*could not tell why/.test(failure("exited 1")) && !failure("exited 1").includes("1"), true);
+    report("an unconfirmed run promises no failure", /could not confirm/.test(failure("unconfirmed")), true);
+    report("a busy install tells the person to wait", /wait/i.test(failure("refused: install=core reason=busy")), true);
+    report("another owner's active install also explains the wait", /wait/i.test(failure("refused: install=acme.needs reason=busy")), true);
+    report("a vanished run leaves its result uncertain", /could not confirm/.test(failure("vanished")), true);
+    report("no failed connection gives no warning", world.connectionFailure(""), "");
+    report("the failed install offers Install again", world.actionLabel(shown), "Install again");
+    const noAction = { ...shown, action: null, run: null };
+    report("a vanished action never offers a retry", /Install again|Try again/.test(world.failureLine(noAction, { kind: "failed", reason: "exited 1" })), false);
+    for (const [reason, cause] of [["wire=failed status=1", "hyprland.lua"], ["reload=failed status=1", "reload"]]) {
+        const text = world.connectionFailure?.(reason + " fixture-private-output") || "";
+        report("the failed connection explains " + cause, text.includes(cause) && text.includes("Connect") && !text.includes("fixture-private-output"), true);
+    }
+}
+failureWording();
 
 // The actual notice selection and editor handoff over the file owner's
 // state. No fixture pathname can become an argument to the editor.

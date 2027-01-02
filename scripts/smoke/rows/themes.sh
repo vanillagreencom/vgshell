@@ -885,7 +885,7 @@ fixture_target smoke-fails 'accent=@{palette.nope}'
 click_row smoke || fail "the click on the smoke row failed"
 expect_poll "a click on a row applies its package" '"smoke"' lent theme.last.result.theme
 expect_poll "the shell displays the package the row applied" smoke ipc smoke themeName
-expect_poll "the applied row is displayed and shows its failed target" '[["smoke", "installed", "In use", "smoke-fails: That did not work. Try again or choose another theme."]]' theme_row smoke
+expect_poll "the applied row is displayed and shows its failed target" '[["smoke", "installed", "In use", "smoke-fails: VGS could not fill the app template. Check for a VGS update."]]' theme_row smoke
 # The panel's layout, one finding per broken rule, `[]` the pass: the
 # title, each section heading and each row's box start on one content
 # edge, as far in from the panel's left side as a row's box ends from its
@@ -928,7 +928,7 @@ if len(title) != 1 or len(heads) != 3 or len(smoke) != 1 or len(scroll) != 1 or 
     print(json.dumps(["rows title=%d heads=%d smoke=%d scroll=%d add=%d" % (len(title), len(heads), len(smoke), len(scroll), len(add))])); sys.exit()
 title, row = title[0], rows[smoke[0]]["box"][:]
 name = [rows[j]["box"][:] for j in range(len(rows)) if rows[j]["displayedOwner"] and rows[j]["words"] == "smoke" and inside(j, smoke[0])]
-line = [r["box"][:] for r in rows if r["displayedOwner"] and r["words"] == "smoke-fails: That did not work. Try again or choose another theme." and shown(r)]
+line = [r["box"][:] for r in rows if r["displayedOwner"] and r["words"] == "smoke-fails: VGS could not fill the app template. Check for a VGS update." and shown(r)]
 if plant == "edge": row[2] -= 8
 if plant == "column" and line: line[0][0] += 8
 if plant == "footer": add[0][1] -= 40
@@ -1245,7 +1245,7 @@ expect_poll "the panel closes during the vgs apply" closed panel_open
 expect "the shortcut opens the themes panel" ok hypr dispatch 'hl.dsp.global("vgs.themes:panel")'
 expect_poll "the panel reopened during the apply reads it from last" True panel_label "Applying vgs"
 touch -- "$novel_gate"
-expect_poll "the reopened panel shows a target state it names nowhere" '[["vgs", "shipped", "smoke-novel: That did not work. Try again or choose another theme."]]' theme_row vgs
+expect_poll "the reopened panel shows a target state it names nowhere" '[["vgs", "shipped", "smoke-novel: VGS could not tell why. Check the app settings and apply the theme again."]]' theme_row vgs
 expect "the panel drops the running apply once it ends" False panel_label "Applying vgs"
 
 restore_vgshell

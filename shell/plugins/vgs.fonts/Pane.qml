@@ -163,7 +163,7 @@ FocusScope {
             width: parent.width
             role: "hint"
             color: Theme.color.danger
-            text: "VGS could not read the system's fonts."
+            text: "VGS could not read the system's fonts. Open another section, then return to Fonts to try again."
             wrapMode: Text.Wrap
         }
     }

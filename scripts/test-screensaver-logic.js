@@ -47,6 +47,20 @@ function suite(ctx, check) {
   check("newest frame drops older rows", ctx.newestFrame(["old"], ["new"]), ["new"]);
   check("art problems keep the art in use", ctx.artResult("/old/art.txt", "/new/art.txt", "image"), { inUse: "/old/art.txt", problem: "image" });
   check("art success takes the next file", ctx.artResult("/old/art.txt", "/new/art.txt", ""), { inUse: "/new/art.txt", problem: "" });
+  check("an image failure keeps the logo when there was no earlier art", ctx.artResult("", "/new/image.png", "image"), { inUse: "", problem: "image" });
+  check("an unreadable file keeps the previous path", ctx.artResult("/old/art.txt", "/new/art.txt", "file"), { inUse: "/old/art.txt", problem: "file" });
+  check("a picture failure gives a usable format and explains the fallback", ctx.artStatus("image"), {
+    tone: "warning", text: "VGS could not use the picture",
+    hint: "Choose another PNG or SVG under Picture or text. VGS keeps the previous art if it can still read it, or shows its logo."
+  });
+  check("a file failure gives a path check and explains the fallback", ctx.artStatus("file"), {
+    tone: "warning", text: "VGS could not read the file",
+    hint: "Check the path under Picture or text or choose another text file. VGS keeps the previous art if it can still read it, or shows its logo."
+  });
+  check("unknown art problems use the file guidance", ctx.artStatus("unknown"), ctx.artStatus("file"));
+  check("the readable art has no warning", ctx.artStatus(""), null);
+  check("missing programs keep their install guidance", [ctx.artStatus("magick").text, ctx.artStatus("awk").text],
+    ["To show a picture, install ImageMagick", "To show a picture, install awk"]);
   check("binary text art is refused", ctx.textArtProblem("JPEG\0bytes"), "type");
   check("plain text art is accepted", ctx.textArtProblem("VGS\n"), "");
   check("conversion exits classify status keys", [

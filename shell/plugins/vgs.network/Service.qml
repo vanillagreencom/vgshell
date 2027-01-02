@@ -623,10 +623,10 @@ Item {
             } else if (maySetUp && !single && root.hotspot.setup) {
                 root.prepareHotspot(request);
             } else {
-                root.finishHotspot("The hotspot setup could not be confirmed.");
+                root.finishHotspot("VGS could not confirm the hotspot setup. Check Hotspot in Network settings before trying again.");
             }
         });
-        if (reply !== "ok") finishHotspot("The hotspot setup could not be checked.");
+        if (reply !== "ok") finishHotspot("VGS could not check the hotspot setup. Reopen Network and try again.");
     }
 
     function prepareHotspot(request) {
@@ -639,11 +639,11 @@ Item {
                 // acknowledged read before trusting the refreshed step.
                 root.checkHotspotStep(request, false);
             } else {
-                root.finishHotspot("Hotspot setup did not finish.");
+                root.finishHotspot(Logic.hotspotSetupProblem(end.reason || ""));
             }
         });
         if (!shell.status.isOk(reply) || reply !== "ok") {
-            finishHotspot(reply === "busy" ? "Another system change is in progress." : "Hotspot setup could not start.");
+            finishHotspot(Logic.hotspotSetupProblem(reply));
         }
     }
 
@@ -801,7 +801,7 @@ Item {
             if (kind === "stop") root.shell.system.refresh();
         }
         onRunningChanged: if (!running && ["configure", "start", "stop"].includes(root.hotspotPending))
-            root.finishHotspot("The hotspot action could not start.");
+            root.finishHotspot("VGS could not start the hotspot helper. Reopen Network and try again.");
     }
     // The helper bounds itself at 20 s; these end a child that did not, so
     // a stalled read still completes and resolves ownership.

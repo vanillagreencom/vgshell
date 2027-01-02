@@ -78,6 +78,7 @@ app_layer="$home/.local/state/vgshell/hypr/vgs.lua"
 app_fixture="$home/.config/vgshell/plugins/acme.appearance"
 app_config_saved=false
 app_fixture_owned=false
+app_font_fixture=false
 app_restore_config() { cp -- "$sandbox/shell-before-appearance-row.json" "$app_file.next" && mv -T -- "$app_file.next" "$app_file"; }
 app_remove_fixture() {
   [[ $app_fixture_owned == true ]] || return 0
@@ -86,6 +87,7 @@ app_remove_fixture() {
 }
 app_abandon() {
   local status=0
+  if [[ $app_font_fixture == true ]]; then rm -f -- "$shim/fc-list" || status=1; fi
   app_remove_fixture || status=1
   if [[ $app_config_saved == true ]]; then app_restore_config || status=1; fi
   return "$status"
@@ -200,6 +202,7 @@ app_style() {
 # NAME, else `empty` or `listed`. The pass word is one no probe reply is: a
 # select the probe cannot find reads `absent`.
 app_font_list() { ipc smoke readMatchingDescendant window vgs.fonts Select placeholderText "$1" model | py_reply 'import json,sys; m=json.load(sys.stdin); print("empty" if not m else "listed" if sys.argv[1] in m else "held-out")' "$2"; }
+app_font_state() { ipc smoke readInstance window vgs.fonts fonts | py_reply 'import json,sys; print(json.load(sys.stdin)["state"])'; }
 # The lines the runner logged for a follow that ended.
 app_follows() { log_lines 'INFO qml: theme: follow='; }
 
@@ -446,8 +449,20 @@ expect "a card takes the corner at its own side" 21 ipc smoke themeValue card.ra
 
 # The Fonts section. The families are the host's, so the row reads the one
 # each key chose from the user file.
+[[ $shim == "$sandbox/shim" && ! -e $shim/fc-list && ! -L $shim/fc-list ]] || { fail "the font list fixture path is occupied"; return 1; }
+app_font_fixture=true
+printf '%s\n' '#!/bin/bash -p' 'exit 1' >"$shim/fc-list"
+chmod 755 "$shim/fc-list"
+expected_errors+=('fonts: fc-list=unread ')
+expect "Fonts opens while its list is unavailable" ok ipc shell summon window vgs.system '{"pane":"vgs.fonts"}'
+expect_poll "the failed read explains how to retry" true ipc smoke readMatchingDescendant window vgs.fonts Label text "VGS could not read the system's fonts. Open another section, then return to Fonts to try again." visible
+rm -f -- "$shim/fc-list"
+app_font_fixture=false
+expect "another section opens before the retry" ok ipc smoke invokeInstance window vgs.system enterPane vgs.windows
+expect_poll "the other section replaces Fonts" '["vgs.windows"]' window_panes
 expect "the Fonts section summons" ok ipc shell summon window vgs.system '{"pane":"vgs.fonts"}'
 expect_poll "the Fonts section is mounted" '["vgs.fonts"]' window_panes
+expect_poll "returning to Fonts reads the list again" read app_font_state
 expect_poll "the keyboard starts on the interface font's select" '["Select",""]' app_focus vgs.fonts
 expect_poll "the interface font row names no source for the theme's value" '""' app_row vgs.fonts Interface messageKind
 expect "the interface font row shows the theme's family" '"Inter Variable"' app_row vgs.fonts Interface shownValue

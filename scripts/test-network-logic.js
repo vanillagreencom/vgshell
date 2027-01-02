@@ -11,7 +11,7 @@ const { load } = require("../bin/lib/qml-library.js");
 const file = path.join(__dirname, "../shell/plugins/vgs.network/NetworkLogic.js");
 const nmcliFile = path.join(__dirname, "../shell/Commons/Nmcli.js");
 const settingsFile = path.join(__dirname, "../shell/Commons/SettingValues.js");
-const commons = { "qs.Commons 1.0": { Nmcli: load(nmcliFile), SettingValues: load(settingsFile) } };
+const commons = { "qs.Commons 1.0": { Nmcli: load(nmcliFile), SettingValues: load(settingsFile), Reply: load(path.join(__dirname, "../shell/Commons/Reply.js")) } };
 function activateSuite(source) {
     const match = source.match(/function activate\(row\) \{([\s\S]*?)\n    \}\n    function join\(row\)/);
     assert.ok(match);
@@ -833,6 +833,69 @@ function suite(logic) {
     }
     assert.equal(JSON.stringify(logic.hotspotRadio(logic.hotspotOwnership(cold, logic.hotspotReply("")), "wlan0", false)), '{"owned":false,"held":false}');
     const stale = logic.hotspotStale(logic.hotspotReply(reply({ state: "active", device: "wlan0" })));
+    const viewOf = (reading, problem = "") => logic.hotspotView(reading, { state: "ready", reason: "configured" }, "", true, true, true, problem, [], false);
+    const foreign = logic.hotspotReply(reply({ state: "unknown", saved: false, reason: "foreign-profile", name: "" }));
+    const blocked = viewOf(foreign);
+    assert.match(blocked.disabledReason, /profile.*name.*settings.*account.*administrator/i);
+    assert.doesNotMatch(blocked.disabledReason, /forget|delete|remove/i);
+    assert.equal(blocked.setup, false);
+    assert.equal(blocked.saved, false);
+    const notice = body.match(/readonly property string hotspotNotice: (.*\n.*)/)[1];
+    const joined = new Function("hotspot", "expanded", "canToggleHotspot", "return " + notice);
+    assert.equal(joined(viewOf(foreign, blocked.disabledReason), true, false), blocked.disabledReason);
+    assert.equal(joined(viewOf(foreign, blocked.disabledReason), false, false), blocked.disabledReason);
+    for (const kind of ["configure", "start", "stop"]) {
+        const refused = logic.hotspotFailure(kind, "foreign-profile", false);
+        assert.equal(refused, blocked.disabledReason);
+        assert.equal(viewOf(foreign, refused).problem, refused);
+    }
+    for (const [kind, reason, expected] of [
+        ["start", "activation-failed", /start.*why.*try again/i],
+        ["start", "activation-refused", /refused.*start.*check.*try again/i],
+        ["start", "channel-unavailable", /channel.*disconnect.*try again/i],
+        ["start", "device-unavailable", /card.*check.*try again/i],
+        ["start", "permission-denied", /denied.*administrator.*permission/i],
+        ["configure", "profile-write-failed", /save.*why.*check/i],
+        ["stop", "stop-failed", /stop.*check.*try again/i],
+        ["stop", "timeout", /stop.*time.*check/i],
+        ["start", "timeout", /start.*time.*check/i],
+        ["stop", "unreadable", /could not confirm.*stop.*check/i],
+        ["start", "unavailable", /could not confirm.*start.*check/i],
+        ["stop", "unexpected", /stop.*why.*check/i],
+        ["start", "unexpected", /start.*why.*check/i]
+    ]) assert.match(logic.hotspotFailure(kind, reason, false), expected, reason);
+    for (const reason of ["activation-refused", "activation-failed", "radio-changed", "timeout", "no-reply", "permission-denied", "networkmanager-unreadable"]) {
+        assert.match(logic.hotspotFailure("configure", reason, true), /name and password are saved/, reason);
+        assert.doesNotMatch(logic.hotspotFailure("configure", reason, false), /name and password are saved/, reason);
+    }
+    for (const kind of ["start", "stop"]) {
+        const lost = logic.hotspotFailure(kind, "no-reply", false);
+        assert.match(lost, /did not answer.*checking.*wait/i);
+        assert.doesNotMatch(lost, /refused|did not start|did not stop/i);
+    }
+    assert.match(viewOf(logic.hotspotReply("")).disabledReason, /could not read.*checking/i);
+    assert.match(viewOf(logic.hotspotReply(reply({ state: "unknown", reason: "permission-denied" }))).disabledReason, /denied.*administrator/i);
+    for (const [reason, pattern] of [
+        ["busy", /system change.*wait/i], ["refused: tui=core/system reason=busy-other", /wait/i],
+        ["launcher-failed", /setup window.*try again/i], ["launcher-missing", /xdg-terminal-exec/],
+        ["refused: tui=core/system reason=launcher-missing", /xdg-terminal-exec/],
+        ["refused: system=action reason=unreported", /Reopen Network/],
+        ["vanished", /could not confirm.*check/i], ["", /did not finish.*why.*check/i]
+    ]) assert.match(logic.hotspotSetupProblem(reason), pattern, reason);
+    const setup = { Logic: logic, hotspotFeed: null, finishHotspot(message) { setup.message = message; } };
+    setup.root = setup;
+    vm.runInNewContext(service.match(/    function prepareHotspot\([^]*?\n    \}/)[0], setup);
+    for (const [reply, end, pattern] of [
+        ["busy", null, /wait/i],
+        ["ok", { code: null, reason: "vanished" }, /could not confirm/],
+        ["ok", { code: 1, reason: null }, /could not tell why/],
+        ["refused: tui=core/system reason=launcher-missing", null, /xdg-terminal-exec/]
+    ]) {
+        setup.shell = { status: { act(key, first, second, done) { if (end) done(end); return reply; }, isOk: value => value === "ok" } };
+        setup.message = "";
+        setup.prepareHotspot({ kind: "start" });
+        assert.match(setup.message, pattern, reply);
+    }
     assert.deepEqual([stale.state, stale.saved, stale.name, stale.device], ["unknown", true, "Travel", ""]);
     assert.notEqual(logic.hotspotView(stale, { state: "ready", reason: "configured" }, "", true, true, true, "", [], false).disabledReason, "");
     // A profile NetworkManager found no password for counts as unsaved, so

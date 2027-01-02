@@ -276,7 +276,7 @@ expect "the deep-linked section receives the payload without pane" '"{\"from\":\
 expect_poll "the deep link puts the keyboard in the section" "Pane edit" sys_focus
 expect "the sidebar selects the deep-linked section" 1 sys_current
 expect "an unknown id answers ok" ok ipc shell summon window vgs.system '{"pane":"acme.nope"}'
-expect_poll "an unknown id shows a plain notice" '"That page is not available."' sys_read notice
+expect_poll "an unknown id shows a plain notice" '"That page is not among the enabled pages. Choose one in the sidebar or check Plugins."' sys_read notice
 expect "an unknown id keeps the section shown last" '["acme.pane-alt"]' window_panes
 
 # The plugin's own IPC: open shows a section and keeps an open window
@@ -484,7 +484,7 @@ expect "disabling the shown section is allowed" ok ipc shell setPluginEnabled ac
 expect_poll "the sidebar lists exactly the sections still enabled" '[["Connectivity","Fixtures"],["Pane Net","Pane","Plugins"]]' sys_sidebar
 expect_poll "disabling the shown section mounts the first section left in its place" '["acme.pane-net"]' window_panes
 expect_poll "the window shows the first section left" '"acme.pane-net"' sys_read paneId
-expect_poll "the window names the section that left" '"Pane Alt is no longer enabled."' sys_read notice
+expect_poll "the window names the section that left" '"Pane Alt is no longer enabled. Choose another page or check Plugins."' sys_read notice
 expect "disabling Pane Net, the last of its group, is allowed" ok ipc shell setPluginEnabled acme.pane-net false
 expect_poll "an emptied group leaves the sidebar" '[["Fixtures"],["Pane","Plugins"]]' sys_sidebar
 expect_poll "the window shows the first section left again" '["acme.pane"]' window_panes

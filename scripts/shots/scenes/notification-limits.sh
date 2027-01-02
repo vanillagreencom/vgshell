@@ -59,14 +59,14 @@ nl_notice() { # INDEX DIR
          "px13 has no remote desktop server. On that computer, install gliff from $name." ;;
     10) local partly="Rose Pine Dawn is partly applied" apps="Some applications did not change. The Themes panel lists them."
         if tree_has shell/plugins/vgs.themes/BrowserLogic.js '"Some apps did not take "'; then
-          partly="Some apps did not take Rose Pine Dawn" apps="The Themes panel lists them."
+          partly="Some apps did not take Rose Pine Dawn" apps="The Themes panel lists them. Check their settings and apply the theme again."
         fi
         nl_plugin Themes vgs.themes 1 warning palette '[]' "" "$partly" "$apps" ;;
     11) nl_plugin Notifications vgs.notifications 1 danger square-terminal '[]' "" "The file did not open" \
          "VGS is missing its terminal launcher, xdg-terminal-exec. Reinstall VGS to restore it." ;;
-    12) local unlocked="The session was not locked before sleep" other_lock="Another lock screen may be running. Stop it so that VGS can lock the session before sleep."
-        if tree_has shell/plugins/vgs.lock/LockModel.js '"The screen was not locked before sleep"'; then
-          unlocked="The screen was not locked before sleep" other_lock="Another lock screen may be running. Stop it, so that VGS can lock."
+    12) local unlocked="The screen was not locked before sleep" other_lock="Another lock screen may be running. Stop it, so that VGS can lock."
+        if tree_has shell/plugins/vgs.lock/LockModel.js '"VGS could not confirm the lock before sleep"'; then
+          unlocked="VGS could not confirm the lock before sleep" other_lock="The lock did not hold. Before sleep, use the lock key and check the lock screen."
         fi
         nl_plugin Lock vgs.lock 2 danger lock-open '[]' "" "$unlocked" "$other_lock" ;;
     13) nl_plugin "Web Apps" vgs.webapps 1 warning "" '[]' "" "Web app did not open" \
@@ -77,13 +77,13 @@ nl_notice() { # INDEX DIR
         nl_plugin "Agent Debug" vgs.agent-debug 1 warning bug "[\"default\", \"$ask\"]" "" "Could not install tools" \
          "python-pyqt6, qt6-webengine and wl-clipboard." ;;
     16) nl_plugin "Passwordless Sudo" vgs.sudo 1 warning circle-question-mark '[]' "" "Passwordless sudo may be on or off" \
-         "VGS could not read it after this change." ;;
+         "VGS could not read the status after the request. Run vgshell sudo status to check." ;;
     17) local unavailable="This action is not available on this computer now." renamed="This computer cannot do that now."
         ! tree_has shell/plugins/vgs.power/PowerLogic.js "$renamed" || unavailable="$renamed"
         nl_plugin Power vgs.power 1 danger circle-alert '[]' "" "Could not switch user" "$unavailable" ;;
     18) nl_plugin Windows vgs.windows 1 "" lock-open '[]' '"transient": <true>' "Group unlocked" "" ;;
     19) nl_plugin VGS core 1 warning terminal '[]' "" "SSH session" \
-         "The session opened in your existing terminal. VGS could not confirm keyboard focus there." ;;
+         "The session opened in your existing terminal. VGS could not confirm keyboard focus there. Select that terminal before typing." ;;
     20) nl_plugin "VGS Components" vgs.gallery 1 success check '[]' "" "Theme saved" "Paper Dawn is in your theme list." ;;
     21) nl_send Slack "[acme] from Ada Lovelace" \
          "I went through the release notes for 4.2 and left comments on the migration section. The rollback steps still mention the old config path, and the screenshots in the setup guide show the previous settings layout. Can you take the docs part? I will update the changelog and tag the release once CI is green. Also, the demo for Thursday moved to 15:00, so we have a bit more time to test the import flow." \

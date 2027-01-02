@@ -15,6 +15,40 @@ const windowSource = fs.readFileSync(path.join(dir, "Window.qml"), "utf8");
 const pageSource = fs.readFileSync(path.join(dir, "PluginPage.qml"), "utf8");
 const same = (got, want) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want);
 
+function verifyBindFailures() {
+    const source = fs.readFileSync(path.join(dir, "KeyField.qml"), "utf8");
+    const world = { life: { gone: false }, found: { key: "SUPER+SPACE" }, console: { warn() {} } };
+    world.root = world;
+    vm.runInNewContext(source.slice(source.indexOf("    function removeLine("), source.indexOf("    function pickAnotherKey(")), world);
+    const undo = { token: "fixture-private" };
+    for (const [restore, error, expected] of [
+        [false, "refused: user-bind=busy", /remove.*another.*wait/i],
+        [true, "refused: user-bind=busy", /put.*back.*another.*wait/i],
+        [true, "refused: user-bind=no-undo token=fixture-private", /Undo.*no longer.*manually/],
+        [true, "refused: hypr=user-bind path=/fixture-private/user.lua moved line=4 places=0", /put.*back.*original.*manually/],
+        [false, "refused: hypr=user-bind path=/fixture-private/user.lua not-whole line=2 key=F7", /remove.*line.*shortcut.*check/i],
+        [false, "refused: user-bind=lines count=2 key=F7", /remove.*more than one.*check/i],
+        [false, 'refused: user-bind=unread reply="fixture-private"', /removed.*Undo.*manually/],
+        [false, "refused: user-bind=edit-failed", /remove.*why.*check/i],
+        [false, "refused: hypr=unreadable path=/fixture-private/user.lua error=EACCES", /remove.*read.*check/i],
+        [true, "refused: hypr=unwritable path=/fixture-private/user.lua error=EROFS", /put.*back.*write.*check/i],
+        [false, "refused: hypr=changed path=/fixture-private/user.lua", /remove.*changed.*check/i],
+        [true, "refused: hypr=outside-config path=/fixture-private/user.lua", /put.*back.*outside.*manually/i],
+        [false, "refused: hypr=wiring-file-absent path=/fixture-private/user.lua", /remove.*missing.*check/i],
+        [true, "fixture-private", /put.*back.*why.*check/i]
+    ]) {
+        const fail = (_, done) => done({ ok: false, error });
+        world.capture = { removeUserBind: fail, restoreUserBind: fail };
+        world.removed = restore ? undo : null;
+        if (restore) world.undoRemoval();
+        else world.removeLine({});
+        assert.match(world.problem, expected, error);
+        assert.doesNotMatch(world.problem, /fixture-private/);
+        assert.equal(world.removed, restore ? undo : null);
+    }
+}
+verifyBindFailures();
+
 // Real producers: Plugins/Config, PluginLogic's setting/key/action/secret
 // judges, SecretWriter, Registry.managerRows and HyprlandLayer.problems.
 // The expected cause stays independent of the mapper's pattern table.
@@ -79,6 +113,10 @@ const CASES = [
     ["refused: requirements=acme.example reason=satisfied", /All tools are installed/],
     ["refused: notices=full limit=8", /Close an open setup notice/],
     ["refused: tui=core/plugin-add reason=launcher-missing", /missing its terminal launcher, xdg-terminal-exec/],
+    ...["unread", "none", "ambiguous", "failed", "unconfirmed"].map(reason =>
+        [`refused: tui=core/ssh reason=focus-${reason}`, /existing terminal.*keyboard focus.*before typing/]),
+    ["refused: tui=core/ssh reason=launcher-failed", /could not open your terminal.*try again/i],
+    ["refused: tui=core/ssh reason=launcher-reply", /could not confirm.*session.*Check your terminal before trying again/],
     ["refused: secret=slack:T0ACME reason=busy", /saving another account/],
     ...["undeclared", "unlisted"].map(reason => [`refused: secret=slack:T0ACME reason=${reason}`, /account is no longer available/]),
     ["refused: secret=slack:T0ACME reason=not-offered", /account has changed/],
@@ -97,7 +135,7 @@ const CASES = [
     ["build failed: service: file:///fixture/Service.qml:12: No such type", /plugin could not start/],
     ["refused: restart=owed", /Restart VGS/],
     ["refused: page-open=cancelled", /cancelled/],
-    ["refused: page-open=unsaved", /could not be saved/],
+    ["refused: page-open=unsaved", /could not be saved.*Check your edits.*try again/],
     ["hyprland: appearance declaration ignored for acme.example: already owned by acme.other", /Another plugin controls the window appearance/],
     ["hyprland: input:scroll_factor for acme.example:speed skipped: already set by acme.other:speed", /Another plugin controls this setting/],
     ["hyprland: input:scroll_factor for acme.example:speed skipped: want=whole-number", /saved setting is invalid/],
@@ -208,6 +246,9 @@ function verify(logic) {
     // The problem explanation is the product result: key spelling, display
     // name and actionable page reference, not the raw diagnostic ids.
     const pages = load(path.join(core, "..", "Commons", "PageReference.js"));
+    const unsaved = logic.line("refused: page-open=unsaved", [], shortcutText, { page: "vgs.voice", tab: "Settings" });
+    same([pages.parse(unsaved).page, pages.parse(unsaved).tab], ["vgs.voice", "Settings"]);
+    assert.match(unsaved, /Check your edits.*try again/);
     for (const [shortcut, displayed] of [["SUPER+COMMA", "Super+Comma"], ["SUPER+PERIOD", "Super+Period"], ["SUPER+code:44", "Super+Ж"]])
     for (const holder of ["acme.other", "acme.other:toggle"]) {
         const text = logic.line("hyprland: " + shortcut + " for acme.example:toggle skipped: already bound by " + holder,

@@ -94,7 +94,7 @@ FocusScope {
     // The flyout explains a reason when it disables the checkbox, and a
     // confirmed refusal even while the checkbox can open Settings.
     readonly property string hotspotNotice: [hotspot.warning, hotspot.problem, expanded || !canToggleHotspot || hotspot.refused ? hotspot.disabledReason : ""]
-        .filter(text => text !== "").join("\n")
+        .filter((text, index, lines) => text !== "" && lines.indexOf(text) === index).join("\n")
     readonly property string hotspotInput: hotspotForm === null ? "" : hotspotForm.input
     readonly property bool hotspotIdle: hotspot.pending === "" && !busy
     readonly property bool canToggleHotspot: !unavailable && hotspotIdle && (hotspotActive ||
@@ -245,7 +245,9 @@ FocusScope {
             if (!showHotspot || hotspotForm === null) return;
             hotspotForm.write(helper);
         };
-        const reply = answered(Logic.submitHotspot(kind, leaseId, feed));
+        const reply = Logic.submitHotspot(kind, leaseId, feed);
+        if (reply === "unavailable") localProblem = hotspot.disabledReason || "The hotspot is unavailable. Check Wi-Fi and reopen Network.";
+        else answered(reply);
         return reply;
     }
     function activate(row) {
@@ -821,7 +823,8 @@ FocusScope {
                     objectName: "network-hotspot-dialog"
                     shown: root.showHotspot && root.expanded && !root.hotspotActive && !root.hotspotNeedsTools
                     title: "Hotspot"
-                    message: [root.hotspotNotice, root.localProblem].filter(text => text !== "").join("\n")
+                    message: root.hotspotNotice.split("\n").concat(root.localProblem)
+                        .filter((text, index, lines) => text !== "" && lines.indexOf(text) === index).join("\n")
                     actions: [
                         { label: "Cancel", role: "cancel" },
                         { label: "Start", role: "accept", enabled: root.hotspotIdle && root.hotspot.disabledReason === "" && root.hotspotInput !== "" }

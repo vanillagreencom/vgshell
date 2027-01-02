@@ -430,9 +430,9 @@ FocusScope {
         Repeater {
             model: [
                 root.problem,
-                root.listReason === "" ? "" : "VGS could not load your themes. " + BrowserLogic.reasonText(root.listReason),
-                root.catalogReason === "" ? "" : "VGS could not load the list of new themes. " + BrowserLogic.reasonText(root.catalogReason),
-                root.imagesReason === "" ? "" : "VGS could not load the wallpapers. " + BrowserLogic.reasonText(root.imagesReason)
+                root.listReason === "" ? "" : "VGS could not load your themes. " + BrowserLogic.listProblem(root.listReason),
+                root.catalogReason === "" ? "" : "VGS could not load the list of new themes. " + BrowserLogic.listProblem(root.catalogReason),
+                root.imagesReason === "" ? "" : "VGS could not load the wallpapers. " + BrowserLogic.listProblem(root.imagesReason)
             ].filter(line => line !== "")
             // A failure reads by its mark, not by its colour, on a solid
             // plate of the theme's surface that no wallpaper reaches, so

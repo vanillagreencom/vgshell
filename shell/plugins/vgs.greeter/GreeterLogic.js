@@ -502,7 +502,7 @@ function unattendedRestartState(step) {
         break;
     case "ready:leftover":
         rows.unattendedRestart = { tone: "warning", text: "Still on", action: "off",
-            hint: "The computer still starts without the disk password." };
+            hint: "The disk key still lets the computer start without the disk password. Choose Turn off to ask for it again." };
         break;
     case "unknown:status-unavailable":
         rows.unattendedRestart = { tone: "info", text: "VGS checks this at the next start", hint: RESTART_RISK, action: "on" };
@@ -513,8 +513,8 @@ function unattendedRestartState(step) {
         rows.unattendedRestart = { tone: "ok", text: "On", hint: RESTART_RISK, action: "off" };
         break;
     case "unknown:reconcile":
-        rows.unattendedRestart = { tone: "warning", text: "The setup stopped before the end", action: "off",
-            hint: "The computer may still start without passwords. Choose Turn off to bring both passwords back." };
+        rows.unattendedRestart = { tone: "warning", text: "The disk key change is unfinished", action: "off",
+            hint: "The computer may still start without passwords. Choose Turn off to check the disk key and ask for both passwords again." };
         break;
     case "denied:overlay-root":
         unavailable = ["Not possible now", "You started the computer from a snapshot. Restart it without choosing a snapshot to change this."];
@@ -525,8 +525,17 @@ function unattendedRestartState(step) {
     case "absent:boot-setup-unsupported":
         unavailable = ["Not possible on this computer", "Needs an encrypted disk, a security chip (TPM) and the VGS login screen"];
         break;
+    case "unknown:journal-unreadable":
+        unavailable = ["VGS could not read the disk key record", "Ask your administrator to check the record against the disk keys before restarting"];
+        break;
+    case "unknown:root-unreadable":
+        unavailable = ["VGS could not check the system disk", "Ask your administrator to check which disk the computer starts from"];
+        break;
+    case "unknown:boot-setup-unverified":
+        unavailable = ["VGS could not verify the startup setup", "Ask your administrator to check the encrypted disk and the security chip"];
+        break;
     default:
-        unavailable = ["VGS could not check this", "VGS checks again each time you open Settings"];
+        unavailable = ["VGS could not check this", "Open Settings again to retry the check"];
     }
     if (unavailable) rows.unattendedRestart = { tone: "info", text: unavailable[0], hint: unavailable[1], available: false };
     return rows;

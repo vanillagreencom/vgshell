@@ -231,7 +231,7 @@ FocusScope {
         });
         if (reply !== "ok") {
             job = null;
-            problem = BrowserLogic.reasonText(reply);
+            problem = "The wallpaper could not be changed. " + BrowserLogic.wallpaperProblem(reply);
         }
     }
 
@@ -247,7 +247,7 @@ FocusScope {
             else root.reapply(name, kind);
         }, kind === "update" ? { update: true } : undefined);
         if (reply !== "ok") {
-            finish(BrowserLogic.reasonText(reply));
+            finish(BrowserLogic.wallpaperProblem(reply));
             return;
         }
         downloading = shell.theme.last.downloading;
@@ -545,8 +545,8 @@ FocusScope {
         Repeater {
             model: [
                 root.problem,
-                root.imagesReason === "" ? "" : "VGS could not load the wallpapers. " + BrowserLogic.reasonText(root.imagesReason),
-                root.catalogReason === "" ? "" : "VGS could not load the list of new themes. " + BrowserLogic.reasonText(root.catalogReason)
+                root.imagesReason === "" ? "" : "VGS could not load the wallpapers. " + BrowserLogic.listProblem(root.imagesReason),
+                root.catalogReason === "" ? "" : "VGS could not load the list of new themes. " + BrowserLogic.listProblem(root.catalogReason)
             ].filter(line => line !== "")
             // A failure reads by its mark, not by its colour, on a solid
             // plate of the theme's surface that no wallpaper reaches, so

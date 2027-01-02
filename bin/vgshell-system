@@ -3308,7 +3308,7 @@ verb_unattended() { # apply|undo
       # The transaction verified the key and committed the journal before
       # publishing the advisory reading for Settings.
       printf 'ok system=unattended-restart state=unknown reason=status-unavailable enrollment=committed\n'
-      printf 'Start without passwords is on, but VGS could not check it for Settings.\n'
+      printf 'Start without passwords is on. VGS could not read the status for Settings. Open Settings again to check.\n'
       return
     fi
     [[ $probe_state == ready && $probe_reason == armed ]] ||

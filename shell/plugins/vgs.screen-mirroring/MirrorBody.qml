@@ -29,6 +29,9 @@ Column {
     readonly property Item initialFocus: pairing ? pin.first : !idle ? stop : tvs.count > 0 && tvs.disabledReason === "" ? tvs : options.focusItem
     readonly property var missing: shell === null ? [] : shell.requirements.missing
     readonly property bool discoveryOff: !!values.discovery && values.discovery.action === true
+    readonly property bool discoveryBlocked: discoveryOff || values.discovery?.available === false || values.discovery?.action === "tools"
+    readonly property string discoveryMessage: discoveryOff ? "Avahi, the service that finds devices, is off."
+        : values.discovery?.hint || "VGS could not check Avahi. Open Settings again to retry the check."
     readonly property var tools: missing.filter(name => name === "python3" || name === "avahi-browse")
     readonly property var receiver: values.receiver || ({ phase: "off", name: "" })
     readonly property bool receiving: receiver.phase === "on" || receiver.phase === "starting"
@@ -59,7 +62,7 @@ Column {
     function toggleOptions() { options.expanded = !options.expanded; }
     function save(key, value) {
         const reply = shell.configure.set(key, value);
-        writeProblem = reply === "ok" ? "" : "Could not save. Try again.";
+        writeProblem = reply === "ok" ? "" : Reply.line(reply);
     }
     onPairingChanged: {
         pin.clear();
@@ -108,7 +111,7 @@ Column {
             y: heading.topForLeadingIcon(height)
             description: "Searching for screens"
             Tooltip { text: parent.description }
-            visible: root.idle && root.devices.length === 0 && !root.discoveryOff && root.tools.length === 0
+            visible: root.idle && root.devices.length === 0 && !root.discoveryBlocked && root.tools.length === 0
         }
     }
     Column {
@@ -120,7 +123,7 @@ Column {
             visible: root.message !== ""
             tone: "warning"
             plain: true
-            title: root.message
+            title: root.mirror.problem === "firewall" && root.values.firewall?.available === false ? root.values.firewall.hint : root.message
             text: root.mirror.problem === "unreachable"
                 ? "The TV may be off, or this network does not let devices see each other. Turn the TV on, or use an HDMI cable." : ""
             linkText: root.mirror.problem === "doubletake" ? "Install"
@@ -132,10 +135,10 @@ Column {
         }
         Callout {
             width: parent.width
-            visible: root.discoveryOff || root.tools.length > 0
+            visible: root.discoveryBlocked || root.tools.length > 0
             tone: "warning"
-            text: root.tools.length ? "To share to a TV, install " + Logic.toolNames(root.tools) + "." : "The service that finds devices is off."
-            linkText: root.tools.length ? "Install" : "Turn on"
+            text: root.tools.length ? "To share to a TV, install " + Logic.toolNames(root.tools) + "." : root.discoveryMessage
+            linkText: root.tools.length ? "Install" : root.discoveryOff ? "Turn on" : ""
             onActivated: {
                 if (root.tools.length) root.shell.requirements.offer(root.tools);
                 else root.shell.status.act("discovery");
@@ -168,7 +171,7 @@ Column {
         }
         Label {
             width: parent.width
-            visible: root.devices.length === 0 && !root.discoveryOff && !root.tools.length && root.message === ""
+            visible: root.devices.length === 0 && !root.discoveryBlocked && !root.tools.length && root.message === ""
             role: "hint"
             wrapMode: Text.Wrap
             text: root.mirror.searching ? "Looking for TVs on this network"
@@ -224,7 +227,7 @@ Column {
             visible: root.active && !!root.mirror.warning
             role: "hint"
             wrapMode: Text.Wrap
-            text: root.mirror.warning === "soundOnBoth" ? "Sound also plays on this computer." : "Sound is unavailable on the TV."
+            text: root.mirror.warning === "soundOnBoth" ? "Sound also plays on this computer." : "Sound is unavailable on the TV. Choose Here under Sound before starting again."
         }
         Button {
             id: stop
@@ -321,10 +324,10 @@ Column {
             : root.receiver.phase === "starting" ? "Starting AirPlay"
             : root.receiver.phase === "stopping" ? "Stopping AirPlay"
             : block === "tools" ? "To show an iPhone, iPad or Mac here, install " + Logic.toolNames(root.receiverTools) + ". " + action
-            : block === "discovery" ? action ? "The service that finds devices is off. " + action : root.values.discovery?.hint || "Check the discovery service on this computer"
+            : block === "discovery" ? root.discoveryMessage + (action ? " " + action : "")
             : block === "firewall" ? action ? "Your firewall blocks AirPlay to this computer. " + action : root.values.receiverFirewall?.hint || "Check the firewall on this computer"
             : block === "offline" ? root.receiver.phase === "ended" ? "AirPlay stopped. Reconnect to Wi-Fi or Ethernet." : "Connect to Wi-Fi or Ethernet."
-            : root.receiver.phase === "ended" ? "AirPlay stopped. Turn it on again." : ""
+            : root.receiver.phase === "ended" ? "AirPlay stopped. VGS could not tell why. Turn it on again." : ""
         hintLink: action
         onHintLinkActivated: {
             if (block === "tools") root.shell.requirements.offer(root.receiverTools);

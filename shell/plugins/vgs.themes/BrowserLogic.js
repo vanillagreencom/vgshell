@@ -525,38 +525,81 @@ function applied(result) {
 var REASON_TEXT = [
     [/busy/, "VGS is still changing a theme. Wait until it is finished."],
     [/start-failed/, "VGS could not start this. Try again."],
-    [/output-unreadable|unreadable/, "The theme files could not be read. Try again."],
+    [/output-unreadable/, "VGS could not read the result. Check whether the change took effect before trying again."],
+    [/unreadable/, "The theme files could not be read. Try again."],
     [/(?:redirect-)?not-https/, "VGS stopped this download because its address is not secure. Choose another theme or wallpaper."],
     [/launcher-missing/, "The setup window could not open, because the program xdg-terminal-exec is missing. Reinstall VGS to get it back."],
     [/sha256|checksum|\bsize\b|\bpin\b/, "The downloaded file is not the one VGS expected. Try the download again."],
     [/download|fetch|network|http/, "The download failed. Check your connection and try again."],
     [/unwritable|writing|permission/, "VGS could not save the theme files. Check folder permissions and try again."],
     [/wiring-conflict|selection-refused/, "VGS could not change the settings of the app. Check its settings and try again."],
-    [/not-detected/, "The app is not installed."],
+    [/not-detected/, "VGS could not find the app. Check that it is installed, then apply the theme again."],
     [/not-found|absent|missing/, "The theme or image is missing. Choose another one."],
     [/name-mismatch/, "This theme is damaged: its name and its folder do not match. Choose another theme."],
-    [/malformed|schema|json|unknown|invalid|archive|symlink|outside|unsafe/, "VGS cannot use this theme. Choose another one."]
+    [/malformed|schema|json|invalid|archive|symlink|outside|unsafe/, "VGS cannot use this theme. Choose another one."]
 ];
 
 function reasonText(reason) {
     for (var i = 0; i < REASON_TEXT.length; i++)
         if (REASON_TEXT[i][0].test(String(reason))) return REASON_TEXT[i][1];
-    return "That did not work. Try again or choose another theme.";
+    return "VGS could not tell why. Try again or choose another theme.";
+}
+
+// Opening a view asks the service for fresh lists, even after a failed read.
+function listProblem(reason) {
+    if (reason === "busy") return reasonText(reason);
+    const cause = reason === "start-failed" ? "VGS could not start the check."
+        : reason === "output-unreadable" ? "VGS could not read the result."
+        : reason === "unreadable" ? "VGS could not read the files."
+        : "VGS could not tell why.";
+    return cause + " Close and reopen this view to try again.";
+}
+
+function appProblem(reason) {
+    if (reason === "placeholder") return "VGS could not fill the app template. Check for a VGS update.";
+    if (reason === "reload-failed") return "VGS could not reload the app. Reopen it to see the theme.";
+    if (reason === "reload-refused") return "VGS refused the reload command. Reopen the app to see the theme.";
+    if (reason === "reload-timeout") return "The app took too long to reload. Reopen it to see the theme.";
+    if (reason === "unreadable") return "VGS could not read the app's settings. Check the file and apply the theme again.";
+    if (reason === "unwritable") return "VGS could not save the app's settings. Check the file permissions and apply the theme again.";
+    if (reason === "changed") return "The app's settings changed during the update. Check them and apply the theme again.";
+    if (reason === "wiring-conflict" || reason === "selection-refused" || reason === "not-detected") return reasonText(reason);
+    return "VGS could not tell why. Check the app settings and apply the theme again.";
+}
+
+function wallpaperProblem(reason) {
+    if (reason === "no-backgrounds") return "This theme has no wallpapers. Choose a wallpaper in Wallpapers.";
+    if (reason === "no-image") return "The download contains no images. Choose another wallpaper.";
+    if (reason === "oversize") return "The download is too large. Choose another wallpaper.";
+    if (reason === "not-applied") return "No theme is in use. Apply a theme and try again.";
+    if (reason === "malformed-screen") return "VGS could not use that screen name. Choose another screen.";
+    if (reason === "outside") return "This image is outside the available wallpaper folders. Choose another wallpaper.";
+    if (reason === "not-an-image" || reason === "not-a-file" || reason === "symlink")
+        return "VGS cannot use this file as a wallpaper. Choose another wallpaper.";
+    if (reason === "absent" || reason === "missing" || reason === "not-found") return "The wallpaper is missing. Choose another one.";
+    if (reason === "unreadable") return "VGS could not read the wallpaper files. Try again or choose another wallpaper.";
+    if (reason === "unwritable") return "VGS could not save the wallpaper settings. Check folder permissions and try again.";
+    if (reason === "malformed") return "VGS could not read the wallpaper settings. Check them before trying again.";
+    if (reason === "changed") return "The theme or catalog changed during the download. Reopen Wallpapers and try again.";
+    if (reason === "busy" || reason === "start-failed" || reason === "output-unreadable" || /sha256|checksum|size|pin|not-https|download|fetch|network|http/.test(reason))
+        return reasonText(reason);
+    return "VGS could not tell why. Try again or choose another wallpaper.";
 }
 
 function problem(step, name, result, packages) {
     switch (step) {
     case "install":
+        if (result.reason === "exists") return "Could not install " + label(name, packages) + ". A theme folder already exists. Choose another theme.";
         return result.state === "ok" ? "" : "Could not install " + label(name, packages) + ". " + reasonText(result.reason);
     case "apply":
-        if (result.state === "partial") return label(name, packages) + " is on, but some apps did not change. The Themes panel says which.";
+        if (result.state === "partial") return label(name, packages) + " is on, but some apps did not change. The Themes panel lists them. Check their settings and apply the theme again.";
         return applied(result) ? "" : "Could not apply " + label(name, packages) + ". " + reasonText(result.reason);
     case "download":
-        return result.state === "ok" ? "" : "Could not download wallpapers for " + label(name, packages) + ". " + reasonText(result.reason);
+        return result.state === "ok" ? "" : "Could not download wallpapers for " + label(name, packages) + ". " + wallpaperProblem(result.reason);
     case "update":
-        return result.state === "ok" ? "" : "Could not update wallpapers for " + label(name, packages) + ". " + reasonText(result.reason);
+        return result.state === "ok" ? "" : "Could not update wallpapers for " + label(name, packages) + ". " + wallpaperProblem(result.reason);
     case "set":
-        return result.state === "ok" ? "" : "Could not set " + name + ". " + reasonText(result.reason);
+        return result.state === "ok" ? "" : "Could not set " + name + ". " + wallpaperProblem(result.reason);
     default:
         throw new Error("step=" + JSON.stringify(step));
     }
@@ -568,7 +611,7 @@ function problem(step, name, result, packages) {
 // error with the reason when the package is not applied.
 function applyNotice(name, result, packages) {
     if (result.state === "partial")
-        return { title: "Some apps did not take " + label(name, packages), message: "The Themes panel lists them.", tone: "warning", icon: "palette" };
+        return { title: "Some apps did not take " + label(name, packages), message: "The Themes panel lists them. Check their settings and apply the theme again.", tone: "warning", icon: "palette" };
     if (applied(result)) return null;
     return { title: "Could not apply " + label(name, packages), message: reasonText(result.reason), tone: "danger", icon: "palette" };
 }

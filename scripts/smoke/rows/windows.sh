@@ -24,6 +24,7 @@
 # loads: shell/plugins/vgs.capture/* shell/plugins/vgs.automations/* shell/plugins/vgs.devtools/* shell/plugins/vgs.gallery/* shell/plugins/vgs.keyhints/* shell/plugins/vgs.system/* -- a run-time load by a computed name
 # loads: shell/Hosts/AppWindow.qml -- a startup file the row observes
 # loads: shell/plugins/*/manifest.json -- a catalog read of every plugin's manifest
+# loads: shell/plugins/vgs.windows/* shell/plugins/vgs.notifications/* -- the group shortcut and its transient card
 set -euo pipefail
 # vgs.jarvis holds `dictation` and the shell finds no voxtype.
 expected_errors+=("${dictation_absent_errors[@]}")
@@ -73,6 +74,13 @@ expect "the nested instance reloads hyprland.lua after the rule control" ok hypr
 expect "the IPC opens the Settings window for the keyboard rows" ok ipc shell summon window vgs.settings '{}'
 expect_poll "the Settings window is focused for the keyboard rows" "[\"$shell_class\", \"Plugins\"]" active_window
 expect_poll "the shell reads the Settings window holding the keyboard" true window_keyboard vgs.settings
+notes_on "the group shortcut"
+expect_poll "the single Settings window still has focus" "[\"$shell_class\", \"Plugins\"]" active_window
+windows_group_before="$(ipc smoke readInstance service vgs.windows finished)" || fail "the Windows service is unreadable"
+type_keys -M logo -M ctrl -k g -m ctrl -m logo || fail "sending the group shortcut failed"
+expect_poll "the ungrouped press finishes" "$((windows_group_before + 1))" ipc smoke readInstance service vgs.windows finished
+expect_poll "the group shortcut explains why the window cannot lock" 1 plugin_card_count Windows "This window is in no group." "Group it with another window first."
+notes_off "the group shortcut"
 rest_pointer || fail "moving the pointer off the Settings window failed"
 if open_other "$sandbox/toplevel-windows.log"; then
   expect_poll "the new window takes the focus" '["smoke.other", "Other window"]' active_window

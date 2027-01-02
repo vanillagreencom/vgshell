@@ -308,6 +308,10 @@ function verify(logic, producer, readiness = setup) {
 
     // A failed install (the manager's installFailures entry).
     const failure = { action: "install", manager: "pacman", packages: ["pkg-a", "pkg-b"], lines: ["error: failed retrieving file", "error: failed to commit transaction"] };
+    const silent = problems(allDone, ["required-a"], on, { ...failure, lines: [], run: "7-1" })[0];
+    same([silent.text.includes("could not tell why"), silent.buttons[0].label], [true, "Try again"], "a quiet failure identifies the missing cause and offers retry");
+    const unstarted = problems(allDone, ["required-a"], on, { ...failure, lines: [], run: null })[0];
+    same([unstarted.text.includes("setup window"), unstarted.buttons[0].label], [true, "Try again"], "a failed launch names the setup window and offers retry");
     const twice = problems(allDone, ["required-a", "required-b"], on, failure);
     same(twice.map(row => [row.key, row.kind, offered(row), row.output.length]), [[T("required-a"), "failed", [["retry", "Try again", ["required-a", "required-b"]]], 2], [T("required-b"), "failed", [["retry", "Try again", ["required-a", "required-b"]]], 0]],
         "a failed install: each required tool it held failed, and the first alone draws the last lines");
