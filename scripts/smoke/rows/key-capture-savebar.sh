@@ -66,8 +66,10 @@ expect_poll "Saved expiry: the key field has the keyboard again" true settings_k
 geometry expect_poll "Saved expiry: Plugins has fitted the saved key" fitted kcs_fit_ready
 # The existing floating-window resize dispatcher is exercised by
 # rows/settings.sh; read its actual size before the coordinate sequence.
-expect "Saved expiry: Plugins takes the overflowing fixture size" ok hypr dispatch 'hl.dsp.window.resize({ x = 600, y = 329, relative = false, window = "title:^Plugins$" })'
-geometry expect_poll "Saved expiry: the compositor reports the fixture size" '[[600, 329]]' window_of Plugins size
+# The reveal leaves Unbind a third down the viewport, so a short window
+# keeps the scroll past the button's height when the page loses a line.
+expect "Saved expiry: Plugins takes the overflowing fixture size" ok hypr dispatch 'hl.dsp.window.resize({ x = 600, y = 249, relative = false, window = "title:^Plugins$" })'
+geometry expect_poll "Saved expiry: the compositor reports the fixture size" '[[600, 249]]' window_of Plugins size
 geometry expect_poll "Saved expiry: the Keys viewport overflows" overflowing kcs_overflow
 coordinate_observation "Saved expiry" kcs_expire_click
 expect_poll "Saved expiry: the sampled Unbind click stores null" null settings_key
