@@ -885,7 +885,7 @@ expect_poll "the widget draws the unavailable icon" '"volume-off"' snd_widget ic
 expect_poll "the widget says sound is not available" '"Sound is not available"' snd_widget tooltip
 expect "a step answers unavailable" "refused: sound=unavailable" ipc vgs.sound invoke step up
 expect "System opens on the Sound section without PipeWire" ok ipc shell summon window vgs.system '{"pane":"vgs.sound"}'
-expect_poll "the pane says sound is not available" true snd_texts_hold EmptyState 'Sound is not available'
+expect_poll "the pane says sound is not working" true snd_texts_hold EmptyState 'Sound is not working'
 expect "System hides" ok ipc shell hide window vgs.system
 devices_audio_start >"$sandbox/sound-audio.out"
 expect "the private PipeWire starts again" started cat "$sandbox/sound-audio.out"
