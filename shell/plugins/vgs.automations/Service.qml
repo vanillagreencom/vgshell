@@ -77,7 +77,7 @@ Item {
     // as the handoff expects.
     function syncJob(text) {
         const request = Logic.syncJobRequest(text, listed === null ? [] : listed.automations.map(row => row.id));
-        if (request === null) return { ok: false, reason: "Automations could not read this request." };
+        if (request === null) return { ok: false, reason: "Automations could not read this request. Check the job in Automations and try again from Local Sync." };
         const payload = request.action === "new" ? { sync: { available: request.available } } : { remove: request.id };
         const reply = shell.surfaces.summon("window", JSON.stringify(payload));
         if (reply === "ok") return { ok: true, reason: "" };
@@ -87,7 +87,7 @@ Item {
         // host's other refusals name no such cause.
         if (reply.indexOf("refused: open-failed=") === 0)
             return { ok: false, reason: "Automations holds an unsaved change. Save or discard it, then try again." };
-        return { ok: false, reason: "Automations could not open its window. Try again." };
+        return { ok: false, reason: "Automations could not open its window. VGS could not tell why. Open Automations and try again." };
     }
 
     function request(args) {

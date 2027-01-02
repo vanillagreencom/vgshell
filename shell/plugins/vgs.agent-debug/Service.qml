@@ -208,14 +208,14 @@ Item {
     // cancels it. The answer tells the sender why it could not.
     function handed(text) {
         const facts = Debug.syncFacts(text) ?? Debug.jarvisFacts(text);
-        if (facts === null) return { ok: false, reason: "Agent Debug could not read this failure." };
+        if (facts === null) return { ok: false, reason: "Agent Debug could not read the failure details. Try again from the app that sent them." };
         if (draft !== null) return { ok: false, reason: "A diagnosis is already waiting. Run or cancel it first." };
         draft = facts;
         const reply = shell.surfaces.summon("window", JSON.stringify({ draft: true }));
         if (reply === "ok") return { ok: true, reason: "" };
         draft = null;
         console.error("agent-debug: draft window " + reply);
-        return { ok: false, reason: "Agent Debug could not open its window. Try again." };
+        return { ok: false, reason: "Agent Debug could not open its window. It could not tell why. Try again." };
     }
 
     // The window's Run: Diagnose for the waiting draft, through the agent
@@ -275,11 +275,11 @@ Item {
         }
         if (Debug.isHandoff(agent)) {
             const target = targets.find(row => row.key === agent);
-            const result = target === undefined ? { ok: false, reason: "Your saved receiver is no longer installed." }
+            const result = target === undefined ? { ok: false, reason: "Your saved receiver is no longer installed. Choose another agent for this diagnosis." }
                 : !target.available ? { ok: false, reason: target.reason } : target.open(Diagnose.prompt(args.slice(1), ""));
             if (result.ok) return "ok";
             recoveryArgs = args.slice(1);
-            recoveryReason = result.reason;
+            recoveryReason = result.reason || "The receiver could not open the diagnosis. VGS could not tell why. Choose another agent.";
             const reply = shell.surfaces.summon("window", "{}");
             if (reply === "ok") return "recovery";
             console.error("agent-debug: recovery " + reply);

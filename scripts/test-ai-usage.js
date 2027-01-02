@@ -872,6 +872,23 @@ usage.read(process.argv[2], process.env, { origin: process.argv[3], copilotOrigi
             "a failed run keeps each account's read time");
         assert.equal(failedRun.readAt, NOW + 2, "a failed check still completed");
         assert.equal(View.merge(null, null, NOW + 2).readAt, NOW + 2, "a failed first check still completed");
+        const noReading = View.merge(null, null, NOW + 2);
+        assert.equal(noReading.failed, true);
+        assert.equal(noReading.accounts.length, 0);
+        assert.match(View.batchFailure(noReading), /check failed.*Check now/i);
+        const later = View.merge(first, null, NOW + 2 * HOUR);
+        assert.equal(later.failed, true);
+        assert.equal(later.readAt, NOW + 2 * HOUR);
+        assert.equal(later.accounts[0].readAt, NOW);
+        assert.match(View.batchFailure(later), /check failed.*Check now/i);
+        assert.match(View.panel(later, NOW + 2 * HOUR)[0].note, /2h ago/);
+        const recovered = View.merge(later, reading("ok", []), NOW + 3 * HOUR);
+        assert.equal(recovered.failed, false);
+        assert.equal(View.batchFailure(recovered), "");
+        const empty = View.merge(later, { accounts: [] }, NOW + 4 * HOUR);
+        assert.equal(empty.failed, false);
+        assert.equal(View.batchFailure(empty), "");
+        assert.equal(empty.accounts.length, 0);
 
         // A limited read, the endpoint turning away a frequent read, keeps
         // the last figures with the time they were read, reads limited and
@@ -887,12 +904,16 @@ usage.read(process.argv[2], process.env, { origin: process.argv[3], copilotOrigi
         assert.deepEqual(plainOf(limitedAgain.accounts[0]), keptClaude, "a second limited read keeps the first figures and their time");
         assert.deepEqual(plainOf(View.merge(limitedRead, null, NOW + 6 * 60000).accounts.map(row => [row.state, row.readAt])),
             [["limited", NOW], ["stale", NOW + 5 * 60000]], "a failed run leaves a limited account as it was");
+        const mixedAge = View.merge(limitedRead, null, NOW + 6 * 60000);
+        const mixedCards = View.panel(mixedAge, mixedAge.readAt);
+        assert.match(mixedCards.find(row => row.id === "claude-a").note, /6m ago/);
+        assert.match(mixedCards.find(row => row.id === "codex-b").note, /1m ago/);
         assert.deepEqual(plainOf((({ state, readAt, windows }) => [state, readAt, windows.length])(
             View.merge(limitedRead, reading("failed", []), NOW + 6 * 60000).accounts[0])), ["stale", NOW, 1],
         "a failed read after a limited one turns the kept figures stale");
         const card = (usage, now) => { const r = View.panel(usage, now)[0]; return [r.state, r.note, r.noteTone, r.windows.length]; };
         assert.deepEqual(card(limitedRead, NOW + 5 * 60000), ["limited", "", "normal", 1], "kept figures draw no note");
-        assert.deepEqual(card(limitedRead, NOW + 26 * HOUR), ["limited", View.STALE_NOTE, "warning", 1],
+        assert.deepEqual(card(limitedRead, NOW + 26 * HOUR), ["limited", View.LIMITED_RESET_NOTE, "warning", 1],
             "kept figures past a window's reset draw the stale warning");
         assert.deepEqual(card(limitedRead, NOW + 26 * HOUR - 1), ["limited", "", "normal", 1], "a reset not yet passed is no warning");
         assert.deepEqual(shown(limitedRead, null, NOW + 5 * 60000), [true, 80, "warning"], "the bar counts the kept share");
@@ -901,11 +922,15 @@ usage.read(process.argv[2], process.env, { origin: process.argv[3], copilotOrigi
         const staleTip = tip(failedRead, NOW + 5 * 60000);
         const limitedTip = tip(limitedRead, NOW + 5 * 60000);
         assert.deepEqual([limitedTip === okTip, staleTip === okTip], [true, false], "kept figures before a reset add nothing to the tooltip");
-        assert.equal(tip(limitedRead, NOW + 26 * HOUR), tip(failedRead, NOW + 26 * HOUR), "kept figures past a reset take the stale tooltip");
+        assert.match(tip(limitedRead, NOW + 26 * HOUR), /limited.*reset.*Check now/i);
+        assert.match(tip(failedRead, NOW + 26 * HOUR), /failed.*Check now/i);
+        assert.match(card(limitedRead, NOW + 26 * HOUR)[1], /limited.*reset.*Refresh/i);
+        assert.match(card(failedRead, NOW + 1)[1], /failed.*old.*Check now/i);
         const limitedFirst = View.merge(null, reading("limited", []), NOW);
         assert.deepEqual(plainOf([limitedFirst.accounts[0].state, limitedFirst.accounts[0].windows, limitedFirst.accounts[0].readAt]),
             ["limited", [], null], "a limited first read holds no figures");
         const limitedEmpty = View.panel(limitedFirst, NOW)[0];
+        assert.match(limitedEmpty.note, /limited.*wait.*Check now/i);
         assert.deepEqual([limitedEmpty.note, limitedEmpty.noteTone], [View.UNREAD_NOTE, "normal"],
             "a limited account with no figures says why it is empty");
         assert.deepEqual(shown(limitedFirst), [true, 79, "normal"], "a limited account adds no share");
@@ -936,6 +961,7 @@ usage.read(process.argv[2], process.env, { origin: process.argv[3], copilotOrigi
         assert.equal(View.panel(limitedTen, tenOn)[0].note, "");
         assert.equal(View.panel(View.merge(first, reading("failed", []), tenOn), tenOn)[0].note, View.STALE_NOTE);
         const never = View.merge(null, reading("failed", []), NOW);
+        assert.match(card(never, NOW)[1], /could not read.*Check now/i);
         assert.deepEqual(plainOf(never.accounts[0].windows), [], "a failed first read holds no window");
         assert.deepEqual(shown(View.merge(null, { accounts: [never.accounts[0]], partial: "" }, NOW)), [true, null, "normal"],
             "a failed read shows no share");
@@ -981,6 +1007,8 @@ usage.read(process.argv[2], process.env, { origin: process.argv[3], copilotOrigi
         assert.deepEqual(row(View.merge(null, reading("expired", []), NOW), "claude"), ["warning", false, true], "an expired sign-in waits on its tool");
         // The core admits each sign-in value for the provider's optional step.
         const judged = Judge.validateManifest(JSON.parse(fs.readFileSync(path.join(__dirname, "..", "shell", "plugins", "vgs.ai-usage", "manifest.json"), "utf8")), "/vgs.ai-usage").manifest;
+        for (const usage of [noReading, later, recovered, empty])
+            assert.equal(Judge.statusWrite(judged, {}, "usage", usage).ok, true);
         for (const usage of [null, first, only("no-plan"), View.merge(null, reading("failed", []), NOW), View.merge(null, reading("expired", []), NOW)])
             assert.equal(Judge.statusWrite(judged, {}, "claude", View.signIn(usage, "claude")).ok, true, "the status judge admits the sign-in: " + JSON.stringify(View.signIn(usage, "claude")));
         assert.equal(View.signIn(View.merge(null, reading("expired", []), NOW), "claude").text, View.EXPIRED.claude);
@@ -1205,14 +1233,14 @@ usage.read(process.argv[2], process.env, { origin: process.argv[3], copilotOrigi
     await control("limited-run-stale", "UsageView.js", 'if (row.state === "ok") copy.state = "stale";',
         'if (row.state === "ok" || row.state === "limited") copy.state = "stale";', views);
     await control("limited-past-reset-ignored", "UsageView.js",
-        ': row.state === "stale" || (row.state === "limited" && pastReset(row, now)) ? STALE_NOTE', ': row.state === "stale" ? STALE_NOTE', views);
+        ': row.state === "limited" && pastReset(row, now) ? LIMITED_RESET_NOTE', ': false ? LIMITED_RESET_NOTE', views);
     await control("reset-boundary", "UsageView.js", "item.resetsAt <= now; });", "item.resetsAt < now; });", views);
     await control("unread-note-dropped", "UsageView.js", '            : row.state === "limited" && row.windows.length === 0 ? UNREAD_NOTE\n', "", views);
     await control("reading-order-kept", "UsageView.js", 'return windows.filter(function (item) { return !shortLimit(item.name); })\n        .concat(windows.filter(function (item) { return shortLimit(item.name); }));',
         "return windows;", views);
     await control("full-weekly-ignored", "UsageView.js", "    if (full.length > 0) return full;\n", "", views);
     await control("limited-tip-past-reset", "UsageView.js",
-        'if (row.state === "stale" || (row.state === "limited" && pastReset(row, now))) stale = true;', 'if (row.state === "stale") stale = true;', views);
+        'if (row.state === "limited" && pastReset(row, now)) limitedReset = true;', 'if (false) limitedReset = true;', views);
     await control("limited-unused-ignored", "UsageView.js", 'return (row.state === "ok" || row.state === "limited") && row.windows.length > 0',
         'return row.state === "ok" && row.windows.length > 0', views);
     await control("kept-read-time-dropped", "UsageView.js", "                readAt: last.readAt });", "                readAt: now });", views);
@@ -1220,7 +1248,7 @@ usage.read(process.argv[2], process.env, { origin: process.argv[3], copilotOrigi
         "return accountCopy(row, { email: email, readAt: null });", views);
     await control("run-read-time-dropped", "UsageView.js", "var copy = accountCopy(row, { readAt: row.readAt });", "var copy = accountCopy(row);", views);
     await control("failed-check-time-kept", "UsageView.js", "}), readAt: now, gatewayKey: previous.gatewayKey", "}), readAt: previous.readAt, gatewayKey: previous.gatewayKey", views);
-    await control("first-failed-check-time-absent", "UsageView.js", "return { accounts: [], readAt: now, gatewayKey: null };", "return { accounts: [], readAt: null, gatewayKey: null };", views);
+    await control("first-failed-check-time-absent", "UsageView.js", "return { accounts: [], readAt: now, gatewayKey: null, failed: true };", "return { accounts: [], readAt: null, gatewayKey: null, failed: true };", views);
     await control("limited-warned", "UsageView.js", 'noteTone: warning !== "" ? "warning" : "normal"',
         'noteTone: warning !== "" || row.state === "limited" ? "warning" : "normal"', views);
     await control("limited-signed-out", "UsageView.js", 'return row.state === "ok" || row.state === "stale" || row.state === "limited"; }))',
@@ -1315,6 +1343,35 @@ usage.read(process.argv[2], process.env, { origin: process.argv[3], copilotOrigi
     const hides = folder => {
         const View = viewIn(folder);
         const plainOf = value => JSON.parse(JSON.stringify(value));
+        const Reply = load(path.join(tree, "shell/Commons/Reply.js"));
+        const source = fs.readFileSync(path.join(folder, "Panel.qml"), "utf8");
+        let answer = "refused: user-config=malformed path=/private";
+        let finish;
+        const panel = {
+            Reply, View, rows: [{ id: "claude-a" }], console: { warn() {} },
+            Qt: { TabFocusReason: 1, MouseFocusReason: 2 },
+            cardOf: () => null, refreshButton: { forceActiveFocus() {} },
+            shell: {
+                settings: {}, configure: { set: () => answer },
+                surfaces: { openPage(page, tab, done) { finish = done; return "ok"; } }
+            }
+        };
+        panel.root = panel;
+        for (const name of ["hide", "openSettingsFile"])
+            require("node:vm").runInNewContext(source.match(new RegExp("    function " + name + "\\([^]*?\\n    \\}"))[0], panel);
+        assert.equal(panel.hide("claude-a", "key"), answer);
+        assert.equal(panel.failedSave.action, "Open settings file");
+        assert.doesNotMatch(panel.failedSave.message, /private/);
+        panel.openSettingsFile();
+        answer = "refused: user-config=unreadable";
+        assert.equal(panel.hide("claude-a", "key"), answer);
+        assert.match(panel.failedSave.message, /could not read.*settings file/i);
+        assert.equal(panel.failedSave.action, "");
+        finish("refused: file=/private reason=missing");
+        assert.equal(panel.failedSave.message, Reply.line(answer));
+        answer = "ok";
+        assert.equal(panel.hide("claude-a", "key"), "ok");
+        assert.equal(panel.failedSave, null);
         for (const [settings, want] of [
             [null, [{ name: "1", account: "claude-a" }]],
             [{}, [{ name: "1", account: "claude-a" }]],

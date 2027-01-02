@@ -26,8 +26,9 @@ Item {
     readonly property string checked: View.checkedText(usage === null ? null : usage.readAt, Time.now.getTime())
     readonly property bool fullView: shell !== null && shell.settings.view !== "compact"
     readonly property bool calendarOpen: calendarButton.checked
-    // Why the last Hide failed, or "".
-    property string problem: ""
+    // The last refused Hide and its optional settings-file action.
+    property var failedSave: null
+    readonly property string batchProblem: View.batchFailure(usage)
     // Each reset time in the locale's short time format, which Qt reads from
     // LC_TIME: doc.qt.io/qt-6/qml-qtqml-date.html#toLocaleTimeString-method.
     readonly property var calendar: calendarOpen
@@ -57,14 +58,21 @@ Item {
         const at = ids.indexOf(id);
         const next = at + 1 < ids.length ? ids[at + 1] : at > 0 ? ids[at - 1] : "";
         const reply = shell.configure.set("hidden", View.hiding(shell.settings, id));
-        problem = reply === "ok" ? "" : "The account could not be hidden.";
+        failedSave = Reply.saveRefusal("hidden", reply);
         if (reply !== "ok") {
-            console.warn("ai-usage: hide " + reply);
+            console.warn("ai-usage: hide refused");
             return reply;
         }
         const card = cardOf(next);
         (card === null ? refreshButton : card.menuButton).forceActiveFocus(opener === "key" ? Qt.TabFocusReason : Qt.MouseFocusReason);
         return reply;
+    }
+    function openSettingsFile() {
+        const save = failedSave;
+        if (!save?.action) return;
+        Reply.openSettingsFile(shell.surfaces, save, result => {
+            if (root.failedSave === save) root.failedSave = result;
+        });
     }
     // The card of account ID, or null.
     function cardOf(id) {
@@ -231,18 +239,27 @@ Item {
             }
         }
 
+        Callout {
+            width: layout.contentWidth
+            visible: root.failedSave !== null
+            tone: "warning"
+            text: root.failedSave?.message || ""
+            linkText: root.failedSave?.action || ""
+            onActivated: root.openSettingsFile()
+        }
+
         Label {
             width: layout.contentWidth
-            visible: root.problem !== ""
+            visible: root.batchProblem !== ""
             role: "hint"
             wrapMode: Text.Wrap
-            text: root.problem
+            text: root.batchProblem
             color: Theme.badge.tone.warning.foreground
         }
 
         Label {
             width: layout.contentWidth
-            visible: root.rows.length === 0
+            visible: root.rows.length === 0 && root.batchProblem === ""
             role: "body"
             wrapMode: Text.Wrap
             text: root.usage === null ? "Checking your accounts." : "Sign in to an account or unhide one in AI Usage settings."

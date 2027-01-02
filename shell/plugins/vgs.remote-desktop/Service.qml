@@ -190,7 +190,7 @@ Item {
     // core's requirement notice, which installs them in one press.
     function connect(name) {
         const profile = profiles.find(item => item.name === name);
-        if (profile === undefined) return refuse("profile=" + name, "This computer is no longer in your Remote desktop list.");
+        if (profile === undefined) return refuse("profile=" + name, "This computer is no longer in your list. Add it again in Remote desktop.");
         if (missing.indexOf("gliff") !== -1 || missing.indexOf("systemd-cat") !== -1)
             return shell.requirements.offer(["gliff", "systemd-cat"]);
         const built = Remote.argv(profile);
@@ -216,7 +216,7 @@ Item {
         // sequence; detached's judge needs a JS array (remote-desktop
         // smoke, scripts/validate 2026-11-08).
         const reply = shell.run.detached(Array.from(check.viewer));
-        if (reply !== "ok") return refuse("profile=" + profile.name + " " + reply, "VGS could not start gliff.");
+        if (reply !== "ok") return refuse("profile=" + profile.name + " " + reply, "VGS could not start gliff. Check that gliff can open on this computer and try again.");
         if (profile.window === "fullscreen") fullscreenUntil = Date.now() + 15000;
         return "ok";
     }

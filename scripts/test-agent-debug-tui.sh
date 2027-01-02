@@ -200,7 +200,7 @@ case_unmute_of_an_unmuted_program_is_done() {
 case_unmute_refused_fails_plainly() {
   printf 'refused: user-config=malformed path=/x\n' >"$TMP_ROOT/answer"
   run "$1" firefox
-  [[ $status == 1 && $(cat "$TMP_ROOT/err") != *"user-config"* ]]
+  [[ $status == 1 && $(cat "$TMP_ROOT/err") == *"stays muted. Try again"* && $(cat "$TMP_ROOT/err") != *"user-config"* ]]
 }
 CASES=(case_each_agent_starts_with_the_prompt_and_its_skill case_the_task_prompt_names_the_record_never_its_lines
   case_the_sync_prompt_holds_every_fact case_the_jarvis_prompt_holds_every_fact case_a_short_sync_run_is_refused case_an_older_vgs_copy_is_replaced
@@ -231,7 +231,7 @@ CONTROL_LINES=(
   '  sync) (( $# == 9 )) || refuse ;;'
   'answer="$(vgshell ipc call vgs.agent-debug invoke unmute "$program")" || answer=""'
   '  ok | "refused: program=unmuted") ;;'
-  '  "refused: user-config="*) vgs_tui_error "VGS could not save its settings file, so $program stays muted."; exit 1 ;;'
+  '  "refused: user-config="*) vgs_tui_error "VGS could not save its settings file, so $program stays muted. Try again from Agent Debug in Settings."; exit 1 ;;'
 )
 CONTROL_REPLACEMENTS=(
   '  codex) exec codex --sandbox danger-full-access --ask-for-approval never "$prompt" ;;'

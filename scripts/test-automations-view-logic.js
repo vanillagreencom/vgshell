@@ -9,6 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
+const vm = require("node:vm");
 const { load } = require("../bin/lib/qml-library.js");
 const modules = { "qs.Commons 1.0": { Duration: load(path.join(__dirname, "..", "shell", "Commons", "Duration.js")) } };
 
@@ -21,6 +22,26 @@ function same(got, want, message) {
 }
 
 function run(view, logic) {
+    assert.match(view.networkExplanation({ diagnostic: "unavailable" }), /could not check.*connection.*cancel/i);
+    assert.equal(view.networkExplanation(null), "");
+    assert.equal(view.networkExplanation({ diagnostic: "offline" }), "");
+    assert.match(view.historySecondary({ startedAt: 0, durationMs: null, outcome: "vanished" }, logic), /check.*before.*again/i);
+    assert.match(view.transcriptProblem("refused: tui=transcript reason=busy"), /open.*close/i);
+    assert.match(view.transcriptProblem("refused: transcript=missing"), /no output.*another run/i);
+    assert.doesNotMatch(view.transcriptProblem("refused: private-path"), /private-path/);
+    const source = fs.readFileSync(path.join(path.dirname(viewFile), "Window.qml"), "utf8");
+    const requests = [];
+    const window = {
+        View: view, shell: { tui: { run(name, args) { requests.push([name, args]); return "refused: private-path"; } } }
+    };
+    for (const name of ["openTranscript", "setNotice"])
+        vm.runInNewContext(source.match(new RegExp("    function " + name + "\\([^]*?\\n    \\}"))[0], window);
+    assert.equal(window.openTranscript(""), "refused: transcript=missing");
+    assert.equal(requests.length, 0);
+    assert.match(window.notice.text, /no output.*History/i);
+    assert.equal(window.openTranscript("/example/run"), "refused: private-path");
+    same(requests, [["transcript", ["/example/run"]]]);
+    assert.doesNotMatch(JSON.stringify(window.notice), /private-path/);
     assert.equal(view.outcomeLabel("failed-start"), "Could not start");
     assert.equal(view.outcomeLabel("timeout"), "Time limit reached");
     assert.equal(view.outcomeLabel("unexpected: reason=unknown"), "Result unavailable");

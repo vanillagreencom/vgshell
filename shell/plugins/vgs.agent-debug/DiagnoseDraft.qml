@@ -39,7 +39,10 @@ FocusScope {
     // Read the draft the service holds.
     function read() {
         const reply = shell.ipc.call("draft", "");
-        const current = reply.indexOf("{") === 0 ? JSON.parse(reply) : { facts: null, agent: "", choices: [], usable: false };
+        const unreadable = reply.indexOf("{") !== 0;
+        const current = unreadable ? { facts: null, agent: "", choices: [], usable: false } : JSON.parse(reply);
+        problem = unreadable ? "VGS could not read the draft. Close this window and try again."
+            : current.facts === null ? "This diagnosis is no longer waiting. Close this window and ask again." : "";
         facts = current.facts;
         agent = current.agent;
         choices = current.choices;
@@ -57,7 +60,9 @@ FocusScope {
     function choose(name) {
         const reply = shell.ipc.call("draft-agent", name);
         problem = "";
-        choiceProblem = reply === "ok" ? "" : "VGS could not save this agent. Try again.";
+        choiceProblem = reply === "ok" ? ""
+            : reply === "refused: agent=not-offered" ? "This agent is no longer offered. Choose another agent."
+            : Reply.line(reply);
         read();
     }
     // The window closed on this draft, or turned to another screen: the
@@ -71,7 +76,12 @@ FocusScope {
     function runDraft() {
         const reply = shell.ipc.call("draft-run", "");
         if (reply === "ok") shell.surfaces.hide("window");
-        else if (reply !== "recovery") problem = "The agent could not open. Check its installation, then try again.";
+        else if (reply === "refused: draft=none") problem = "This diagnosis is no longer waiting. Close this window and ask again.";
+        else if (reply === "refused: agent=none") problem = "No agent is set. Choose an agent in Agent Debug settings, then choose Run.";
+        else if (reply === "busy" || reply.endsWith(" reason=busy")) problem = "A diagnosis is already open. Finish it, then choose Run again.";
+        else if (reply.endsWith(" reason=busy-other")) problem = "Another window is using the terminal. Finish there, then choose Run again.";
+        else if (reply.endsWith(" reason=launcher-missing")) problem = Reply.line(reply);
+        else if (reply !== "recovery") problem = "VGS could not open the diagnosis. It could not tell why. Choose Run to try again.";
     }
     // The facts in the order the prompt names them (Diagnose.js).
     readonly property var rows: facts === null ? [] : facts.kind === "jarvis" ? [

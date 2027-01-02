@@ -15,6 +15,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const vm = require("node:vm");
 const { load } = require("../bin/lib/qml-library.js");
 
 const root = path.join(__dirname, "..");
@@ -263,4 +264,96 @@ assert.equal(builder.prompt(["crash", "ad x;$(id)", "4242", "SIGSEGV", "2026-11-
     "A program crashed on this computer and I want to know why.\nWhat systemd-coredump recorded:\n- Program: ad x;$(id)\n- Process ID: 4242\n- Binary: /usr/bin/ad-crasher\n- Signal: SIGSEGV\n- Time: 2026-11-03T13:40:00-08:00\nUse the vgs-diagnose skill.\nDiagnose only: change nothing on this computer.");
 assert.equal(builder.prompt(["task", "acme.tools", "install", "pacman", "cups, gum", "2026-11-03T13:40:00-08:00", "/run/record.json"], "/skill/SKILL.md"),
     "A VGS setup task failed on this computer and I want to know why.\n- Task: install the tools of the VGS plugin acme.tools\n- Package manager: pacman\n- Packages: cups, gum\n- Time: 2026-11-03T13:40:00-08:00\n- Run record: /run/record.json\nUse the vgs-diagnose skill. If you cannot load skills, read /skill/SKILL.md and follow it.\nDiagnose only: change nothing on this computer.");
+// Run the actual display handlers against scripted replies, without opening
+// a terminal, reading a journal or handing a prompt to a receiver.
+function handlers(file, first, end, state) {
+    const source = fs.readFileSync(path.join(dir, file), "utf8");
+    const start = source.indexOf("    function " + first + "(");
+    const stop = source.indexOf(end, start);
+    assert.ok(start >= 0 && stop > start);
+    return vm.runInNewContext(source.slice(start, stop) + "\nthis", state);
+}
+const Debug = load(path.join(dir, "Debug.js"), modules);
+const service = handlers("Service.qml", "handed", "    // The window's Run", {
+    Debug, draft: null, shell: { surfaces: { summon: () => "refused: private" } }, console: { error() {} }
+});
+assert.match(service.handed("private").reason, /could not read.*try again/i);
+const facts = JSON.stringify({ kind: "jarvis", cause: "", title: "Failure", at: 1 });
+assert.match(service.handed(facts).reason, /window.*could not tell why.*try again/i);
+assert.equal(service.draft, null);
+let answer;
+const draft = handlers("DiagnoseDraft.qml", "read", "    // An agent installed", {
+    shell: { ipc: { call: () => answer } }, problem: "", choosing: false
+});
+answer = "refused: private";
+draft.read();
+assert.match(draft.problem, /read the draft.*try again/i);
+assert.doesNotMatch(draft.problem, /private/);
+answer = JSON.stringify({ facts: null, agent: "", choices: [], usable: false });
+draft.read();
+assert.match(draft.problem, /no longer waiting/i);
+answer = JSON.stringify({ facts: { kind: "jarvis" }, agent: "Codex", choices: [], usable: true });
+draft.read();
+assert.equal(draft.problem, "");
+const choose = handlers("DiagnoseDraft.qml", "choose", "    // The window closed", {
+    Reply: load(path.join(root, "shell", "Commons", "Reply.js")), shell: draft.shell, read() {}
+});
+answer = "refused: agent=not-offered";
+choose.choose("codex");
+assert.match(choose.choiceProblem, /no longer offered/i);
+answer = "refused: user-config=unreadable private";
+choose.choose("codex");
+assert.match(choose.choiceProblem, /read.*settings file/i);
+assert.doesNotMatch(choose.choiceProblem, /private/);
+const launch = handlers("DiagnoseDraft.qml", "runDraft", "    // The facts in the order", { shell: draft.shell, Reply: choose.Reply });
+for (const [reply, expected] of [
+    ["refused: draft=none", /no longer waiting/i],
+    ["refused: agent=none", /choose an agent/i],
+    ["busy", /already open/i],
+    ["refused: tui=diagnose reason=launcher-missing", /xdg-terminal-exec/],
+    ["refused: private", /could not tell why.*Run/i]
+]) {
+    answer = reply;
+    launch.runDraft();
+    assert.match(launch.problem, expected);
+    assert.doesNotMatch(launch.problem, /private/);
+}
+const recovery = handlers("RecoveryChoice.qml", "open", "    function missing(", { shell: draft.shell, Reply: choose.Reply });
+answer = "refused: private";
+recovery.open();
+assert.match(recovery.reason, /could not read.*try again/i);
+assert.doesNotMatch(recovery.reason, /private/);
+answer = '{"waiting":false}';
+recovery.open();
+assert.match(recovery.reason, /no failure is open/i);
+answer = '{"waiting":true,"reason":"The receiver is busy."}';
+recovery.open();
+assert.equal(recovery.reason, "The receiver is busy.");
+for (const [reply, expected] of [
+    ["refused: recovery=choice", /no longer waiting/i],
+    ["refused: recovery=agent-missing", /install Codex/i],
+    ["busy", /already open/i],
+    ["refused: tui=diagnose reason=launcher-missing", /xdg-terminal-exec/],
+    ["refused: private", /could not tell why.*try again/i]
+]) {
+    answer = reply;
+    recovery.choose("codex");
+    assert.match(recovery.problem, expected);
+    assert.doesNotMatch(recovery.problem, /private/);
+}
+const receiver = handlers("Service.qml", "diagnose", "    function terminal(", {
+    agent: "handoff:fixture/compose", Debug, Diagnose: builder, targets: [],
+    shell: { surfaces: { summon: () => "ok" } }
+});
+assert.equal(core.settingRefusal(manifest, "agent", receiver.agent), "");
+assert.equal(Debug.chosen(receiver.agent, ["claude", "codex", "copilot", "pi", "opencode"]), receiver.agent);
+const entry = JSON.parse(facts);
+assert.equal(receiver.diagnose({ kind: "jarvis", entry }), "recovery");
+assert.match(receiver.recoveryReason, /no longer installed.*choose another/i);
+receiver.targets = [{ key: receiver.agent, available: false, reason: "The receiver is muted." }];
+assert.equal(receiver.diagnose({ kind: "jarvis", entry }), "recovery");
+assert.equal(receiver.recoveryReason, "The receiver is muted.");
+receiver.targets[0].reason = "";
+assert.equal(receiver.diagnose({ kind: "jarvis", entry }), "recovery");
+assert.match(receiver.recoveryReason, /could not tell why.*choose another/i);
 console.log(`test-agent-debug: ok lines=${LINES.length} bodies=${TASK_BODIES.length} controls=${CONTROLS.length}`);

@@ -116,7 +116,7 @@ FocusScope {
             if (held.remove) removeAutomation(held.id);
         } else if (final) {
             heldOpen = null;
-            setNotice("danger", "This automation is no longer listed.", "");
+            setNotice("danger", "This automation is no longer listed. Choose another automation.", "");
         }
     }
 
@@ -422,9 +422,9 @@ FocusScope {
     }
 
     function openTranscript(path) {
-        if (path === "") return "refused: transcript=missing";
-        const reply = shell === null ? "refused: shell=none" : shell.tui.run("transcript", [path]);
-        if (reply !== "ok") setNotice("danger", "The transcript TUI did not open.", reply);
+        const reply = path === "" ? "refused: transcript=missing"
+            : shell === null ? "refused: shell=none" : shell.tui.run("transcript", [path]);
+        if (reply !== "ok") setNotice("danger", View.transcriptProblem(reply), "");
         return reply;
     }
 
@@ -520,7 +520,7 @@ FocusScope {
         onLoaded: root.testTranscript = text()
         onLoadFailed: error => {
             console.warn("automations: transcript=" + path + " error=" + error);
-            root.testTranscript = "Could not read this run's output. Open another run.";
+            root.testTranscript = "VGS could not read this run’s output. Try opening it again in History or choose another run.";
         }
     }
 

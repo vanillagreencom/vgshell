@@ -79,7 +79,7 @@ case_anything_but_one_service_unit_is_refused() {
   local row
   local -a argv
   run "$1"
-  [[ $status == 2 && -z $calls ]] || { detail="argv=none"; return 1; }
+  [[ $status == 2 && -z $calls && $(cat "$TMP_ROOT/err") == *"could not identify the job"*"View log"* ]] || { detail="argv=none"; return 1; }
   for row in "${REFUSED[@]}"; do
     IFS=$'\t' read -r -a argv <<<"$row"
     [[ ${#argv[@]} -gt 0 ]] || argv=("")

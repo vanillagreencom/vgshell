@@ -957,8 +957,8 @@ function stepWord(step) {
 }
 
 // What a leak check reads of the kill switch with STEP its system step:
-// `none` when the step rules out a table (absent, or denied for NixOS,
-// systemd or nftables), so the check judges it off; else `read`, its
+// `none` when the step rules out a table (absent, or a denial with
+// confirmed inventory absence), so the check judges it off; else `read`, its
 // status. A table can be armed while the step reads anything else: an
 // update that changes the step's files leaves the installed ones running
 // until Set up, a failed unit leaves the table in place, and the status
@@ -969,15 +969,12 @@ function absentDenial(reason) {
 }
 function checkKillPlan(step) {
     const word = stepWord(step);
-    return word === "absent" || (word === "denied" && (KILL_RULED_OUT.indexOf(step.reason) !== -1
-        || absentDenial(step.reason) !== undefined)) ? "none" : "read";
+    return word === "absent" || (word === "denied" && absentDenial(step.reason) !== undefined) ? "none" : "read";
 }
-// The kill switch status a leak check judges from a status read while
-// the step reads READY or not: STATUS, killStatus's reading, or null for
-// not set up when the step is not set up and the status command never
-// started, since the step installs it (vgshell-system vpn-kill-switch).
-function checkKillStatus(ready, status, started) {
-    return !ready && !started ? null : status;
+// Only a confirmed absence can give the check null. A status made stale
+// by a release or a command that never started cannot establish off.
+function checkKillStatus(status, interrupted) {
+    return interrupted ? killStatus(-1, "", "") : status;
 }
 
 // The value the service publishes as `killSwitchState`, which the flyout
@@ -1421,7 +1418,7 @@ function countAbove(a, b) {
     return a.length !== b.length ? a.length > b.length : a > b;
 }
 // The kill switch as one check reads it, from STATUS, killStatus's
-// reading or null while the kill switch is not set up: `holding` (armed,
+// reading or null when the step rules out a table: `holding` (armed,
 // its tunnel gone), `on` (armed: passing, or unavailable, which arms
 // closed), `off` or `unknown`, with its refused count and, against BEFORE,
 // the last check's reading, the count then and whether it rose.
@@ -1435,7 +1432,7 @@ function killReading(status, before) {
 }
 
 // One check of profile UUID over READINGS { uuid, link (linkRead), status
-// (killStatus, or null while the kill switch is not set up), ipv4 and
+// (killStatus, or null when the step rules out a table), ipv4 and
 // ipv6 (routeRead), dns (dnsRead), public (insights or publicPlan's
 // failure, or null when not asked) }, with BEFORE the last check's
 // `kill`, or null, and HOST, when given, the one name whose lookups DNS

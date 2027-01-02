@@ -1177,7 +1177,8 @@ function killSwitchSuite(logic, service, profiles) {
         assert.equal(releaseNeeded(absent, reading, logic.killStatus(1, "")), true);
         assert.equal(releaseNeeded(absent, reading, null, true), true);
         assert.equal(releaseNeeded(absent, reading, null, false, true), true);
-        assert.equal(logic.checkKillPlan(absent), logic.checkKillPlan(denied));
+        assert.equal(logic.checkKillPlan(absent), "none", cause + " with proven absence");
+        assert.equal(logic.checkKillPlan(denied), "read", cause + " without proof");
         assert.deepEqual(logic.killSwitchSetup(absent), logic.killSwitchSetup(denied), "denied setup wording");
         const view = step => logic.killSwitchView(logic.killSwitchState(step, reading, null, false, "", false), named);
         assert.deepEqual(view(absent), view(denied), "denied switch wording");
@@ -2347,20 +2348,21 @@ function leakCheckSuite(logic, service = serviceSource, leak = leakSource) {
     // only where the step rules one out; anywhere else its status, since
     // an installed table outlives an update or a failed unit and the
     // status socket answers any user. A status command that never started
-    // reads not set up while the step is not set up.
+    // cannot establish that the firewall is off.
     for (const [name, step, plan] of [
         ["before the first probe", undefined, "read"], ["set up", { state: "ready", reason: "granted" }, "read"],
         ["needs setting up", { state: "needed", reason: "not-set-up" }, "read"], ["units failed", { state: "needed", reason: "units-failed" }, "read"],
         ["NixOS setup", { state: "nixos", reason: "" }, "read"], ["unread", { state: "unknown", reason: "hash-failed" }, "read"],
         ["another account's", { state: "denied", reason: "other-account" }, "read"], ["denied for a reason it does not name", { state: "denied", reason: "other" }, "read"],
-        ["absent", { state: "absent", reason: "" }, "none"], ["NixOS", { state: "denied", reason: "nixos-unsupported" }, "none"],
-        ["no systemd", { state: "denied", reason: "systemd-missing" }, "none"], ["no nftables", { state: "denied", reason: "nft-missing" }, "none"]
+        ["absent", { state: "absent", reason: "" }, "none"], ["NixOS", { state: "denied", reason: "nixos-unsupported" }, "read"],
+        ["no systemd", { state: "denied", reason: "systemd-missing" }, "read"], ["no nftables", { state: "denied", reason: "nft-missing" }, "read"],
+        ["unknown denial", { state: "denied", reason: "other-account-never-set-up" }, "read"],
+        ["unconfirmed probe", { state: "unknown", reason: "nft-missing-never-set-up" }, "read"]
     ]) assert.equal(logic.checkKillPlan(step), plan, name);
     const holdingHome = status("holding", 42);
-    for (const [name, ready, started, expected] of [
-        ["set up, read", true, true, holdingHome], ["set up, never started", true, false, holdingHome],
-        ["not set up, read", false, true, holdingHome], ["not set up, no status command", false, false, null]
-    ]) assert.deepEqual(logic.checkKillStatus(ready, holdingHome, started), expected, name);
+    const unread = logic.killStatus(-1, "", "");
+    assert.deepEqual(logic.checkKillStatus(holdingHome, false), holdingHome);
+    assert.deepEqual(logic.checkKillStatus(holdingHome, true), unread);
 
     // The service's wiring over doubles: `with` resolves bare names on the
     // owner, as QML does.
@@ -2381,7 +2383,9 @@ function leakCheckSuite(logic, service = serviceSource, leak = leakSource) {
         return owner;
     };
     for (const [name, step, reads] of [["set up", { state: "ready" }, true], ["needs setting up", { state: "needed", reason: "not-set-up" }, true],
-        ["absent", { state: "absent" }, false]]) {
+        ["absent", { state: "absent" }, false],
+        ["no nft, inventory present", { state: "denied", reason: "nft-missing" }, true],
+        ["no nft, inventory absent", { state: "denied", reason: "nft-missing-never-set-up" }, false]]) {
         const owner = checkOwner(step);
         owner.checkStatus();
         assert.deepEqual([owner.killReader.running, owner.killReader.forCheck, plain(owner.handed)], reads ? [true, true, []] : [false, false, [null]], name);
@@ -2395,16 +2399,20 @@ function leakCheckSuite(logic, service = serviceSource, leak = leakSource) {
     assert.ok(ended, "the status reader's end");
     const finishStatus = new Function("root", "Logic", "killText", "killErrors", "killDeadline", "console", "leakCheck", "reader", "with (reader) {" + ended[1] + "}");
     const line = "state=holding reason=tunnel-down blocked=42 tunnel=wg-home profile=" + HOME + " peers=\n";
-    for (const [name, ready, completion, killStatus, handed] of [
+    for (const [name, ready, completion, killStatus, handed, stale, releasing] of [
         ["set up", true, { code: 0, status: 0 }, holdingHome, holdingHome],
         ["not set up, read", false, { code: 0, status: 0 }, null, holdingHome],
-        ["not set up, no status command", false, null, null, null],
+        ["not set up, no status command", false, null, null, unread],
+        ["a stale read", true, { code: 0, status: 0 }, null, unread, true, false],
+        ["a release during the read", true, { code: 0, status: 0 }, null, unread, false, true],
+        ["an interrupted read", false, { code: 0, status: 1 }, null, unread],
         ["set up, no status command", true, null, logic.killStatus(-1, "", ""), logic.killStatus(-1, "", "")]
     ]) {
         const handedReads = [];
         const owner = { killReady: ready, killStatus: null, killSettling: false, stage: null, killArm: null, killUnarmed: "", readKillStatus() {}, armRead() {}, switchArmRead() {},
             codeOf: done => done === null || done.status !== 0 ? -1 : done.code };
-        const reader = { running: false, completion, forCheck: true, settles: false, again: false, stale: false };
+        owner.releasing = !!releasing;
+        const reader = { running: false, completion, forCheck: true, settles: false, again: false, stale: !!stale };
         finishStatus(owner, logic, { text: completion === null ? "" : line }, { text: "" }, { stop() {} }, { warn() {} },
             { statusRead(read) { handedReads.push(read); } }, reader);
         assert.deepEqual(plain([owner.killStatus, handedReads]), plain([killStatus, [handed]]), name);
@@ -2456,6 +2464,11 @@ function leakCheckSuite(logic, service = serviceSource, leak = leakSource) {
     const unreadKill = plain(logic.checkView(done({ status: logic.killStatus(1, "", ""), ipv4: wlan }), connected, ""));
     assert.ok(unreadKill.killShown && unreadKill.kill.error !== "", "an unread kill switch shows, with its reason");
     assert.match(unreadKill.kill.error, /choose Check/i);
+    for (const failure of [unread, logic.killStatus(1, "", "vgs-kill-switch: refused: status=unreadable")]) {
+        const view = plain(logic.checkView(done({ status: failure }), connected, ""));
+        assert.deepEqual([view.killShown, view.kill.text], [true, "Could not check"]);
+        assert.match(view.kill.error, /could not read the kill switch.*Choose Check/i);
+    }
     assert.match(unreadKill.families[0].error, /choose Check/i);
     const leaking = plain(logic.checkView(done({ ipv6: wlan, dns: wifiDomain }), connected, ""));
     assert.deepEqual(leaking.families.map(family => family.error !== ""), [false, true, true]);
@@ -3900,9 +3913,9 @@ try {
         ["an unread kill switch is unknown", 'return kill.state === "unknown" ? unknown("kill") :', "return false ? unknown(\"kill\") :"],
         ["the links the kill switch passes leak", 'if (passed !== undefined) return verdict("leak", passed);', ""],
         ["the provider is asked only with lookups in the tunnel", 'if (dns === "tunnel" || dns === "blocked") return', "if (true) return"],
-        ["a step rules out a table only for its reasons", "KILL_RULED_OUT.indexOf(step.reason) !== -1", "true"],
+        ["a denial rules out a table only with confirmed absence", "absentDenial(step.reason) !== undefined", "true"],
         ["an absent step rules out a table", 'return word === "absent" || (', "return ("],
-        ["a missing status command is no table only while not set up", "return !ready && !started ? null : status;", "return !started ? null : status;"],
+        ["an interrupted status read is unknown", 'return interrupted ? killStatus(-1, "", "") : status;', "return interrupted ? null : status;"],
         ["a list that outdates a result drops it", 'return row === undefined || (row.state === "activated") !== check.active;', "return false;"],
         ["a change in flight holds its own profile", "if (isPlain(action) && action.uuid === check.uuid) return false;", ""],
         ["the kill switch line hides while off", 'killShown: result.kill.state !== "off"', "killShown: true"],
@@ -3924,7 +3937,7 @@ try {
         ["the check's status read runs while the step is not set up", 'if (!registered || !(killReady || killStep?.reason === "units-failed" || checkWantsStatus)) return;', 'if (!registered || !(killReady || killStep?.reason === "units-failed")) return;'],
         ["a step that rules out a table hands none", 'if (Logic.checkKillPlan(killStep) === "none") {', "if (!killReady) {"],
         ["the check's own read leaves the switch's reading", '            if (!stale && !root.releasing && (root.killReady || root.killStep?.reason === "units-failed")) {\n                const failed', "            if (true) {\n                const failed"],
-        ["the status read hands the check its reading", "leakCheck.statusRead(stale || root.releasing ? null : Logic.checkKillStatus(root.killReady, next, completion !== null));", "leakCheck.statusRead(next);"],
+        ["the status read hands the check its reading", "leakCheck.statusRead(Logic.checkKillStatus(next, stale || root.releasing || completion === null));", "leakCheck.statusRead(next);"],
         ["a wait whose again starts no read decides at this end", '            if (!running) {\n                if (root.stage', '            if (false) {\n                if (root.stage']
     ]) {
         assert.equal(serviceSource.split(needle).length - 1, 1, name);

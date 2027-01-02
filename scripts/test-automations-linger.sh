@@ -40,14 +40,17 @@ for tool in bash id cat mkdir; do ln -s -- "$(command -v "$tool")" "$tools/$tool
 # The library draws its header with gum; the stand-in prints its words.
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*"\n' >"$tools/gum"
 chmod 755 "$tools/gum"
-# answers: `yes`, `no`, or `fail` for a show-user that exits 1.
+# The enable refusal follows the same off reading as a normal setup.
 cat >"$stub/loginctl" <<SH
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$TMP_ROOT/calls"
 if [[ \$1 == show-user ]]; then
   state="\$(<"$TMP_ROOT/state")"
   [[ \$state == fail ]] && exit 1
+  if [[ \$state == refused ]]; then state=no; fi
   printf '%s\n' "\$state"
+elif [[ \$1 == enable-linger && \$(<"$TMP_ROOT/state") == refused ]]; then
+  exit 7
 fi
 exit 0
 SH
@@ -85,7 +88,11 @@ case_leaves_it_on() {
 }
 case_refuses_unreadable() {
   linger "$1" fail "$stub" VGS_TUI_UNATTENDED=1 --
-  [[ $status == 1 && $first == "Could not check whether automations can run while you are logged out. Try again." && $calls == "show-user $user --property=Linger --value" ]]
+  [[ $status == 1 && $first == "VGS could not read whether automations run while you are logged out. Check the login service, then try again." && $calls == "show-user $user --property=Linger --value" ]]
+}
+case_reports_failed_enable() {
+  linger "$1" refused "$stub" VGS_TUI_UNATTENDED=1 --
+  [[ $status == 7 && $(cat "$TMP_ROOT/err") == *"could not confirm"*"open this setup again"* && $calls == "show-user $user --property=Linger --value"$'\n'"enable-linger $user" ]]
 }
 case_refuses_without_loginctl() {
   linger "$1" no "$TMP_ROOT/empty" VGS_TUI_UNATTENDED=1 --
@@ -102,7 +109,7 @@ case_refuses_outside_the_presenter() {
   setsid -w env -i PATH="$stub:$tools" bash "$1" >/dev/null 2>"$TMP_ROOT/err" </dev/null || status=$?
   [[ $status == 2 && $(head -n 1 "$TMP_ROOT/err") == "automations: refused: tui=missing" ]]
 }
-CASES=(case_asks_before_enabling case_keeps_off_without_an_answer case_leaves_it_on case_refuses_unreadable case_refuses_without_loginctl case_refuses_an_argument case_refuses_outside_the_presenter)
+CASES=(case_asks_before_enabling case_keeps_off_without_an_answer case_leaves_it_on case_refuses_unreadable case_reports_failed_enable case_refuses_without_loginctl case_refuses_an_argument case_refuses_outside_the_presenter)
 mkdir -p "$TMP_ROOT/empty"
 for case in "${CASES[@]}"; do
   if "$case" "$script"; then ok "${case#case_}"; else fail "${case#case_}: status=$status first=[$first] calls=[${calls//$'\n'/;}]"; fi

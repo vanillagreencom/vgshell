@@ -257,6 +257,16 @@ function verify(logic) {
         assert.doesNotMatch(text, /[a-z][a-z-]*=|start-failed|output-unreadable/, "diagnostic fields stay in logs");
     }
     // bin/automations sync refuses scheduler=none when both schedulers fail.
+    for (const [diagnostic, message] of [
+        ["shell=unknown", /shell.*check/i], ["spawn=EACCES", /could not start.*check/i],
+        ["start=failed", /could not start.*reopen/i], ["systemctl=failed", /systemd.*check/i],
+        ["systemd-run=failed", /systemd.*check/i], ["crontab=failed", /cron.*check/i],
+        ["answer=not-json", /could not read.*check.*before/i], ["file=unreadable", /could not read.*file.*check/i],
+        ["unexpected: private", /could not tell why.*check/i]
+    ]) assert.match(logic.failureText(diagnostic), message, diagnostic);
+    const unavailable = logic.statusValues({ scheduler: "none", linger: "unknown", automations: [] }).scheduler;
+    assert.match(unavailable.text, /no scheduler/i);
+    assert.match(unavailable.hint, /check.*systemd.*cron/i);
     for (const [diagnostic, cause, recovery] of [
         ["scheduler=none", /scheduler is unavailable/, /Open Automations to check its status/],
         ["schedule=invalid", /schedule is invalid/, /Check its dates and times/]
@@ -771,11 +781,11 @@ function verify(logic) {
     // The Engine status: a failure stays until the same operation succeeds.
     let failures = logic.withOutcome({}, "sync", "sync exit=1 Failed to reload");
     failures = logic.withOutcome(failures, "list", "");
-    same(logic.engineProblem(failures), { tone: "danger", text: "The automation request failed. Open Automations to try again." }, "a list that succeeds keeps the sync failure");
+    same(logic.engineProblem(failures), { tone: "danger", text: "The automation request failed. VGS could not tell why. Check the result in Automations before trying again." }, "a list that succeeds keeps the sync failure");
     failures = logic.withOutcome(failures, "prune", "prune exit=1 x");
-    same(logic.engineProblem(failures ).text, "The automation request failed. Open Automations to try again.", "the first operation's failure is named");
+    same(logic.engineProblem(failures ).text, "The automation request failed. VGS could not tell why. Check the result in Automations before trying again.", "the first operation's failure is named");
     failures = logic.withOutcome(failures, "sync", "");
-    same(logic.engineProblem(failures), { tone: "danger", text: "The automation request failed. Open Automations to try again." });
+    same(logic.engineProblem(failures), { tone: "danger", text: "The automation request failed. VGS could not tell why. Check the result in Automations before trying again." });
     same(logic.engineProblem(logic.withOutcome(failures, "prune", "")), { tone: "ok", text: "None" });
     same(logic.withOutcome({}, "list", "x".repeat(300)).list.length, 200);
     assert.throws(() => logic.withOutcome({}, "run", ""), /is not one of sync, list, prune/);

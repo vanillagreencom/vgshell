@@ -22,7 +22,7 @@ set -euo pipefail
 source "${VGS_TUI_LIB:?}"
 host="${1:-}"
 # The host pattern Remote.js holds a profile's Computer to.
-[[ $# == 1 && $host =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*(@[A-Za-z0-9_][A-Za-z0-9._:-]*)?$ ]] || { vgs_tui_error "This sign-in request names no computer."; exit 2; }
+[[ $# == 1 && $host =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*(@[A-Za-z0-9_][A-Za-z0-9._:-]*)?$ ]] || { vgs_tui_error "VGS could not read a valid computer name. Check the Computer field in Remote desktop and choose Set up sign-in again."; exit 2; }
 
 key=""
 for name in id_ed25519 id_ecdsa id_rsa; do
@@ -38,17 +38,17 @@ if [[ -z $key ]]; then
   # ssh-keygen replaces a .pub without asking. A .pub alone is a key whose
   # private half an agent or a hardware token holds.
   if [[ -e $key.pub || -L $key.pub ]]; then
-    vgs_tui_error "You have the public key $(shown "$key.pub") but not its private key, and a new key would replace it. Nothing was changed."
+    vgs_tui_error "You have the public key $(shown "$key.pub") but not its private key, and a new key would replace it. Nothing was changed. Check where the private key is kept before trying again."
     exit 1
   fi
   make=true
 else
   if [[ ! -e $key ]]; then
-    vgs_tui_error "Your key $(shown "$key") is a link to a file that no longer exists. Nothing was changed."
+    vgs_tui_error "Your key $(shown "$key") is a link to a file that no longer exists. Nothing was changed. Check where the link points before trying again."
     exit 1
   fi
   if [[ ! -r $key ]]; then
-    vgs_tui_error "Your account cannot read your key $(shown "$key"). Nothing was changed."
+    vgs_tui_error "Your account cannot read your key $(shown "$key"). Nothing was changed. Check the file owner and permissions before trying again."
     exit 1
   fi
   # ssh, ssh-add and ssh-keygen refuse a key file the user owns that group
@@ -65,7 +65,7 @@ else
     held="" agent=0
     held="$(ssh-add -L 2>/dev/null)" || agent=$?
     if [[ $agent == 2 ]]; then
-      vgs_tui_error "Your key $(shown "$key") has a passphrase, and this session has no SSH agent to hold it. Remote desktop cannot type a passphrase, so it cannot use this key."
+      vgs_tui_error "VGS could not open your key $(shown "$key") without a passphrase. This session has no SSH agent. If your key has a passphrase, start an SSH agent and choose Set up sign-in again."
       exit 1
     fi
     if $derive || ! holds "$held"; then add=true; fi
@@ -95,29 +95,29 @@ esac
 
 if $exposed; then
   vgs_tui_step "Making the key readable only by you"
-  chmod 600 -- "$key" || { vgs_tui_error "VGS could not change who can read the key $(shown "$key")."; exit 1; }
+  chmod 600 -- "$key" || { vgs_tui_error "VGS could not change who can read the key $(shown "$key"). Check the file owner and permissions before trying again."; exit 1; }
 fi
 if $make; then
   vgs_tui_step "Making a key"
   mkdir -p -m 700 -- "$HOME/.ssh"
-  ssh-keygen -q -t ed25519 -N '' -f "$key" </dev/null || { vgs_tui_error "ssh-keygen could not make a key."; exit 1; }
+  ssh-keygen -q -t ed25519 -N '' -f "$key" </dev/null || { vgs_tui_error "ssh-keygen could not make a key. Check that you can write to ~/.ssh and try again."; exit 1; }
 fi
 if $derive; then
   vgs_tui_step "Writing the public key"
-  ssh-keygen -y -f "$key" >"$key.pub.new" && mv -- "$key.pub.new" "$key.pub" || { rm -f -- "$key.pub.new"; vgs_tui_error "ssh-keygen could not read the key $(shown "$key")."; exit 1; }
+  ssh-keygen -y -f "$key" >"$key.pub.new" && mv -- "$key.pub.new" "$key.pub" || { rm -f -- "$key.pub.new"; vgs_tui_error "VGS could not write the public key for $(shown "$key"). Check that you can open the private key and write to ~/.ssh before trying again."; exit 1; }
 fi
 if $add; then
   vgs_tui_step "Opening your key"
-  ssh-add "$key" || { vgs_tui_error "The SSH agent did not take the key, so Remote desktop cannot use it."; exit 1; }
+  ssh-add "$key" || { vgs_tui_error "The SSH agent did not take the key. Check that the agent is running, then choose Set up sign-in again."; exit 1; }
 fi
 vgs_tui_step "Copying the key to $host"
-ssh-copy-id -i "$key.pub" -- "$host" || { vgs_tui_error "The key was not copied to $host."; exit 1; }
+ssh-copy-id -i "$key.pub" -- "$host" || { vgs_tui_error "The key was not copied to $host. Check that you can reach that computer and sign in there before trying Set up sign-in again."; exit 1; }
 # Only this key: an agent's other key or another file's sign-in proves
 # nothing about it. With a passphrase, ssh takes it from the agent.
 if said="$(ssh -o BatchMode=yes -o ConnectTimeout=15 -o IdentitiesOnly=yes -i "$key" -- "$host" true </dev/null 2>&1 >/dev/null)"; then
   vgs_tui_success "This computer signs in to $host with its key."
 elif $locked && ! holds "$(ssh-add -L 2>/dev/null)"; then
-  vgs_tui_error "This computer still cannot sign in to $host: the SSH agent does not hold the key's passphrase."
+  vgs_tui_error "This computer still cannot sign in to $host. VGS could not confirm that the SSH agent holds your key. Check the agent and choose Set up sign-in again."
   exit 1
 else
   # ssh prints its cause lines, such as an agent refusing to sign, before
@@ -128,6 +128,6 @@ else
   while IFS= read -r line; do
     if [[ -n $line ]]; then details+=$'\n'"$line"; fi
   done <<<"${said//$'\r'/}"
-  vgs_tui_error "This computer still cannot sign in to $host with its key.${details:+ ssh said:}$details"
+  vgs_tui_error "This computer still cannot sign in to $host with its key. Check that you can reach that computer and that it accepts your key before trying Set up sign-in again.${details:+ ssh said:}$details"
   exit 1
 fi

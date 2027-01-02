@@ -19,9 +19,10 @@ FocusScope {
     function open() {
         problem = "";
         const reply = shell.ipc.call("recovery", "");
-        const current = reply.indexOf("{") === 0 ? JSON.parse(reply) : { waiting: false };
-        waiting = current.waiting === true;
-        reason = waiting ? current.reason : "No failure is open here. Choose Find out why on a notification about a failure.";
+        const current = reply.indexOf("{") === 0 ? JSON.parse(reply) : null;
+        waiting = current !== null && current.waiting === true;
+        reason = current === null ? "VGS could not read the diagnosis. Close this window and try again."
+            : waiting ? current.reason : "No failure is open here. Choose Find out why on a notification about a failure.";
     }
     // The window closed on this choice, or turned to another: the diagnosis
     // goes.
@@ -31,10 +32,15 @@ FocusScope {
     function choose(agent) {
         const reply = shell.ipc.call("recover", agent);
         if (reply === "ok") shell.surfaces.hide("window");
-        else problem = "This agent could not open. Check its installation, then retry Find out why.";
+        else if (reply === "refused: recovery=choice") problem = "This diagnosis is no longer waiting. Close this window and ask again.";
+        else if (reply === "refused: recovery=agent-missing") problem = "Install " + (agent === "claude" ? "Claude Code" : "Codex") + " in Dev Tools, then try again.";
+        else if (reply === "busy" || reply.endsWith(" reason=busy")) problem = "A diagnosis is already open. Finish it, then try again.";
+        else if (reply.endsWith(" reason=busy-other")) problem = "Another window is using the terminal. Finish there, then try again.";
+        else if (reply.endsWith(" reason=launcher-missing")) problem = Reply.line(reply);
+        else problem = "VGS could not open the diagnosis. It could not tell why. Choose an agent to try again.";
     }
     function missing(agent) {
-        if (!waiting) return "Choose Find out why on a notification about a failure first.";
+        if (!waiting) return reason;
         return shell === null || shell.requirements.missing.indexOf(agent) !== -1
             ? "To diagnose this failure, install " + (agent === "claude" ? "Claude Code" : "Codex") + " in Dev Tools." : "";
     }

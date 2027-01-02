@@ -59,12 +59,14 @@ function usageTone(percent) {
 var NAMES = { claude: "Claude Code", codex: "Codex", copilot: "Copilot", gateway: "AI Gateway" };
 var EXPIRED = { claude: "Open Claude Code to refresh the sign-in", copilot: "Open Copilot to sign in again" };
 var NO_PLAN = "Signed in with an API key, which has no plan limits";
-var STALE_NOTE = "The last check failed. These figures may be old.";
+var STALE_NOTE = "The last check failed. These figures may be old. Choose Check now to try again.";
 // Why a card with no figures is empty: a limited read before any served one.
-var UNREAD_NOTE = "Usage could not be read yet.";
+var UNREAD_NOTE = "The service limited this check. Wait a little, then choose Check now.";
+var LIMITED_RESET_NOTE = "The service limited this check. A limit has reset, so the figures may be old. Wait, then choose Refresh.";
 // What the bar's tooltip adds for old figures: a failed check's, or a
 // limited read's kept figures once a window has reset since.
-var STALE_TIP = "The last check failed; figures may be old";
+var STALE_TIP = "The last check failed. Figures may be old. Open AI Usage and choose Check now.";
+var LIMITED_RESET_TIP = "The service limited this check and a limit has reset. Wait, then open AI Usage and choose Check now.";
 var GATEWAY_ACCOUNT = "ai-gateway";
 // What the AI Gateway key's own line asks for. The key list's manifest
 // hint is the one sentence its field reads while the switch is off and the
@@ -114,7 +116,7 @@ function accountCopy(row, extra) {
 }
 
 /**
- * The usage to publish after a read: { accounts, readAt, gatewayKey }. READING is the
+ * The usage to publish after a read: { accounts, readAt, gatewayKey, failed }. READING is the
  * helper's output, or null for a run that failed as a whole; PREVIOUS is
  * the usage published before, or null; NOW is the time in epoch ms. Each
  * account's readAt is when its figures were read, null while it holds none.
@@ -131,12 +133,12 @@ function accountCopy(row, extra) {
  */
 function merge(previous, reading, now) {
     if (reading === null) {
-        if (previous === null || previous === undefined) return { accounts: [], readAt: now, gatewayKey: null };
+        if (previous === null || previous === undefined) return { accounts: [], readAt: now, gatewayKey: null, failed: true };
         return { accounts: previous.accounts.map(function (row) {
             var copy = accountCopy(row, { readAt: row.readAt });
             if (row.state === "ok") copy.state = "stale";
             return copy;
-        }), readAt: now, gatewayKey: previous.gatewayKey || null };
+        }), readAt: now, gatewayKey: previous.gatewayKey || null, failed: true };
     }
     return { accounts: reading.accounts.map(function (row) {
         var last = previousOf(previous, row.id);
@@ -146,7 +148,11 @@ function merge(previous, reading, now) {
                 windows: copyWindows(last.windows), credits: copyCredits(last.credits), details: copyDetails(last.details),
                 readAt: last.readAt });
         return accountCopy(row, { email: email, readAt: row.state === "ok" ? now : null });
-    }), readAt: now, gatewayKey: reading.gatewayKey || null };
+    }), readAt: now, gatewayKey: reading.gatewayKey || null, failed: false };
+}
+
+function batchFailure(usage) {
+    return usage && usage.failed ? "The last check failed. Choose Check now to try again." : "";
 }
 
 // Every signed-in account, including an API key with no plan limits.
@@ -239,10 +245,12 @@ function widget(usage, settings, now) {
     var peaks = [];
     var expired = "";
     var stale = false;
+    var limitedReset = false;
     for (var i = 0; i < accounts.length; i++) {
         var row = accounts[i];
         if (row.state === "expired" && expired === "") expired = EXPIRED[row.provider];
-        if (row.state === "stale" || (row.state === "limited" && pastReset(row, now))) stale = true;
+        if (row.state === "stale") stale = true;
+        if (row.state === "limited" && pastReset(row, now)) limitedReset = true;
         if (row.windows.length > 0)
             peaks.push(Math.max.apply(null, row.windows.map(function (item) { return item.usedPercent; })));
     }
@@ -252,6 +260,7 @@ function widget(usage, settings, now) {
     var tooltip = percent === null ? "No numbers yet" : BAR_MEANING[mode] + ": " + text + (left ? " left" : " used");
     if (expired !== "") tooltip += ". " + expired;
     else if (stale) tooltip += ". " + STALE_TIP;
+    else if (limitedReset) tooltip += ". " + LIMITED_RESET_TIP;
     return { shown: accounts.length > 0, used: used, percent: percent,
         tone: used !== null && given.colourByUsage !== false && used >= WARNING_PERCENT ? "warning" : "normal", text: text, tooltip: tooltip };
 }
@@ -508,6 +517,13 @@ function checkedText(readAt, now) {
     return seconds < 60 ? "Last checked just now" : "Last checked " + Commons.Duration.format(seconds, 1) + " ago";
 }
 
+// A failed batch has a completion time but supplies no new figures.
+function figuresAge(readAt, now) {
+    var seconds = Math.max(0, Math.floor((now - readAt) / 1000));
+    return seconds < 60 ? "These figures are from less than a minute ago."
+        : "These figures are from " + Commons.Duration.format(seconds, 1) + " ago.";
+}
+
 // The panel's rows: one per signed-in account after settings filters, with
 // title, the provider's name; email, the account's email or the login its
 // provider gives; account, the line drawn under the title; detail line;
@@ -551,13 +567,18 @@ function panel(usage, now, settings) {
         var idle = unused(row);
         var limits = idle ? [] : shownWindows(row.windows).map(function (item) { return windowRow(row, item, now); });
         var warning = row.state === "expired" ? EXPIRED[row.provider]
-            : row.state === "stale" || (row.state === "limited" && pastReset(row, now)) ? STALE_NOTE
-            : row.state === "failed" ? "Usage could not be read." : "";
+            : row.state === "stale" ? STALE_NOTE
+            : row.state === "limited" && pastReset(row, now) ? LIMITED_RESET_NOTE
+            : row.state === "failed" ? "VGS could not read usage. Choose Check now to try again." : "";
         var note = warning !== "" ? warning
             : row.state === "limited" && row.windows.length === 0 ? UNREAD_NOTE
             : idle ? "No usage yet."
             : row.state === "no-plan" ? NO_PLAN
             : row.state === "ok" && !hasFigures(row) ? "This plan reports no usage limits." : "";
+        if (usage.failed && row.readAt !== null && row.readAt !== undefined && hasFigures(row)) {
+            var age = figuresAge(row.readAt, now);
+            note = row.state === "stale" || note === "" ? age : note + " " + age;
+        }
         return { id: row.id, provider: row.provider, email: row.email, account: accountLine(row), state: row.state,
             title: NAMES[row.provider] || row.provider, api: row.state === "no-plan" || row.provider === "gateway", detail: row.provider === "copilot" ? creditLine(row.credits) : "",
             note: note, noteTone: warning !== "" ? "warning" : "normal",

@@ -138,13 +138,13 @@ const OFF = "Other computers cannot connect: SSH is off. [Turn on SSH](page:vgs.
 const SSH = {
     ready: { step: { tone: "ok", text: "On" }, line: "" },
     needed: { step: { tone: "info", text: "Off", hint: "Other computers cannot connect while SSH is off", action: true }, line: OFF },
-    nixos: { step: { tone: "info", text: "Off", hint: "Other computers cannot connect while SSH is off", action: true }, line: OFF },
+    nixos: { step: { tone: "info", text: "Off", hint: "Other computers cannot connect while SSH is off. Check your NixOS configuration.", action: true }, line: OFF },
     absent: { step: { tone: "info", text: "Not installed", hint: "Install SSH to let other computers connect", action: "tools" },
         line: "Other computers cannot connect: SSH is not installed. [Install it](page:vgs.remote-desktop/Settings/tool:sshd)." },
-    denied: { step: { tone: "info", text: "Blocked", available: false, hint: "The SSH server is masked, which keeps it from starting, and VGS never unmasks it" },
-        line: "Other computers cannot connect: the SSH server is masked, which keeps it from starting." },
-    unknown: { step: { tone: "info", text: "Not checked", available: false, hint: "VGS could not read whether the SSH server runs" },
-        line: "Other computers may not connect: VGS could not read whether SSH runs." }
+    denied: { step: { tone: "info", text: "Blocked", available: false, hint: "The SSH server is masked. Ask your administrator to check why it cannot start." },
+        line: "Other computers cannot connect. The SSH server is masked. Ask your administrator to check why it cannot start." },
+    unknown: { step: { tone: "info", text: "Not checked", available: false, hint: "VGS could not read whether the SSH server runs. Open Settings again to retry the check." },
+        line: "Other computers may not connect. VGS could not read whether SSH runs. Open Settings again to retry the check." }
 };
 
 // The `ssh` step, null before the core's first probe, hidden while

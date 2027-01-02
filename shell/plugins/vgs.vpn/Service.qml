@@ -1250,7 +1250,7 @@ Item {
             }
             if (forCheck) {
                 forCheck = false;
-                leakCheck.statusRead(stale || root.releasing ? null : Logic.checkKillStatus(root.killReady, next, completion !== null));
+                leakCheck.statusRead(Logic.checkKillStatus(next, stale || root.releasing || completion === null));
             }
             stale = false;
             if (settles) {

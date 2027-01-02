@@ -418,7 +418,7 @@ function formatWhen(ms, showSeconds) {
 // Why a waiting run cannot tell whether the internet is reachable, or "".
 function networkExplanation(pending) {
     return pending !== null && pending.diagnostic === "unavailable"
-        ? "Cannot check internet access"
+        ? "VGS could not check internet access. Check your connection or cancel the waiting run"
         : "";
 }
 
@@ -429,8 +429,15 @@ function skipSuffix(run, logic) {
 }
 
 function historySecondary(row, logic) {
+    if (row.outcome === "vanished") return formatWhen(row.startedAt) + " · Check the output before running it again";
     return formatWhen(row.startedAt) + " · " + (row.durationMs === null || row.durationMs === undefined
         ? "Running" : Commons.Duration.format(Math.round(row.durationMs / 1000))) + skipSuffix(row, logic);
+}
+
+function transcriptProblem(reply) {
+    if (reply === "refused: transcript=missing") return "There is no output for this run. Choose another run in History.";
+    if (reply === "refused: tui=transcript reason=busy") return "An output window is open or starting. Close it before opening another run’s output.";
+    return "VGS could not open the output. Check your terminal and try again from History.";
 }
 
 // An automation's last run in its list row: the outcome, its time and,

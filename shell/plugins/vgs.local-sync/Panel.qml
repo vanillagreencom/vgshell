@@ -37,19 +37,25 @@ Item {
     readonly property var detailsView: detailsJob === null ? null : Logic.detailsOf(value, detailsJob, now, Timestamp.text)
     // The refusal the last press was answered with, "" for none.
     property string problem: ""
+    // Only the latest folder check can report back to this open panel.
+    property int folderRequest: 0
+    onDetailsUnitChanged: folderRequest++
+    onConfirmUnitChanged: folderRequest++
     readonly property string problemLine: problem !== "" ? problem : !known ? "" : value.removeProblem !== "" ? value.removeProblem : value.problem !== "" ? value.problem : value.storeProblem
 
     function open(payloadJson) {
         problem = "";
         detailsUnit = "";
         confirmUnit = "";
-        answered(shell.ipc.call("refresh", ""), "Local Sync could not read the jobs again.");
+        answered(shell.ipc.call("refresh", ""), "Local Sync could not refresh the jobs. VGS could not tell why. Reopen Local Sync to try again.");
     }
     function close() {
+        folderRequest++;
         confirmUnit = "";
     }
 
     function answered(reply, sentence) {
+        folderRequest++;
         problem = reply === "ok" ? "" : sentence;
         if (reply !== "ok") console.warn("local-sync panel: " + reply);
         return reply;
@@ -57,17 +63,38 @@ Item {
 
     // Open FOLDER in the file manager through the core's one folder route.
     function showFolder(folder) {
-        return answered(shell.tui.edit(folder.replace(/\/*$/, "") + "/"), "VGS could not open the folder.");
+        const request = ++folderRequest;
+        if (folder === "") {
+            problem = "The folder is unknown. Check the job’s Details for its From and To paths.";
+            return;
+        }
+        if (!folder.startsWith("/")) {
+            problem = /^[a-z]+:\/\//.test(folder)
+                ? "This folder is on another computer. Open it there."
+                : "VGS needs a local folder path. Check the job’s Details.";
+            return;
+        }
+        problem = "";
+        const reply = shell.tui.edit(folder.replace(/\/*$/, "") + "/", undefined, answer => {
+            if (request === folderRequest) problem = Logic.folderProblem(answer);
+        });
+        if (reply !== "ok" && request === folderRequest) problem = Logic.folderProblem(reply);
+        return reply;
     }
 
     function viewLog(unit) {
-        const reply = answered(shell.tui.run("log", [unit]), "VGS could not open the job's log.");
+        const reply = shell.tui.run("log", [unit]);
+        answered(reply, reply === "refused: tui=log reason=busy"
+            ? "A log is open or starting. Close its window before choosing View log for another job."
+            : reply === "refused: tui=log reason=busy-other"
+            ? "Another job’s log is waiting for journalctl. Finish or cancel that request, then choose View log again."
+            : "VGS could not open the job's log. Check your terminal and choose View log again.");
         if (reply === "ok") shell.surfaces.hide("panel");
         return reply;
     }
 
     function openSetup() {
-        const reply = answered(shell.surfaces.openPage(shell.manifest.id, "Settings/" + SetupState.ATTENTION_KEY), "VGS could not show the Local Sync settings.");
+        const reply = answered(shell.surfaces.openPage(shell.manifest.id, "Settings/" + SetupState.ATTENTION_KEY), "VGS could not open the Local Sync settings. Open Settings and select Local Sync.");
         if (reply === "ok") shell.surfaces.hide("panel");
         return reply;
     }
@@ -75,6 +102,7 @@ Item {
     // Remove: an automation's job goes to Automations, which asks there;
     // any other job asks here first.
     function remove(job) {
+        folderRequest++;
         problem = "";
         if (job.automation !== "" && automationsReason !== "") problem = automationsReason;
         else if (job.automation !== "") handTo(automationsTarget, Logic.removeRequest(job));
@@ -89,7 +117,8 @@ Item {
         const unit = confirmUnit;
         confirmUnit = "";
         detailsUnit = "";
-        answered(shell.ipc.call("remove", unit), "Local Sync could not stop the job.");
+        const reply = shell.ipc.call("remove", unit);
+        answered(reply, Logic.removeRefusal(reply));
     }
 
     // The one place the panel picks another plugin's receiver: by its
@@ -109,6 +138,7 @@ Item {
     // Hand TEXT to FOUND, a receiver that opens its own draft; an opened
     // draft closes the flyout, and a refusal says why.
     function handTo(found, text) {
+        folderRequest++;
         if (found === undefined || !found.available) return;
         const result = found.open(text);
         problem = result.ok ? "" : result.reason;
@@ -387,7 +417,7 @@ Item {
             color: Theme.color.danger
             wrapMode: Text.Wrap
             onPageActivated: (page, tab) => {
-                if (root.answered(root.shell.surfaces.openPage(page, tab), "VGS could not show that page.") === "ok") root.shell.surfaces.hide("panel");
+                if (root.answered(root.shell.surfaces.openPage(page, tab), "VGS could not open that page. Check that the plugin is enabled in Settings and try again.") === "ok") root.shell.surfaces.hide("panel");
             }
         }
 

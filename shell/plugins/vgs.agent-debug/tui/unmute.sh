@@ -31,7 +31,7 @@ esac
 answer="$(vgshell ipc call vgs.agent-debug invoke unmute "$program")" || answer=""
 case "$answer" in
   ok | "refused: program=unmuted") ;;
-  "refused: user-config="*) vgs_tui_error "VGS could not save its settings file, so $program stays muted."; exit 1 ;;
+  "refused: user-config="*) vgs_tui_error "VGS could not save its settings file, so $program stays muted. Try again from Agent Debug in Settings."; exit 1 ;;
   "") vgs_tui_error "VGS did not answer, so $program stays muted. Try again when VGS runs."; exit 1 ;;
   *)
     vgs_tui_refuse "${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/agent-debug/unmute.log" 1 "agent-debug: unmute=refused answer=$answer" \

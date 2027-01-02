@@ -56,9 +56,9 @@ var RSYNC_WARNINGS = [24];
 // whose parent is missing.
 var PROBLEMS = [
     { key: "from", pattern: /^rsync: \[sender\] change_dir ".*" failed: No such file or directory/,
-      text: "Cannot reach the From folder.", next: "Connect the drive that holds the From folder." },
+      text: "Cannot reach the From folder.", next: "Check the From path and whether its drive is connected." },
     { key: "to", pattern: /^rsync: \[Receiver\] mkdir ".*" failed: No such file or directory/,
-      text: "Cannot reach the To folder.", next: "Connect the drive that holds the To folder." }
+      text: "Cannot reach the To folder.", next: "Check the To path and whether its drive is connected." }
 ];
 
 // The PROBLEMS entry of KEY, or null.
@@ -548,7 +548,7 @@ function readStore(text) {
 // be read.
 function storeProblem(store, records) {
     if (store.ok || !records.some(function (record) { return automationId(record.Id) !== ""; })) return "";
-    return "Local Sync could not read the Automations jobs, so it does not show them.";
+    return "Local Sync could not read the jobs from Automations, so they are missing here. Check Automations, then reopen Local Sync.";
 }
 
 // Whether an engine runs in a unit, from systemd's GetUnitProcesses
@@ -733,7 +733,7 @@ function unavailableText(engine) {
 }
 
 // The sentence that says a continuous job cannot confirm a copy's end.
-var NO_END = "VGS cannot tell when this job has finished a copy.";
+var NO_END = "VGS cannot tell when a copy finishes because this job keeps running. Check the To folder.";
 
 // The flyout card of JOB: { unit, name, state, stateText, tone, from, to,
 // recent, explanation, next, actions, good, tried }. TONE is neutral, info
@@ -770,7 +770,10 @@ function card(job, facts, copying, seen, now, when) {
         out.next = problemOf(facts.problem).next;
         out.actions = ["log"];
     } else if (state === "failed") {
-        out.explanation = "The copy stopped with an error.";
+        const cause = job.result === "timeout" ? "The job ran out of time."
+            : job.result === "signal" ? "The job was interrupted."
+            : facts.error === "" ? "VGS could not tell why the job stopped." : "";
+        out.explanation = (cause === "" ? "" : cause + " ") + "The copy may be incomplete. Choose View log to check what happened.";
         out.actions = ["log", "agent"];
     } else if (state === "unavailable") {
         out.actions = ["setup"];
@@ -875,6 +878,27 @@ function agentFacts(job, facts) {
         error: facts.error !== "" ? facts.error : job.result !== "" && job.result !== "success" ? "The unit ended with result " + job.result + ", exit status " + job.mainStatus + "." : "",
         at: facts.failedAt > 0 ? facts.failedAt : job.exitedAt
     });
+}
+
+// A folder check may answer after the file manager request starts. Keep
+// the path in the job card and use only the reason in the refusal.
+function folderProblem(reply) {
+    if (reply === "ok") return "";
+    if (/^refused: file=.* reason=not-a-folder$/.test(reply))
+        return "VGS could not find a folder at that path. Check the path and whether its drive is connected.";
+    if (/^refused: file=.* reason=unreadable$/.test(reply))
+        return "VGS could not check the folder. Check that it opens in your file manager and try again.";
+    if (reply.startsWith("refused: edit="))
+        return "VGS could not use this folder path. Check the path in the job’s settings.";
+    return "VGS could not open the folder. It could not tell why. Check your file manager and try again.";
+}
+
+// Remove was refused before a stop request ran.
+function removeRefusal(reply) {
+    if (reply === "refused: unit=unknown") return "This job is no longer listed. Reopen Local Sync to check the list.";
+    if (reply === "refused: unit=automation") return "Automations manages this job. Open Automations and choose Remove there.";
+    if (reply === "refused: remove=busy") return "Another job is being removed. Wait for it to finish and try again.";
+    return "Local Sync could not remove the job. VGS could not tell why. Reopen Local Sync to check its state.";
 }
 
 // The Remove confirmation for JOB: { title, text, action } when Local Sync

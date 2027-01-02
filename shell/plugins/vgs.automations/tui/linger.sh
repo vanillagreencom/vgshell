@@ -21,7 +21,7 @@ refuse() { # STATUS FIRST_LINE [ENGLISH...]
   else
     case "$2" in
       loginctl=missing) printf 'Automations cannot run while you are logged out on this system.\n' >&2 ;;
-      linger=unreadable*) printf 'Could not check whether automations can run while you are logged out. Try again.\n' >&2 ;;
+      linger=unreadable*) printf 'VGS could not read whether automations run while you are logged out. Check the login service, then try again.\n' >&2 ;;
       *) printf 'This setup request is invalid. Open Automations and try again.\n' >&2 ;;
     esac
   fi
@@ -50,5 +50,9 @@ if ! vgs_tui_confirm "Allow automations to run while $user is logged out?"; then
   vgs_tui_step "Automations still run only while you are logged in."
   exit 0
 fi
-loginctl enable-linger "$user"
+loginctl enable-linger "$user" || {
+  status=$?
+  vgs_tui_error "VGS could not confirm that automations will run while you are logged out. Check the login service, then open this setup again."
+  exit "$status"
+}
 vgs_tui_step "Automations can run while you are logged out."

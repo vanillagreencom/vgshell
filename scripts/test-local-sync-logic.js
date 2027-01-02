@@ -7,7 +7,7 @@
 // 3.5.1, 2026-11-06): `systemctl --user show --timestamp=unix` blocks, the
 // owner's umbrella-wiki-backup wrapper, systemd's GetUnitProcesses answer as
 // `busctl --json=short` prints it and `journalctl -o json` entries. A
-// card is held by its state, tone and actions, never its words; the bar by
+// card is held by its state, tone, actions and failure guidance; the bar by
 // its state and dot. The Automations store is built with vgs.automations'
 // own AutomationsLogic.js, so a change to its format fails here. Controls
 // edit a copy of the logic, one rule each, and require this suite to fail
@@ -17,6 +17,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const vm = require("node:vm");
 const { load } = require("../bin/lib/qml-library.js");
 
 const file = path.join(__dirname, "..", "shell", "plugins", "vgs.local-sync", "SyncLogic.js");
@@ -248,6 +249,28 @@ function verify(L) {
     const none = { tried: 0, failedAt: 0, error: "", problem: "", finishedAt: 0 };
     const fail = (at, extra) => Object.assign({ tried: at, failedAt: at, error: "rsync exited 12", problem: "", finishedAt: 0 }, extra || {});
     const notes = byUnit["notes.service"];
+    const copyCard = (job, facts) => L.card(job, facts, false, 0, 10000, String);
+    for (const side of ["from", "to"]) {
+        const card = copyCard(backup, fail(2000, { problem: side }));
+        assert.match(card.next, /check.*path.*drive/i);
+        assert.doesNotMatch(card.next, /connect the drive/i);
+    }
+    assert.match(copyCard(backup, fail(2000)).explanation, /incomplete.*View log/i);
+    assert.match(copyCard(Object.assign({}, notes, { result: "timeout" }), none).explanation, /ran out of time.*incomplete.*View log/i);
+    assert.match(copyCard(Object.assign({}, notes, { result: "signal" }), none).explanation, /interrupted.*incomplete.*View log/i);
+    assert.match(copyCard(Object.assign({}, backup, { active: "failed" }), none).explanation, /could not tell why.*View log/i);
+    assert.match(copyCard(backup, Object.assign({}, none, { tried: 2000 })).explanation, /cannot tell.*check.*folder/i);
+    assert.match(L.storeProblem(L.readStore(null), records), /Automations.*reopen Local Sync/i);
+    for (const [reason, recovery] of [
+        ["refused: unit=unknown", /no longer.*reopen/i],
+        ["refused: unit=automation", /Automations.*Remove/i],
+        ["refused: remove=busy", /wait.*try again/i],
+        ["private-detail", /could not tell.*check/i]
+    ]) {
+        const text = L.removeRefusal(reason);
+        assert.match(text, recovery);
+        assert.doesNotMatch(text, /private-detail/);
+    }
     for (const [name, changes, facts, copying, clean, state, tone, actions, moment, errorTone, showsError] of [
         ["a watching wrapper", {}, none, false, 0, "watching", "neutral", [], "", "neutral", false],
         ["a wrapper's copy", {}, none, true, 0, "copying", "info", [], "", "neutral", false],
@@ -311,6 +334,86 @@ function verify(L) {
 }
 
 verify(load(file));
+
+// Run the panel's own handlers with a deferred folder check. No folder
+// or file manager is opened. Each new press supersedes the previous one.
+{
+    const source = fs.readFileSync(path.join(path.dirname(file), "Panel.qml"), "utf8");
+    const callbacks = [];
+    let immediate = "ok";
+    const panel = {
+        Logic: load(file), folderRequest: 0, problem: "", console: { warn() {} },
+        shell: {
+            tui: {
+                edit(folder, line, done) {
+                    assert.equal(folder, "/example/folder/");
+                    assert.equal(line, undefined);
+                    assert.equal(typeof done, "function");
+                    callbacks.push(done);
+                    return immediate;
+                },
+                run: () => "refused: tui=log reason=busy-other"
+            },
+            ipc: { call: () => "ok" }
+        }
+    };
+    for (const name of ["open", "close", "answered", "showFolder", "viewLog", "remove", "handTo"])
+        vm.runInNewContext(source.match(new RegExp("    function " + name + "\\([^]*?\\n    \\}"))[0], panel);
+    const start = () => {
+        assert.equal(panel.showFolder("/example/folder///"), immediate);
+        return callbacks.pop();
+    };
+    const missing = 'refused: file="/private" reason=not-a-folder';
+    const unreadable = 'refused: file="/private" reason=unreadable';
+    start()(missing);
+    assert.match(panel.problem, /could not find a folder.*check.*path/i);
+    assert.doesNotMatch(panel.problem, /private/);
+    const previous = start();
+    const latest = start();
+    latest(unreadable);
+    assert.match(panel.problem, /could not check.*try again/i);
+    previous("ok");
+    assert.match(panel.problem, /could not check/);
+    start()("ok");
+    assert.equal(panel.problem, "");
+    for (const [folder, explanation] of [
+        ["", /folder.*unknown.*details/i],
+        ["ssh://example.invalid/backup", /another computer.*there/i],
+        ["relative", /local.*path.*details/i]
+    ]) {
+        const late = start();
+        panel.showFolder(folder);
+        assert.equal(callbacks.length, 0, "only local absolute paths reach edit");
+        assert.match(panel.problem, explanation);
+        const current = panel.problem;
+        late("ok");
+        assert.equal(panel.problem, current);
+    }
+    for (const [reason, explanation] of [
+        ["busy", /log.*starting.*close.*another job/i],
+        ["busy-other", /waiting.*journalctl.*finish or cancel/i]
+    ]) {
+        const reply = "refused: tui=log reason=" + reason;
+        panel.shell.tui.run = () => reply;
+        assert.equal(panel.viewLog("job.service"), reply);
+        assert.match(panel.problem, explanation);
+    }
+    for (const action of [
+        () => panel.close(), () => panel.open("{}"), () => panel.remove({ unit: "job.service", automation: "" }),
+        () => panel.handTo({ available: true, open: () => ({ ok: false, reason: "new refusal" }) }, "{}"),
+        () => panel.viewLog("job.service")
+    ]) {
+        const late = start();
+        action();
+        const after = panel.problem;
+        late(missing);
+        assert.equal(panel.problem, after);
+    }
+    immediate = "refused: edit=/private reason=parent";
+    start();
+    assert.match(panel.problem, /path.*check/i);
+    assert.doesNotMatch(panel.problem, /private/);
+}
 
 const controls = [
     ["an engine counts anywhere in a line", "        if (!start) continue;\n", ""],

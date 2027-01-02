@@ -1321,18 +1321,25 @@ var FAILURE_TEXT = [
     [/id=unknown|id: unknown/, "This automation no longer exists. Choose another automation."],
     [/store=|store:/, "The saved automations could not be read. Open Automations to check them."],
     [/directory=/, "The work folder is unavailable. Choose another folder in Automations."],
-    [/shell=|spawn=|start=failed/, "The automation could not start. Check its command in Automations."],
+    [/shell=unknown/, "VGS could not find a shell for the automation. Check your account’s shell before trying again."],
+    [/spawn=EACCES/, "VGS could not start the shell. Check that your account can run it."],
+    [/spawn=|shell=/, "VGS could not start the automation’s shell. Check your account’s shell and try again."],
+    [/start=failed/, "VGS could not start the program that runs automations. Close and reopen Automations to try again."],
     [/definition=|definition:/, "The automation could not be saved. Check its fields in Automations."],
     [/scheduler=systemd-required/, "Seconds schedules need the system scheduler. Open Automations to check its status."],
+    [/systemctl=failed/, "Systemd could not update the schedule. Check the scheduler in Automations before trying again."],
+    [/systemd-run=failed/, "Systemd could not start the run. Check the scheduler in Automations before trying again."],
+    [/crontab=failed/, "Cron could not update the schedule. Check the scheduler in Automations before trying again."],
     [/scheduler=none|systemctl=|systemd-run=|crontab=/, "The scheduler is unavailable. Open Automations to check its status."],
     [/schedule|calendar=/, "The schedule is invalid. Check its dates and times in Automations."],
-    [/answer=not-json|file=unreadable/, "The automation result could not be read. Open Automations to try again."]
+    [/answer=not-json/, "VGS could not read the result. Check whether the change took effect before trying again."],
+    [/file=unreadable/, "VGS could not read an automation file. Check your automations and their history before trying again."]
 ];
 
 function failureText(reason) {
     for (var i = 0; i < FAILURE_TEXT.length; i++)
         if (FAILURE_TEXT[i][0].test(String(reason))) return FAILURE_TEXT[i][1];
-    return "The automation request failed. Open Automations to try again.";
+    return "The automation request failed. VGS could not tell why. Check the result in Automations before trying again.";
 }
 
 // Why a run was skipped, for its history row, its list row and its notice;
@@ -1675,7 +1682,7 @@ function statusValues(listed) {
     switch (listed.scheduler) {
     case "systemd": scheduler = { tone: "ok", text: "Ready" }; break;
     case "cron": scheduler = { tone: "warning", text: "Works, with the older scheduler cron" }; break;
-    case "none": scheduler = { tone: "danger", text: "No scheduler is available" }; break;
+    case "none": scheduler = { tone: "danger", text: "No scheduler is available", hint: "Check systemd or cron, then reopen Automations" }; break;
     default: throw new Error("automations: scheduler " + JSON.stringify(listed.scheduler) + " is not one of " + SCHEDULERS.join(", "));
     }
     var linger;
@@ -1684,7 +1691,7 @@ function statusValues(listed) {
     case "no": linger = { tone: "info", text: "Automations run only while you are logged in", action: true }; break;
     // An unanswered check offers no action, so its step reads as
     // unavailable, its hint saying what changes that.
-    case "unknown": linger = { tone: "info", text: "Could not check whether automations run while logged out", available: false, hint: "VGS checks again when an automation runs or changes" }; break;
+    case "unknown": linger = { tone: "info", text: "VGS could not check whether automations run while logged out", available: false, hint: "VGS checks again when an automation runs or changes" }; break;
     default: throw new Error("automations: linger " + JSON.stringify(listed.linger) + " is not one of " + LINGER_STATES.join(", "));
     }
     return {

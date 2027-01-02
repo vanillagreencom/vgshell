@@ -180,7 +180,9 @@ Item {
 
     function failed(step, completion, stderr) {
         console.warn("local-sync: read=failed step=" + step + " " + ending(completion, stderr));
-        problem = "Local Sync could not read the sync jobs.";
+        problem = step === "journal"
+            ? "Local Sync could not read the job history. The last copy shown may be out of date. Reopen Local Sync to try again."
+            : "Local Sync could not read the jobs from systemd. Reopen Local Sync to try again.";
         pending = null;
         publish();
         settle();
@@ -595,7 +597,7 @@ Item {
             completion = null;
             if (done === null || done.status !== 0 || done.code !== 0) {
                 console.warn("local-sync: remove=failed " + root.ending(done, removerErr.text));
-                root.removeProblem = "Local Sync could not stop the job. Try again.";
+                root.removeProblem = "Local Sync could not confirm that the job stopped or that future starts are off. Reopen Local Sync to check the job before trying again.";
                 root.publish();
             }
             root.read();
