@@ -551,10 +551,19 @@ net_reprompt() {
   expect_poll "$1: the service prompts" prompt net_prompt
   net_expect_fixture "$1: the failed activation is removed" drop-active || return 1
 }
+# The QR view can be gone before the popup window gets the keyboard back.
+# A focused item alone is insufficient while the menu still owns the keys.
+net_share_keyboard() {
+  [[ $(ipc smoke readDescendant panel vgs.network NetworkBody hasKeyboard) == true ]] &&
+    [[ $(ipc smoke activeFocusWithin panel vgs.network NetworkBody) == true ]] &&
+    [[ $(ipc smoke readDescendant panel vgs.network NetworkBody currentKey) == '"[\"wlan0\",\"VGS Smoke Wi-Fi\"]"' ]] &&
+    echo ready
+}
 # net_share_prompt LABEL: in the dropdown, whose list holds the keyboard,
 # Share QR code opens, the saved profile's password fails behind it, and
 # Close QR code closes Share over the prompt that waited.
 net_share_prompt() {
+  expect_poll "$1: the saved network holds the keyboard" ready net_share_keyboard || return 1
   type_keys -k Menu
   expect_poll "$1: the sharing menu opens" true ipc smoke readDescendant panel vgs.network Menu opened
   expect_poll "$1: the sharing menu selects Share QR code" '["Share QR code"]' net_menu_end
@@ -1231,6 +1240,7 @@ else:
     world[sys.argv[2]] = True
 path.write_text(json.dumps(world))
 PYQRFAILURE
+  expect_poll "$net_qr_case: the saved network holds the keyboard" ready net_share_keyboard || return 1
   type_keys -k Menu
   expect_poll "$net_qr_case: the sharing menu opens" true ipc smoke readDescendant panel vgs.network Menu opened
   expect_poll "$net_qr_case: the sharing menu selects Share QR code" '["Share QR code"]' net_menu_end
@@ -1243,6 +1253,7 @@ done
 # Stop a real shipped helper while the private encoder holds its output.
 net_qr_world hold
 rm -f -- "$net_qr_dir/ready"
+expect_poll "the saved network holds the keyboard before pending Share" ready net_share_keyboard || return 1
 type_keys -k Menu
 expect_poll "the pending sharing menu opens" true ipc smoke readDescendant panel vgs.network Menu opened
 expect_poll "the pending sharing menu selects Share QR code" '["Share QR code"]' net_menu_end

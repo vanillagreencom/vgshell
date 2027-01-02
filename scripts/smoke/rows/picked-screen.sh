@@ -9,7 +9,7 @@
 # monitor capture looks the name up among DRM connectors (6.1.6
 # src/recorder/capture_setup.c validate_monitor_get_valid), which a nested
 # output is not, so it ends with `display "NAME" not found`, the job with
-# its Recording failed to start notice, and only its private recorder log
+# its recording start failure notice, and only its private recorder log
 # is left, linked from that notice. Controls: a
 # tree whose ShareSession answers the picker as before records the
 # portal's stream sideways and fails the hand-off reading; its last frame
@@ -236,7 +236,8 @@ ps_setting() { # LABEL KEY JSON
 # client, with its PipeWire consumer.
 ps_app_phase() { python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); print(p.read_text() if p.exists() else "pending")' "$ps_world/app-$1.phase"; }
 # The failure notice is read from vgs.notifications' cards.
-expect "picked-screen: notifications are enabled for the failure notice" ok ipc shell setPluginEnabled vgs.notifications true
+notes_on "picked-screen"
+expect_poll "picked-screen: the notification server owns the bus name" '(true,)' ps_name org.freedesktop.Notifications
 # ps_failures: the first line of each Capture failure card shown, up to
 # its exit status.
 ps_failures() {
@@ -382,7 +383,7 @@ ps_handoff_round() {
   expect_poll "handoff: the picked screen goes to Display mode's recorder, not the portal" "$ps_handed" ps_handoff
   printf 'picked-screen: handoff handoff=%s\n' "$(ps_handoff)"
   expect_poll "handoff: the share request is released" none ps_share
-  expect_poll "handoff: the job ends in its start failure" '["Recording failed to start"]' ps_failures
+  expect_poll "handoff: the job ends in its start failure" '["The recording did not start. Try again."]' ps_failures
   expect "handoff: only the private recorder log keeps the nested-output failure" '{"cause":true,"onlyLog":true,"private":true}' ps_failure_artifact
   expect "handoff: capture disables" ok ipc shell setPluginEnabled vgs.capture false
   ps_portal_stop handoff
