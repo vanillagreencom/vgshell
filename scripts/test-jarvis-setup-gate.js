@@ -1782,7 +1782,7 @@ function verifySatellite(gate, sessionSource) {
             action: true, hint: "Requests wait here until jarvis answers" }, "main-host"],
         ["never checked", satellite({ reachable: null, checkedAt: null }), { tone: "ok", text: "jarvis: not checked yet", action: true }, "main-host"],
         ["unparsed name", satellite({ reachable: null, cause: "setting-invalid", checkedAt: null }), { tone: "warning", text: "Cannot read the main computer's name",
-            action: true, hint: "The Jarvis package in your home folder holds a name it cannot read" }, "main-host"]]) {
+            action: true, hint: "The saved name has a mistake: choose Change and enter it again" }, "main-host"]]) {
         const value = plain(gate.jarvisMain(reach));
         assert.deepEqual(value, want, label + ": the Main computer row");
         assert.equal(judge.statusWrite(manifest, {}, "jarvisMain", value).ok, true, label + ": the judge accepts the row");
@@ -3248,7 +3248,7 @@ function verifyRepliesRows(gate, serviceSource) {
     const layered = rowsFor(reading, null, true, { kind: "saved", key: "style", written: "fun", value: "friendly", layer: "private-file" });
     assert.deepEqual([layered[1].state.text, layered[1].secondary], ["Friendly", "Saved, but Jarvis still uses another choice, because of your private settings."]);
     const refused = rowsFor(reading, null, true, { kind: "refused", key: "technical", cause: "not-allowed" });
-    assert.deepEqual([refused[0].state.text, refused[0].secondary], ["On", "Could not save. The Jarvis package does not allow this choice."]);
+    assert.deepEqual([refused[0].state.text, refused[0].secondary], ["On", "Could not save. Your Jarvis package does not allow this choice."]);
     for (const [cause, message] of [
         ["timeout", "Could not confirm the save. Kendex took too long."],
         ["output-limit", "Could not confirm the save. Kendex returned too much output."],

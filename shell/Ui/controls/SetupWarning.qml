@@ -44,7 +44,7 @@ Item {
         const current = setupBlock === null ? undefined : setupBlock.find(step => step.key === key);
         if (selected === undefined || selected.pageReference === null || current === undefined || current.pageReference === null
                 || selected.pageReference.page !== current.pageReference.page || selected.pageReference.tab !== current.pageReference.tab) {
-            refusal = "This setup step is no longer available from this field.";
+            refusal = "This setup step has changed. Close this window. If the warning is still there, open it again.";
             return;
         }
         modal.shown = false;

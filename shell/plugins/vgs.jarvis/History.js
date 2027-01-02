@@ -150,7 +150,7 @@ function explain(row) {
         "terminal-text": "Typing into a terminal needs Trusted under Permissions in Jarvis settings.",
         "unconfined-command": "Running this command needs Trusted under Permissions in Jarvis settings.",
         "voice-physical": "This approval needs your keyboard or pointer.",
-        "voice-timing": "The spoken answer arrived outside the approval time.",
+        "voice-timing": "Your spoken answer came too early or while Jarvis was speaking, so it did not count.",
         cancel: "You said no to this request.",
         stop: "You stopped Jarvis before you answered this request.",
         replaced: "A newer request took this one's place.",

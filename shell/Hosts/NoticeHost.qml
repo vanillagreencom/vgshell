@@ -143,13 +143,13 @@ Scope {
             return (consumed ? "The retry without tests for " + shown.packageFailure.package + " failed."
                 : shown.packageFailure.package + " failed its package tests.") + " This build was not installed.\n"
                 + (available ? "The second try skips the tests of this package and of other packages that it must build. A package that fails its tests can be broken. The downloaded files are still checked."
-                    : shown.packageFailure.retry !== null ? "The retry without tests was used. It skipped package and dependency tests. Source checks stayed on. Install or update again to run the tests."
+                    : shown.packageFailure.retry !== null ? "The second try already skipped the tests of this package and of the packages that it must build. The downloaded files were still checked. Install or update again to run the tests."
                     : "No retry without tests is available. Install or update again to run package tests and source checks.");
         }
         if (step(shown) !== "") return actionLabel(shown) + " opens a terminal and asks for your password.";
         if (shown.byHand.length > 0) return "Add these packages to your system configuration: " + shown.byHand.map(g => g.manager + " " + g.names.join(" ")).join(", ") + ".";
         if (shown.rows.some(row => row.state === "unavailable-architecture"))
-            return "A package recipe does not support this computer's architecture. The recipe must support it before VGS can install the package.";
+            return "One of these packages does not support the processor of this computer. VGS can install it only when its makers add support.";
         if (Notices.detection === "failed") return "VGS could not detect this system's package manager. Install these requirements by hand.";
         return "No package manager here provides these requirements. Install them by hand.";
     }

@@ -193,7 +193,7 @@ var HOME_TODO = {
     "home=path": { hint: "Jarvis cannot use this folder: choose a [Home folder](page:vgs.jarvis/Settings/home) inside your own home directory" },
     "home=text": { hint: "Your instructions are not plain text: save them as plain text", action: "agents" },
     "home=package": {},
-    "guidance=home-skills-too-large": { text: "Too many skills", hint: "A skill set exceeds 256 entries: remove the skills you do not use", action: "skills",
+    "guidance=home-skills-too-large": { text: "Too many skills", hint: "One skill folder has more than 256 entries: remove the skills you do not use", action: "skills",
         info: "Jarvis lists up to 256 entries in a skill folder so a large folder does not stop it responding.\nRemove unused skills, then try again." }
 };
 var HOME_STEP_TODO = "Check that you can open and change the folder, or choose another [Home folder](page:vgs.jarvis/Settings/home)";
@@ -213,7 +213,7 @@ function copyRepairText(host) {
 }
 // The fact a satellite's file step keeps, by its cause, with copyText in
 // place of the edit its action offers on Jarvis main.
-var COPY_FACTS = { "home=text": "Your instructions are not plain text.", "guidance=home-skills-too-large": "A skill set exceeds 256 entries." };
+var COPY_FACTS = { "home=text": "Your instructions are not plain text.", "guidance=home-skills-too-large": "One skill folder has more than 256 entries." };
 var HOME_FILES = { agents: "/AGENTS.md", skills: "/skills/", folder: "/" };
 // A folder that is not a Jarvis home yet, by its cause: Set up makes it one
 // (backend/fleet-setup.js setup), whose screen asks first whether this
@@ -327,7 +327,7 @@ var PACKAGE_READINGS = {
     current: { tone: "ok", text: "Up to date" },
     behind: { tone: "warning", text: "Update available", action: true },
     drift: { tone: "warning", text: "Changed in this folder",
-        hint: "kendex found a change in this home folder's packages that it does not update by itself. Keep or undo the change in the Home folder." },
+        hint: "Something in the packages of this folder was changed, and kendex does not update that by itself. Keep or undo the change in the Home folder." },
     unknown: { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH, lines: ["kendex could not compare every package in this home folder"] },
     malformed: { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH, lines: ["VGS could not read kendex's package check"] },
     failed: { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH, lines: ["VGS could not read kendex's package check"] },
@@ -1299,7 +1299,7 @@ function jarvisMain(reach) {
     }
     if (reach.cause === "setting-invalid")
         return { tone: "warning", text: "Cannot read the main computer's name", action: true,
-            hint: "The Jarvis package in your home folder holds a name it cannot read" };
+            hint: "The saved name has a mistake: choose Change and enter it again" };
     var checked = reach.checkedAt === null ? "" : " · checked " + sessionClock(reach.checkedAt);
     if (reach.reachable === true) return { tone: "ok", text: reach.host + ": answers" + checked, action: true };
     if (reach.reachable === false) return { tone: "ok", text: reach.host + ": does not answer" + checked, action: true,
@@ -1426,10 +1426,10 @@ var REPLY_WORDS = { technical: { off: "Off", on: "On" }, style: { concise: "Conc
 var REPLY_LAYERS = { "private-file": "your private settings", "nested-settings": "the settings of the agents",
     "root-settings": "the settings of the home folder", "template-default": "the normal values" };
 var REPLY_REFUSALS = {
-    "not-declared": "The Jarvis package does not declare this choice.",
-    "not-allowed": "The Jarvis package does not allow this choice.",
-    credential: "The package treats this setting as a credential.",
-    contested: "More than one package declares this choice.",
+    "not-declared": "Your Jarvis package does not have this setting.",
+    "not-allowed": "Your Jarvis package does not allow this choice.",
+    credential: "Your Jarvis package protects this setting like a password.",
+    contested: "More than one package has this setting, so it is not clear which one to change.",
     unread: "Kendex could not read the settings.",
     write: "Kendex could not write the settings.",
     unavailable: "The settings command could not start.",

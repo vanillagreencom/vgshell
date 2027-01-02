@@ -1326,7 +1326,7 @@ var FAILURE_TEXT = [
     [/spawn=|shell=/, "VGS could not start the automation’s shell. Check your account’s shell and try again."],
     [/start=failed/, "VGS could not start the program that runs automations. Close and reopen Automations to try again."],
     [/definition=|definition:/, "The automation could not be saved. Check its fields in Automations."],
-    [/scheduler=systemd-required/, "Seconds schedules need the system scheduler. Open Automations to check its status."],
+    [/scheduler=systemd-required/, "An automation that repeats after seconds needs the system scheduler. Open Automations to check it."],
     [/systemctl=failed/, "Systemd could not update the schedule. Check the scheduler in Automations before trying again."],
     [/systemd-run=failed/, "Systemd could not start the run. Check the scheduler in Automations before trying again."],
     [/crontab=failed/, "Cron could not update the schedule. Check the scheduler in Automations before trying again."],

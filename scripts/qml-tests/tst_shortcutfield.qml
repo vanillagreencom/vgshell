@@ -499,7 +499,7 @@ Item {
         function test_a_refused_pass_through_is_named() {
             arm();
             capture.failed = true;
-            verify(field.hint.indexOf("Hyprland's own shortcuts still run") === 0, field.hint);
+            verify(field.hint.indexOf("If Hyprland already uses a shortcut") === 0, field.hint);
             const shown = displayedTextItems(field).find(item => displayedText(item) === field.hint) || null;
             verify(shown !== null);
             compare(Qt.colorEqual(shown.color, Theme.color.danger), true);

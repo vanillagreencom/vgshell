@@ -135,7 +135,7 @@ var MESSAGES = [
     [/^refused: secret write failed exit=-?\d+$/, "VGS could not change the saved account. Try again."],
     [/^refused: secret write failed locked$/, "The key store is locked. Unlock it and try again."],
     [/^(?:build failed: [^:]+: )?refused: capability=\S+ held-by=\S+$/, "Another plugin uses this feature. Turn off that plugin before you turn on this one."],
-    [/^refused: hyprland\.monitors=\S+ held-by=\S+$/, "Another plugin sets the display rules. Turn off that plugin to use this one."],
+    [/^refused: hyprland\.monitors=\S+ held-by=\S+$/, "Another plugin already sets up the displays. Turn off that plugin to use this one."],
     [/^refused: idle-setting=\S+ reason=stale$/, "This time changed on another page. Choose it again."],
     [/^refused: idle-setting=(\S+) owner=(\S+) reason=off$/, idleOwnerOff],
     [/^refused: idle-setting=(\S+) owner=none$/, function (match) { return "No plugin that " + SettingValues.IDLE_STAGE_TEXT[match[1]].owner + " is installed."; }],
@@ -151,7 +151,7 @@ var MESSAGES = [
     [/^hyprland: shell\.json keys\.\S+ names no bind of \S+$/, "VGS ignored a saved shortcut that this plugin no longer supports."],
     [/^hyprland: pad \S+ of \S+ skipped: class=\S+ held by pad \S+$/, "Two pads use the same window class. Give each pad its own window class."],
     [/^hyprland: pad \S+ of \S+ skipped: class=.+ want=.+$/, "A pad's window class is not an app-id. Use letters, digits, dots, dashes and underscores."],
-    [/^hyprland: pads of \S+ skipped: already defined by \S+$/, "Another plugin holds the pads. Turn off that plugin to use this one."],
+    [/^hyprland: pads of \S+ skipped: already defined by \S+$/, "Another plugin already has these pads. Turn off that plugin to use this one."],
     [/^menu: \S+ for \S+ skipped: already listed by \S+$/, "Another plugin adds this launcher row. Turn off that plugin to use this one."],
     [/^settings: (\S+) of (\S+) withheld: .+$/, withheldSetting]
 ];

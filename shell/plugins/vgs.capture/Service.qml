@@ -141,7 +141,7 @@ Item {
         shell.status.set("capture", { phase: phase, action: action, path: lastPath, remaining: remaining, available: available });
         const recording = phase === "recording" || phase === "stopping";
         const needed = requiredTools("record").filter(tool => missing.indexOf(tool) >= 0);
-        shell.status.set("recording", { tone: recording || !available.record ? "warning" : "ok", text: phase === "stopping" ? "Saving recording" : recording ? "Recording" : available.record ? "Ready" : "Unavailable: recording needs " + needed.join(", ") });
+        shell.status.set("recording", { tone: recording || !available.record ? "warning" : "ok", text: phase === "stopping" ? "Saving recording" : recording ? "Recording" : available.record ? "Ready" : "To record, install " + needed.join(", ") });
     }
 
     function requiredTools(name) {

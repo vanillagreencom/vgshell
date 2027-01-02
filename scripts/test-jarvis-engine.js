@@ -2118,7 +2118,7 @@ async function cases(kit, server, only = null, mutation = false) {
     for (const [end, line] of [
         ["display", "The display could not be read, so the task did not start."],
         ["missing", "Skydive isn’t installed on this computer."],
-        ["version", "This computer has the wrong version of Skydive."],
+        ["version", "This computer has the wrong version of Skydive, so set up Skydive again in the Jarvis settings."],
         ["signed-out", "Sign in to Codex to use Skydive."]
     ]) await run("screen-" + end, async w => {
         const first = await say(w, utterance("Answer the open mail."));

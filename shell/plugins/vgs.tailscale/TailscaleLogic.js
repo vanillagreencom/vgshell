@@ -339,7 +339,7 @@ function starToggled(starred, id) {
 function connectFilter(value, text) {
     var tags = text.trim() === "" ? [] : text.split(",").map(function (tag) { return tag.trim(); });
     if (tags.some(function (tag) { return !/^tag:[A-Za-z][A-Za-z0-9-]*$/.test(tag); }))
-        return { devices: value, problem: "The tag filter is not applied. Use comma-separated tag: names starting with a letter, then letters, numbers or dashes." };
+        return { devices: value, problem: "The tag filter is not applied. Enter tags such as tag:server, with a comma between them. After tag: comes a letter, then letters, numbers or dashes." };
     var rows = value.rows.map(function (row) {
         var hidden = row.tags.some(function (tag) { return tags.indexOf(tag) !== -1; });
         return Object.assign({}, row, { connects: row.connects && !hidden });

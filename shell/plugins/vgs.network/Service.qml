@@ -368,7 +368,7 @@ Item {
         const writes = [
             ["network", snapshot],
             ["connection", { tone: state === "connected" ? "ok" : Logic.writable(state) ? "info" : "warning", text: Logic.stateText(state) }],
-            ["detailsTool", { tone: nmcliPresent ? "ok" : "info", text: nmcliPresent ? "Available" : "Connection details need the details tool." }],
+            ["detailsTool", { tone: nmcliPresent ? "ok" : "info", text: nmcliPresent ? "Available" : "To see connection details, install nmcli." }],
             ["hotspotSetup", { tone: "info", text: "Hotspot setup", action: hotspot.setup }]
         ];
         for (const provider of ["cloudflare", "google", "custom"]) {

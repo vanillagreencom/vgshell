@@ -30,7 +30,7 @@ const formRows = [
     ["moveWindowToWorkspace", ["0xabc", 3],
         'function() local w = hl.get_window("address:0xabc")'
         + ' if w then for _, tag in ipairs(w.tags) do if tag == "vgs-repin" then'
-        + ' return { ok = false, error = "refused: moveWindowToWorkspace=restore-pin-first Bring the pinned window back before moving it to another workspace." }'
+        + ' return { ok = false, error = "refused: moveWindowToWorkspace=restore-pin-first This window is minimized. Bring it back before you move it to another workspace." }'
         + ' end end end'
         + ' return hl.dispatch(hl.dsp.window.move({ workspace = "3", window = "address:0xabc", follow = false })) end',
         "movetoworkspacesilent 3,address:0xabc"],
@@ -155,7 +155,7 @@ const moveRun = spawnSync("lua", ["-"], { encoding: "utf8", timeout: 10000, inpu
     'end end',
     'local move = ' + workspaceMove,
     'local refused = hl.dispatch(move)',
-    'assert(not refused.ok and refused.error:find("Bring the pinned window back", 1, true))',
+    'assert(not refused.ok and refused.error:find("This window is minimized", 1, true))',
     'assert(w.workspace == "special:vgs-away" and w.tags[2] == "vgs-repin")',
     'w.tags = { "other" }; assert(hl.dispatch(move).ok and w.workspace == "3")'
 ].join("\n") });

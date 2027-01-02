@@ -111,7 +111,7 @@ FocusScope {
     readonly property var selected: rows.find(row => row.key === currentKey) || null
     readonly property string permissionNotice: network.access !== "unavailable" || unavailable ? ""
         : detailsReady && values.detailsTool?.tone !== "info" ? "NetworkManager did not report your permissions. Close and reopen Network to check again."
-        : "Network permissions need the details tool. Use the installation notice to add it."
+        : "To read your network permissions, VGS needs nmcli. Use the installation notice to add it."
     readonly property bool busy: network.action.kind !== "idle" || hotspot.pending !== ""
     readonly property bool prompting: promptKey !== "" && content.visible
     // The prompted network while its dialog shows, else "". Its change is

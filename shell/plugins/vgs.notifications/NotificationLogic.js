@@ -1073,12 +1073,12 @@ function soundRuleSetup(phase, problem) {
         return { text: "After restart", tone: "info",
             hint: "Works after the next restart of the computer. VGS does not restart the sound service itself, because that ends calls." };
     var hints = {
-        "not-loaded": "Your audio services started with the VGS setup and did not load notification sound muting. It stays unavailable until an update to VGS or to your audio services lets them load it.",
-        "": "Notification sound muting is unavailable until your audio services load the VGS setup.",
+        "not-loaded": "The sound service did not accept the VGS setup, so VGS cannot mute notification sounds. An update to VGS or to the sound service can correct this.",
+        "": "VGS cannot mute notification sounds until the sound service loads the VGS setup.",
         install: "VGS could not save its audio setup. Notification sound muting is unavailable until your audio setup permits the change."
     };
     return { text: "Unavailable", tone: "info",
-        hint: hasOwn(hints, problem) ? hints[problem] : "Your audio setup does not support automatic notification sound muting. It needs user audio services that load the VGS setup from your configuration folder." };
+        hint: hasOwn(hints, problem) ? hints[problem] : "VGS cannot mute notification sounds here. It could not add or check its setup in your configuration folder, or the sound service does not read that setup." };
 }
 
 // The install helper recognizes the fragment by this first line.

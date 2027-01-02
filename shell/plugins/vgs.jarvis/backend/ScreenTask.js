@@ -378,7 +378,7 @@ const SHOW_LIMIT = "The task on the screen took longer than two minutes and was 
 const READINESS_LINES = Object.freeze({
     display: "The display could not be read, so the task did not start.",
     missing: "Skydive isn’t installed on this computer.",
-    version: "This computer has the wrong version of Skydive.",
+    version: "This computer has the wrong version of Skydive, so set up Skydive again in the Jarvis settings.",
     "signed-out": "Sign in to Codex to use Skydive."
 });
 // Each end as [outcome, the sentence the brain speaks from]. "unknown" is an

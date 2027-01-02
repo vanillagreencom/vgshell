@@ -250,9 +250,9 @@ Item {
         }
         const reasons = {
             scan: "Clock could not read nearby Wi-Fi access points from NetworkManager.",
-            wifi: "Clock needs nearby Wi-Fi access points.",
+            wifi: "Clock found too few Wi-Fi networks nearby, so it cannot find your location.",
             offline: "Clock could not reach BeaconDB.",
-            unknown: "BeaconDB could not locate nearby Wi-Fi access points.",
+            unknown: "BeaconDB could not find your location from the Wi-Fi networks nearby.",
             ambiguous: "Clock could not determine the time zone precisely."
         };
         if (code === 1 && text === "map") {

@@ -126,7 +126,7 @@ const CASES = [
     ["refused: secret write failed locked", /key store is locked/],
     ["build failed: service: refused: capability=notifications held-by=acme.other", /Another plugin uses this feature/],
     ["refused: capability=lock held-by=acme.other", /Another plugin uses this feature/],
-    ["refused: hyprland.monitors=acme.example held-by=acme.other", /Another plugin sets the display rules/],
+    ["refused: hyprland.monitors=acme.example held-by=acme.other", /Another plugin already sets up the displays/],
     ["refused: idle-setting=lock reason=stale", /changed on another page/],
     ["refused: idle-setting=lock owner=vgs.lock reason=off", /Turn on the plugin that locks the screen to change this time/],
     ["refused: idle-setting=lock owner=none", /No plugin that locks the screen is installed/],
@@ -142,7 +142,7 @@ const CASES = [
     ["hyprland: shell.json keys.old names no bind of acme.example", /ignored a saved shortcut/],
     ["hyprland: pad 2 of vgs.scratchpads skipped: class=org.vgs.pad held by pad 1", /same window class/],
     ["hyprland: pad 2 of vgs.scratchpads skipped: class=\"org vgs\" want=^[A-Za-z0-9_.-]+$", /not an app-id/],
-    ["hyprland: pads of acme.pads skipped: already defined by vgs.scratchpads", /Another plugin holds the pads/],
+    ["hyprland: pads of acme.pads skipped: already defined by vgs.scratchpads", /Another plugin already has these pads/],
     ["menu: style.bar for acme.example skipped: already listed by acme.other", /Another plugin adds this launcher row/]
 ];
 // Already parsed device facts only. No device or compositor command runs.
@@ -161,7 +161,7 @@ assert.equal(problemBlocks.length, 1, "extractor: one actual HyprlandLayer.probl
 const HYPRLAND = [
     ["touchpad", false, ["fixture-touchpad"], "", null, null, null],
     ["touchpad", false, null, "", null, null, null],
-    ["touchpad", false, [], "", null, "Hyprland lists no touchpad", /could not complete this action/],
+    ["touchpad", false, [], "", null, "Hyprland finds no touchpad", /could not complete this action/],
     ["touchpad", false, null, "fixture-read-failed", null, "touchpads unread: fixture-read-failed", /could not complete this action/],
     ["touchpad", false, ['fixture-"touchpad'], "", null, "touchpad name refused", /could not complete this action/],
     ["touchpad", false, ["fixture-\\touchpad"], "", null, "touchpad name refused", /could not complete this action/],
@@ -948,7 +948,7 @@ try {
     const oldRule = '    [/^hyprland: .+ for \\S+:\\S+ skipped: /, "A saved setting is invalid. Choose another value."],';
     const mutant = path.join(temp, "Commons", "Reply.js");
     fs.writeFileSync(mutant, source.replace(broad[0], () => oldRule));
-    assert.throws(() => verify(load(mutant)), /Hyprland lists no touchpad/, "the broad wrong-cause rule must fail");
+    assert.throws(() => verify(load(mutant)), /Hyprland finds no touchpad/, "the broad wrong-cause rule must fail");
     controls++;
     const reader = "settings_section Keys KeyField 'Open or close the launcher'";
     assert.equal(shotsSource.split(reader).length, 2);

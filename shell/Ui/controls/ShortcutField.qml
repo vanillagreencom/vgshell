@@ -25,7 +25,8 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // shows a notice and the capture goes on; Tab and Shift+Tab end the capture
 // and move the focus, as everywhere else. A combo equal to the key in
 // effect ends the capture and changes nothing. A capture whose
-// pass-through Hyprland refused says Hyprland's own shortcuts still run.
+// pass-through Hyprland refused says that keys Hyprland already uses do not
+// arrive.
 // While Hyprland passes the keys through, the box counts down the seconds
 // its pass-through has left, `remaining`, at its trailing end; a capture
 // Hyprland ends, on its timeout or otherwise, returns the box to its keys
@@ -138,7 +139,7 @@ FocusScope {
     // What the line under the box says: the notice, else the failed
     // pass-through while it captures, else the conflict.
     readonly property string hint: notice !== "" ? notice
-        : capturing && capture.failed ? "Hyprland's own shortcuts still run, so a combo they hold does not reach this field. Type it with the keyboard button instead."
+        : capturing && capture.failed ? "If Hyprland already uses a shortcut, its keys do not arrive here. Type them with the keyboard button instead."
         : conflict
     readonly property bool hintIsNotice: notice !== "" || (capturing && capture.failed)
     // The gap a medium field leaves above a key cap centred in it. The

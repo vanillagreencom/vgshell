@@ -436,22 +436,24 @@ FocusScope {
     // and the role are the Jarvis package's own setting. An
     // unavailable route links where it is fixed, as the session row's blocks do
     // (SetupGate.SESSION_BLOCKS): a missing session program to its Repair,
-    // a block of the home to the Home folder. A package that is older or
-    // did not answer, or a forward confirmation setting the package
-    // rejects, has no fix in VGS, so its line links nothing.
+    // a block of the home to the Home folder, an older package to the
+    // Jarvis version row, which on a satellite offers no Update
+    // (SetupGate.packageStep). A package that did not answer, or a forward
+    // confirmation setting it rejects, has no fix in VGS, so its line links
+    // nothing.
     function reachText(reach) {
         if (reach === undefined || reach === null || reach.kind === "main") return "";
         if (reach.kind === "unavailable" && reach.cause === "no-home")
             return "Jarvis needs a Home folder to forward requests.\n[Set home folder](page:vgs.jarvis/Settings/home)";
         const blocked = reach.host === "" ? "Jarvis cannot forward requests: " : "Jarvis cannot forward to " + reach.host + ": ";
         if (reach.cause === "package-old")
-            return blocked + "the Jarvis package in your home folder is older than the version that forwards requests. A newer Jarvis package is necessary.";
+            return blocked + "the Jarvis package in your home folder is too old to do this.\n[Check Jarvis version](page:vgs.jarvis/Settings/setupPackage)";
         if (reach.cause === "package-unread")
             return blocked + "the Jarvis package in your home folder did not answer as expected. Check the package in your Home folder and try again.";
         if (reach.cause === "package")
             return blocked + "the Jarvis package in your home folder has no session program.\n[Repair session](page:vgs.jarvis/Settings/sessionStart)";
         if (reach.cause === "not-set-up")
-            return blocked + "this home folder is not a Jarvis home yet.\n[Set up home](page:vgs.jarvis/Settings/setupHome)";
+            return blocked + "this folder is not set up for Jarvis yet.\n[Set up home](page:vgs.jarvis/Settings/setupHome)";
         if (reach.kind === "unavailable")
             return blocked + "the Jarvis package in your [Home folder](page:vgs.jarvis/Settings/home) cannot be opened.";
         if (reach.cause === "setting-invalid")
@@ -547,7 +549,7 @@ FocusScope {
             focusAfterMemory(index);
             return;
         }
-        problem = kind === "confirm" ? "Memory note not confirmed" : "Memory note not discarded";
+        problem = kind === "confirm" ? "The note was not saved" : "The note was not deleted";
         console.warn("jarvis console: " + reply);
     }
 
@@ -571,9 +573,9 @@ FocusScope {
     function memoryProblemText(problem) {
         if (problem === "exists") return "Not saved. The note already exists.";
         if (problem === "conflict") return "Not saved. The note changed after Jarvis read it.";
-        if (problem === "link") return "Not saved. The note path contains a link.";
+        if (problem === "link") return "Not saved. The note, or a folder it is in, is a link to another place.";
         if (problem === "secret") return "Not saved. The note contains a secret.";
-        if (problem === "hash") return "Not saved. The pending note changed.";
+        if (problem === "hash") return "Not saved. The note changed while it waited for your answer.";
         if (problem === "bootstrap") return "Not saved. Jarvis cannot rewrite " + Gate.homeReference("memory/MEMORY.md",
             { kind: values.homePath ? "ready" : "empty", path: values.homePath }, "/memory/MEMORY.md") + ".";
         if (problem === "write") return "Not saved. Jarvis could not write the note.";

@@ -1786,8 +1786,8 @@ function optionLines(section, held, touchpads, touchpadFailure, out) {
                 return;
             }
             if (touchpads.length === 0) {
-                refuse("Hyprland lists no touchpad");
-                devices.push("-- " + commentText(option.path) + " for " + commentText(name) + ": Hyprland lists no touchpad");
+                refuse("Hyprland finds no touchpad");
+                devices.push("-- " + commentText(option.path) + " for " + commentText(name) + ": Hyprland finds no touchpad");
                 return;
             }
             var wrote = false;

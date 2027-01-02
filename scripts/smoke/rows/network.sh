@@ -1657,7 +1657,7 @@ expect_poll "a failed permission check draws an explicit notice" '{"visible":tru
 expect "the failed optional probe keeps native controls available" '"offline"' net_state
 expect "the sandbox supplies the missing optional tool capability" ok ipc smoke networkPermissionsTool false
 expect_poll "the missing optional tool is recorded" false ipc smoke readInstance service vgs.network nmcliPresent
-expect_poll "the missing optional tool draws its explicit notice" '{"visible":true,"text":"Network permissions need the details tool. Use the installation notice to add it."}' ipc smoke networkPermissionNotice panel
+expect_poll "the missing optional tool draws its explicit notice" '{"visible":true,"text":"To read your network permissions, VGS needs nmcli. Use the installation notice to add it."}' ipc smoke networkPermissionNotice panel
 expect "the missing optional tool keeps native controls available" '"offline"' net_state
 expect "the missing optional tool permits a native radio change" ok ipc vgs.network invoke action '{"kind":"radio"}'
 expect_poll "the radio changes without the optional tool" False net_radio

@@ -190,7 +190,7 @@ world(async () => {
             w.workspace = { address: "special:vgs-away", name: "special:vgs-away", type: "special" };
             w.tags = ["vgs-repin"];
             d.write(s);
-        }, "failed", /^Bring the pinned window back before moving it to another workspace\.$/,
+        }, "failed", /^This window is minimized\. Bring it back before you move it to another workspace\.$/,
             d => assert.deepEqual(d.requests, [])],
         ["to-workspace-noop", "windows.workspace", { window: "0xa1", workspace: 3 }, d => { d.modes["compositor.moveWindowToWorkspace"] = "noop"; }, "failed", /workspace="1"/],
         ["workspace", "workspaces.focus", { workspace: 4 }, null, "completed", /workspace 4 is shown/],

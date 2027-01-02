@@ -96,7 +96,7 @@ Item {
     // actions move and their current reason changes.
     function actionOf(key) {
         return actions.find(action => String(action.id) === String(key))
-            || ({ id: "", label: "", iconName: "", disabledReason: "Action is no longer available." });
+            || ({ id: "", label: "", iconName: "", disabledReason: "This action is no longer available." });
     }
     function checkTurn() {
         if (turn !== "" && turn !== "own" && turn !== "reply") console.error("MessageRow: no turn named " + JSON.stringify(turn));

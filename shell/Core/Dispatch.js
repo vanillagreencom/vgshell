@@ -213,8 +213,8 @@ function placeWindowState(answer) {
 // only the pass-through submap, `enter` records a focused shell window, and
 // `enterAnyWindow` holds no window. An enter the layer cannot serve, as in
 // a session that declined the layer, answers an error: the key field then
-// tells the user Hyprland's own shortcuts still run. The shell writes
-// its layer in Lua alone, so a classic session is refused.
+// tells the user that keys Hyprland already uses do not arrive. The shell
+// writes its layer in Lua alone, so a classic session is refused.
 // { ok: true, request } or { ok: false, error } with a keyed line.
 function passthroughRequest(verb, usingLua) {
     var passthrough = HyprlandLayer.KEY_PASSTHROUGH;
@@ -305,7 +305,7 @@ var REVEAL_WINDOWS_MAX = 16;
 
 var MINIMIZED = "special:vgs-away";
 var REPIN_TAG = "vgs-repin";
-var PIN_MOVE_HINT = "Bring the pinned window back before moving it to another workspace.";
+var PIN_MOVE_HINT = "This window is minimized. Bring it back before you move it to another workspace.";
 
 // Both j/clients and the Lua window expose the same static tags in Hyprland
 // 0.57.0–0.57.2 (ipc/s1/Commands.cpp, config/lua/objects/LuaWindow.cpp).
