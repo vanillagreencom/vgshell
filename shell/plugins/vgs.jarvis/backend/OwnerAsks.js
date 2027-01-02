@@ -264,8 +264,9 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
     // REVISION that is not null is the one the read's earlier views had.
     async function walk(token, view, revision, places) {
         const ids = new Set();
-        let cursor = null, unread;
+        let cursor = null, unread, pageNumber = 0;
         for (;;) {
+            pageNumber++;
             const result = await command(token, "list", ["--view", view, ...(cursor === null ? [] : ["--cursor", cursor])]);
             if (result.kind !== "value") return result;
             let page;
@@ -279,7 +280,10 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
                 if (page.complete && view !== "answered" && ids.size !== (view === "active" ? page.activeCount : page.snoozedCount))
                     throw new Error("count");
             } catch (error) {
-                report(token, "list", "unaccepted");
+                // Log only the protocol rule and the position, never the cursor or task.
+                const rule = /^jarvis: protocol=([a-z-]+)$/.exec(error.message)?.[1];
+                const row = Number.isSafeInteger(error.row) ? " row=" + error.row : "";
+                report(token, "list", rule ? "unaccepted rule=" + rule + " view=" + view + " page=" + pageNumber + row : "unaccepted");
                 return { kind: "unavailable" };
             }
             revision = page.revision;

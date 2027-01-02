@@ -115,6 +115,12 @@ function lines(value) {
     return typeof value === "string" && !/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(value);
 }
 
+// A task and its answer can come from any app. Keep LF in the long texts.
+function taskText(value, multiline) {
+    if (typeof value !== "string") return value;
+    return value.replace(multiline ? /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g : /[\u0000-\u001f\u007f-\u009f]/g, " ");
+}
+
 // One package row as VGS holds it: every optional field with its default,
 // and the metadata VGS does not read left out. An older package names one
 // `link` and no `links`; its kind is then unknown.
@@ -129,18 +135,21 @@ function ownerTask(row, view) {
             links = [{ kind: "other", label: row.link.label, url: row.link.url }];
         }
     }
+    if (Array.isArray(links)) links = links.map(function (link) {
+        keys(link, ["kind", "label", "url"], "owner-ask-link");
+        return { kind: link.kind, label: taskText(link.label), url: link.url };
+    });
     var answer = null;
     if (row.answer !== undefined) {
         if (!object(row.answer) || typeof row.answer.text !== "string") fail("owner-ask-reply");
-        // The owner types his answer in any app, so a tab or a carriage
-        // return in it is text, never a reason to refuse the list.
-        answer = { text: row.answer.text.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, " "), at: row.answer.at, channel: row.answer.channel === undefined ? "" : row.answer.channel };
+        answer = { text: taskText(row.answer.text, true), at: row.answer.at, channel: row.answer.channel === undefined ? "" : row.answer.channel };
     }
     var task = {
         id: row.id, revision: row.revision, kind: row.kind, askType: row.askType === undefined ? "decision" : row.askType,
-        title: row.title === undefined ? "" : row.title, what: row.what, summary: row.summary === undefined ? "" : row.summary,
-        asker: row.askedBy.name, askedAt: row.askedAt, state: row.state,
-        until: view === "answered" ? null : row.snoozedUntil, statusText: row.statusText === undefined ? "" : row.statusText,
+        title: row.title === undefined ? "" : taskText(row.title), what: taskText(row.what, true),
+        summary: row.summary === undefined ? "" : taskText(row.summary, true),
+        asker: taskText(row.askedBy.name), askedAt: row.askedAt, state: row.state,
+        until: view === "answered" ? null : row.snoozedUntil, statusText: row.statusText === undefined ? "" : taskText(row.statusText),
         links: links, answer: answer, actions: view === "answered" ? null : row.actions
     };
     if (row.waitsOn !== undefined) task.waitsOn = row.waitsOn;
@@ -149,46 +158,52 @@ function ownerTask(row, view) {
 
 // The rows of one page of VIEW, as ownerTask writes them. The daemon judges
 // what it read and the service what it was sent.
-function ownerTasks(rows, view) {
+function ownerTasks(rows, view, fromPackage) {
     if (!Array.isArray(rows) || rows.length > OWNER_ASK_ROWS) fail("owner-ask-rows");
     var ids = Object.create(null);
-    for (var row of rows) {
-        var fields = ["id", "revision", "kind", "askType", "title", "what", "summary", "asker", "askedAt", "state", "until",
-            "statusText", "links", "answer", "actions"];
-        if (row.waitsOn !== undefined) fields.push("waitsOn");
-        keys(row, fields, "owner-ask-row");
-        if (!printable(row.id, 1, 128) || ids[row.id] === true || !printable(row.revision, 1, 128)
-                || row.waitsOn !== undefined && row.waitsOn !== "owner" && row.waitsOn !== "asker"
-                || ["jarvis-ask", "tracker-item", "fleet-approval"].indexOf(row.kind) === -1
-                || ["task", "decision"].indexOf(row.askType) === -1
-                || !printable(row.title, 0, 300) || !lines(row.what) || row.what === "" || !lines(row.summary)
-                || !instant(row.askedAt)
-                || (view === "answered" ? ["answered"] : view === "snoozed" ? ["snoozed"] : ["open", "checking"]).indexOf(row.state) === -1
-                || (view === "snoozed" ? !instant(row.until) : row.until !== null)
-                || !printable(row.statusText, 0, 400)) fail("owner-ask-row");
-        ids[row.id] = true;
-        if (!printable(row.asker, 1, 100)) fail("owner-ask-sender");
-        if (!Array.isArray(row.links) || row.links.length > 8) fail("owner-ask-link");
-        for (var link of row.links) {
-            keys(link, ["kind", "label", "url"], "owner-ask-link");
-            if (["slack", "linear", "other"].indexOf(link.kind) === -1 || !printable(link.label, 1, 100)
-                    || !printable(link.url, 1, 2048) || !/^https?:\/\/[^\s]+$/.test(link.url)) fail("owner-ask-link");
+    return rows.map(function (row, index) {
+        try {
+            if (fromPackage) row = ownerTask(row, view);
+            var fields = ["id", "revision", "kind", "askType", "title", "what", "summary", "asker", "askedAt", "state", "until",
+                "statusText", "links", "answer", "actions"];
+            if (row.waitsOn !== undefined) fields.push("waitsOn");
+            keys(row, fields, "owner-ask-row");
+            if (!printable(row.id, 1, 128) || ids[row.id] === true || !printable(row.revision, 1, 128)
+                    || row.waitsOn !== undefined && row.waitsOn !== "owner" && row.waitsOn !== "asker"
+                    || ["jarvis-ask", "tracker-item", "fleet-approval"].indexOf(row.kind) === -1
+                    || ["task", "decision"].indexOf(row.askType) === -1
+                    || !printable(row.title, 0, 300) || !lines(row.what) || row.what === "" || !lines(row.summary)
+                    || !instant(row.askedAt)
+                    || (view === "answered" ? ["answered"] : view === "snoozed" ? ["snoozed"] : ["open", "checking"]).indexOf(row.state) === -1
+                    || (view === "snoozed" ? !instant(row.until) : row.until !== null)
+                    || !printable(row.statusText, 0, 400)) fail("owner-ask-row");
+            ids[row.id] = true;
+            if (!printable(row.asker, 1, 100)) fail("owner-ask-sender");
+            if (!Array.isArray(row.links) || row.links.length > 8) fail("owner-ask-link");
+            for (var link of row.links) {
+                keys(link, ["kind", "label", "url"], "owner-ask-link");
+                if (["slack", "linear", "other"].indexOf(link.kind) === -1 || !printable(link.label, 1, 100)
+                        || !printable(link.url, 1, 2048) || !/^https?:\/\/[^\s]+$/.test(link.url)) fail("owner-ask-link");
+            }
+            if (row.answer === null ? view === "answered" : !lines(row.answer.text) || !instant(row.answer.at)
+                    || !printable(row.answer.channel, view === "answered" ? 1 : 0, 40)) fail("owner-ask-reply");
+            if (view === "answered") {
+                if (row.actions !== null) fail("owner-ask-actions");
+                return row;
+            }
+            keys(row.actions, ["reply", "done", "later"], "owner-ask-actions");
+            for (var action of ["reply", "done", "later"]) {
+                var offer = row.actions[action];
+                keys(offer, ["allowed", "reason"], "owner-ask-offer");
+                if (typeof offer.allowed !== "boolean" || !printable(offer.reason, offer.allowed ? 0 : 1, 200)
+                        || offer.allowed && offer.reason !== "") fail("owner-ask-offer");
+            }
+            return row;
+        } catch (error) {
+            error.row = index + 1;
+            throw error;
         }
-        if (row.answer === null ? view === "answered" : !lines(row.answer.text) || !instant(row.answer.at)
-                || !printable(row.answer.channel, view === "answered" ? 1 : 0, 40)) fail("owner-ask-reply");
-        if (view === "answered") {
-            if (row.actions !== null) fail("owner-ask-actions");
-            continue;
-        }
-        keys(row.actions, ["reply", "done", "later"], "owner-ask-actions");
-        for (var action of ["reply", "done", "later"]) {
-            var offer = row.actions[action];
-            keys(offer, ["allowed", "reason"], "owner-ask-offer");
-            if (typeof offer.allowed !== "boolean" || !printable(offer.reason, offer.allowed ? 0 : 1, 200)
-                    || offer.allowed && offer.reason !== "") fail("owner-ask-offer");
-        }
-    }
-    return rows;
+    });
 }
 
 // KEN-6325 sends up to eight source summaries and one overflow summary.
@@ -225,7 +240,7 @@ function ownerAsksPage(page, view, cursor) {
             || page.nextCursor !== null && page.nextCursor === cursor
             || !Array.isArray(page.rows) || !page.complete && page.rows.length === 0
             || bytes(JSON.stringify(page)) > OWNER_ASK_BYTES) fail("owner-asks-page");
-    return Object.assign({}, page, { rows: ownerTasks(page.rows.map(function (row) { return ownerTask(row, view); }), view) });
+    return Object.assign({}, page, { rows: ownerTasks(page.rows, view, true) });
 }
 
 function ownerAskAction(value) {

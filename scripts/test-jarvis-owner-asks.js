@@ -353,10 +353,29 @@ async function watchLifecycle() {
     const place = { label: "Slack thread", url: "https://example.slack.com/archives/C0/p1" };
     const given = { text: "Use A.", at: "2026-12-05T11:00:00Z" };
     const { actions: _a, snoozedUntil: _s, threadRef: _t, ...answeredFields } = packageRow;
+    // VGS-3028: one answered task with tabs in both texts hid the whole page.
+    for (const [view, fields, held] of [
+        ["answered", { state: "answered", answer: { ...given, channel: "slack" } }, { actions: null }],
+        ["active", {}, {}],
+        ["snoozed", { state: "snoozed", snoozedUntil: given.at }, { until: given.at }]
+    ]) {
+        const plainRow = { ...packageRow, ...fields };
+        const marked = { ...plainRow, id: "two", what: "A\tB\nC", summary: "D\tE\nF", title: "A\u0000B",
+            askedBy: { ...plainRow.askedBy, name: "A\u0085B" }, statusText: "A\rB",
+            links: [{ ...place, kind: "slack", label: "A\u007fB" }, { ...place, kind: "linear", label: "A\tB" }] };
+        const page = { ...pageOf(plainRow, view), rows: [plainRow, marked],
+            activeCount: view === "active" ? 2 : 0, snoozedCount: view === "snoozed" ? 2 : 0 };
+        const rows = Protocol.ownerAsksPage(page, view, null).rows;
+        const expected = { ...heldRow, ...held, state: plainRow.state, answer: plainRow.answer ?? null };
+        assert.deepEqual(plain(wired({ type: "owner-asks-page", view, first: true, rows }).rows),
+            [expected, { ...expected, id: "two", what: "A B\nC", summary: "D E\nF", title: "A B",
+                asker: "A B", statusText: "A B", links: [{ ...place, kind: "slack", label: "A B" },
+                    { ...place, kind: "linear", label: "A B" }] }], view);
+    }
     for (const [name, row, view, change] of [
         ["a plain row", {}, "active", {}],
         ["metadata VGS does not read", { futureField: { label: "Later" } }, "active", {}],
-        ["an older package's one link has no kind", { link: place }, "active", { links: [{ kind: "other", ...place }] }],
+        ["an older package's one link has no kind", { link: { ...place, label: "Slack\tthread" } }, "active", { links: [{ kind: "other", ...place }] }],
         ["each place keeps its kind", { link: place, links: [{ kind: "slack", ...place }, { kind: "linear", ...place }] }, "active",
             { links: [{ kind: "slack", ...place }, { kind: "linear", ...place }] }],
         ["the issue's title and text", { title: "Choose one.", summary: "Choose one.", askType: "task" }, "active",
@@ -376,10 +395,16 @@ async function watchLifecycle() {
         ["an unknown type", { askType: "question" }, "active", "owner-ask-row"],
         ["a snoozed row among the active", { state: "snoozed", snoozedUntil: given.at }, "active", "owner-ask-row"],
         ["an answered row with no answer", { state: "answered" }, "answered", "owner-ask-reply"],
-        ...["", "text\u0000", "text\t", "text\r\n", "text\u007f", "text\u0085"].map(what => ["the text " + JSON.stringify(what), { what }, "active", "owner-ask-row"])
+        ["empty text", { what: "" }, "active", "owner-ask-row"],
+        ["a non-string summary", { summary: null }, "active", "owner-ask-row"],
+        ["a tab in the link target", { links: [{ kind: "slack", ...place, url: place.url + "\t" }] }, "active", "owner-ask-link"]
     ]) assert.throws(() => readRow({ ...packageRow, ...row }, view), new RegExp("protocol=" + reason + "$"), name);
     assert.throws(() => Protocol.ownerAsksPage(pageOf({ ...packageRow, what: "W".repeat(16 * 1024) }), "active", null), /protocol=owner-asks-page$/,
         "a page past the package's own bound");
+
+    // The package's text is repaired before it reaches the wire.
+    for (const what of ["text\u0000", "text\t", "text\r\n", "text\u007f", "text\u0085"])
+        assert.throws(() => wired({ type: "owner-asks-page", view: "active", first: true, rows: [{ ...heldRow, what }] }), /protocol=owner-ask-row$/);
 
     // The wire: each message from its one endpoint, its shape exact.
     const reply = { action: "reply", id: "one", requestId: "request-reply", expectedRevision: "r1", text: "One reply.", until: null };
@@ -679,6 +704,19 @@ for revision in ("older", "now"):
         assert.deepEqual(walk.c.logs, ["jarvis: owner-asks=list cause=" + log], name + ": its cause goes to the log once");
         await walk.c.owner.close();
     }
+
+    const badPage = client({ run: async (_file, argv) => {
+        const page = pageOf(packageRow);
+        const second = argv.includes("--cursor");
+        const rows = second ? [{ ...packageRow, id: "two" }, { ...packageRow, id: "private-id", what: "private text", summary: null }] : page.rows;
+        return { kind: "exited", code: 0, stdout: JSON.stringify({ ...page, activeCount: 3, rows,
+            complete: second, nextCursor: second ? null : "private-cursor" }), stderr: "" };
+    } });
+    await badPage.owner.setHome(home("bad-page", 3));
+    assert.equal(badPage.current().kind, "unavailable");
+    assert.equal(badPage.pages.length, 1);
+    assert.deepEqual(badPage.logs, ["jarvis: owner-asks=list cause=unaccepted rule=owner-ask-row view=active page=2 row=2"]);
+    await badPage.owner.close();
 
     // A home without its session program: a failed read where the package was
     // installed, and nothing to log where Setup has yet to install it.
