@@ -311,11 +311,14 @@ function faultText(fault, engine, voice) {
 function approvalPrompt(hold) {
     if (hold === null) return null;
     var lines = hold.text.split("\n");
-    // A file request of one line, as an application's launcher, names no
+    // A file request and a note's replacement draw their first two lines
+    // whole and the rest, a text of any length, in a region that scrolls. A
+    // file request of one line, as an application's launcher, names no
     // path: its question is the whole request.
     var filePrompt = hold.purpose === "action" && lines.length > 1
-        && (hold.tool === "apps.open" || hold.tool.startsWith("files.") || hold.tool === "harness.files");
-    return { filePrompt: filePrompt, question: filePrompt ? lines[0] : hold.text,
+        && (hold.tool === "apps.open" || hold.tool.startsWith("files.") || hold.tool === "harness.files" || hold.tool === "memory.replace");
+    // A note's second line is no path that repeats its name.
+    return { filePrompt: filePrompt, nameShort: filePrompt && hold.tool !== "memory.replace", question: filePrompt ? lines[0] : hold.text,
         path: filePrompt && lines.length > 1 ? lines[1] : "",
         payload: filePrompt ? lines.slice(2).join("\n") : "", detail: filePrompt && lines.length > 2 };
 }

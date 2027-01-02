@@ -297,10 +297,12 @@ function verify(view) {
         [bent(d => { d.phase = "error"; }), "fault"]
     ]) assert.throws(() => view.view(values, null), error => error.message.startsWith("jarvis widget: " + category + "="));
     assert.equal(view.approvalPrompt(null), null);
-    for (const [tool, purpose, file] of [["files.write", "action", true], ["apps.open", "action", true], ["harness.files", "action", true], ["files.write", "release", false], ["fixture", "action", false]]) {
+    for (const [tool, purpose, file] of [["files.write", "action", true], ["memory.replace", "action", true], ["apps.open", "action", true], ["harness.files", "action", true], ["files.write", "release", false], ["fixture", "action", false]]) {
         const prompt = view.approvalPrompt({ tool, purpose, text: "question\npath\npayload" });
         assert.deepEqual([prompt.filePrompt, prompt.detail, prompt.question, prompt.path, prompt.payload], file
             ? [true, true, "question", "path", "payload"] : [false, false, "question\npath\npayload", "", ""]);
+        // The whole path stands under a file's shortened name; a note's name stands in its title alone.
+        assert.equal(prompt.nameShort, file && tool !== "memory.replace", tool + ": nameShort");
     }
     const launcher = view.approvalPrompt({ tool: "apps.open", purpose: "action", text: "Open org.example.Editor.desktop?" });
     assert.deepEqual([launcher.filePrompt, launcher.question, launcher.path], [false, "Open org.example.Editor.desktop?", ""],

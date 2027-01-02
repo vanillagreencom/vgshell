@@ -645,8 +645,8 @@ Item {
                 id: approvalText
                 readonly property bool pathShown: fullPath.text !== ""
                 // A file's title stays one line, its name shortened in its middle,
-                // since the whole path stands under it.
-                readonly property bool nameShort: pathShown && prompt !== null && prompt.filePrompt
+                // since the whole path stands under it; a note's title wraps.
+                readonly property bool nameShort: pathShown && prompt !== null && prompt.nameShort
                 readonly property bool payloadShown: payload.text !== ""
                 readonly property bool alwaysShown: box.hold !== null && !box.ownerQuestion && box.hold.grantable === true
                 // The question runs past its first line, as a screen task's or a

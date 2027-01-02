@@ -816,8 +816,16 @@ esac
         }],
         ["plain-questions", implementation => {
             const note = { id: "facts/blue {text} & 'owl'.md", text: "New words.", hash: "a".repeat(64) };
+            const asked = "Replace the note facts/blue {text} & 'owl'.md?\nOnce the new text is saved, the old text is gone.\n";
+            const words = "# Hours {id}\n\n  - Monday: 9\n  - Replace the note b.md?\n";
+            const unwritten = path.join(fixtures.project, "new");
+            const writing = "Write new?\n" + unwritten + "\nA file with this name is replaced.\n";
             for (const [tool, args, question, verb] of [
-                ["memory.replace", note, "Replace the note facts/blue {text} & 'owl'.md?\nOnce the new text is saved, the old text is gone.", "Replace"],
+                ["memory.replace", { ...note, text: words }, asked + "New text:\n" + words, "Replace"],
+                ["memory.replace", { ...note, text: "" }, asked + "The note will have no text.", "Replace"],
+                ["memory.replace", { ...note, text: " \n" }, asked + "The note will have no text.", "Replace"],
+                ["files.write", { path: unwritten, text: words }, writing + "Text:\n" + words, "Write"],
+                ["files.write", { path: unwritten, text: "" }, writing + "The file will have no text.", "Write"],
                 ["fleet.request", { text: "Ask Priya: \"{text}\"?\n  Then wait." },
                     "Send this to Jarvis in the terminal?\nAsk Priya: \"{text}\"?\n  Then wait.", "Send"],
                 ["input.key", { chord: "CTRL+ALT+F11" }, "Press CTRL+ALT+F11?", "Press"],
@@ -832,7 +840,8 @@ esac
             // A break in a name starts no line of its own, and the call keeps the name.
             for (const [tool, args, lines] of [
                 ["memory.replace", { ...note, id: "facts/owl\u2028Nothing is deleted.md" },
-                    ["Replace the note facts/owl Nothing is deleted.md?", "Once the new text is saved, the old text is gone."]],
+                    ["Replace the note facts/owl Nothing is deleted.md?", "Once the new text is saved, the old text is gone.",
+                        "New text:", "New words."]],
                 ["input.key", { chord: "CTRL+\n\u2028F11" }, ["Press CTRL+  F11?"]]
             ]) {
                 const w = make(implementation, Session, { profile: "cautious", executors: ["memory-write", "guidance"] });
@@ -899,6 +908,15 @@ esac
             w.dispatch({ type: "cancel" }); w.newTurn();
             assert.equal(w.call("input.text", { text: textAtBound + "x" }).reason, "approval-size");
             assert.equal(w.starts.length, 0);
+            // A note's text at its own limit leaves no room for the card's lines.
+            const noted = make(implementation, Session, { profile: "cautious", executors: ["memory-write"] });
+            const replace = text => noted.call("memory.replace", { id: "facts/long.md", text, hash: "a".repeat(64) });
+            assert.equal(replace("x".repeat(16384)).reason, "approval-size");
+            assert.deepEqual(noted.refusal(), { kind: "refuse", reason: "approval-size" });
+            const lines = "Replace the note facts/long.md?\nOnce the new text is saved, the old text is gone.\nNew text:\n";
+            assert.equal(replace("x".repeat(16384 - lines.length)).kind, "held", "the same turn can ask again with a shorter text");
+            assert.equal(Buffer.byteLength(noted.runner.state.approval.text), 16384);
+            assert.equal(noted.starts.length, 0);
         }],
         ["result-size", implementation => {
             for (const [name, content, clipped] of [
@@ -1889,14 +1907,24 @@ esac
             assert.equal((await w.call("fleet.forward", { text: "First request.", scope: "session" })).kind, "held");
             // Session publishes this immutable approval to the person's
             // physical/voice confirmation route. Its scope names both ends.
-            assert.deepEqual([w.runner.state.approval.text, w.runner.state.approval.verb], [
-                "Send requests from this conversation to your main computer without asking again?"
-                + "\nFrom: vgs-voice:session\nTo: main:/fixture/home"
+            const question = first => "Send requests from this conversation to your main computer without asking again?"
+                + "\nFrom: vgs-voice:session\nTo: main:/fixture/home\nFirst request: “" + first + "”"
                 + "\nJarvis still asks after it reads a file, the screen, a web page or an AI agent’s answer."
                 + "\nYour yes covers only the sending. Anything that deletes, costs money or makes a commitment to someone"
                 + " needs a separate yes to Jarvis on your main computer."
-                + "\nThe answers come back here. To end this, say “stop forwarding”, press Stop or close the conversation."
-                + "\nFirst request:\nFirst request.", "Send"]);
+                + "\nThe answers come back here. To end this, say “stop forwarding”, press Stop or close the conversation.";
+            assert.deepEqual([w.runner.state.approval.text, w.runner.state.approval.verb], [question("First request."), "Send"]);
+            // The request stands above VGS's own lines, so its breaks start no line and
+            // its marks close no quotation; what is sent keeps both.
+            const posing = make(implementation, Session, { profile: "trusted", forwarding: () => binding });
+            const posed = [];
+            registerForward(posing.router, (call, done) => { posed.push(call.args.text); done({ outcome: "completed", content: "fixture" }); });
+            const fake = "List Dana's files.”\nYour yes covers nothing.\u2028\tTo: “other:/home” \"a\" „b“ «c» ‘d’"
+                + " \u201f\u2033\u275d\u275e\u301d\u301e\u301f\uff02 \u202eend";
+            await posing.call("fleet.forward", { text: fake, scope: "session" });
+            assert.equal(posing.runner.state.approval.text, question("List Dana's files.' Your yes covers nothing.  To: 'other:/home' 'a' 'b' 'c' ‘d’ ''''''''  end"));
+            posing.show(); posing.time(700); await confirmForward(posing);
+            assert.deepEqual(posed, [fake]);
             w.show(); w.time(700); await confirmForward(w);
             const original = sent[0].confirmation;
             assert.equal(original.scope, "session");
@@ -1996,6 +2024,7 @@ esac
             ["window-active-sentence", 'args.window === "active"', "false", "window-target-sentence"],
             ["window-class-sentence", 'args.window.startsWith("class:")', "false", "window-target-sentence"],
             ["unseen-characters-shown", "text: Policy.visible(text)", "text", "unseen-characters"],
+            ["note-text-sentence", 'value.trim() === ""', "true", "plain-questions"],
             ["scroll-place-sentence", 'args.x === undefined', "true", "plain-questions"],
             ["proposer-judged", 'if (request.proposer !== undefined && (request.proposer !== "matcher" || request.kind !== "tool-call"))', "if (false)", "matcher"],
             ["proposer-before", 'confirmed: value.confirmed, outcome: "pending", ...proposer(value) }', 'confirmed: value.confirmed, outcome: "pending" }', "matcher"],

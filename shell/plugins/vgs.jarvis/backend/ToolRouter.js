@@ -48,6 +48,8 @@ function sentence(call, scope, grant, screen, browser) {
             .replace("sees this display and clicks and types on it", (all ? "sees all displays (" : "sees this display (") + screen.connectors
                 + ") and clicks and types on " + (all ? "them" : "it"));
     let verb = template.split(" ", 1)[0];
+    // A value that stands above one of the card's own lines, as one line.
+    const oneLine = value => value.replace(/\r\n|[\r\n\t]/g, " ");
     const filled = field => {
         const value = call.args[field];
         // Without cwd the sandbox runs the command in a new empty folder (Sandbox.js run).
@@ -58,6 +60,8 @@ function sentence(call, scope, grant, screen, browser) {
     const args = call.args;
     let details = "";
     const name = file => path.basename(file) || file;
+    // The text a write saves, whole and last on its card, or that there is none.
+    const written = (label, value, thing) => value.trim() === "" ? "\nThe " + thing + " will have no text." : "\n" + label + "\n" + value;
     switch (call.id) {
     // The executor resolves the window in use and a class when it acts.
     case "windows.close":
@@ -65,11 +69,12 @@ function sentence(call, scope, grant, screen, browser) {
             : args.window.startsWith("class:") ? "Close the " + args.window.slice("class:".length) + " window that you used last?"
             : "Close the window with the address " + args.window + "?";
         break;
-    case "memory.replace": text = "Replace the note " + args.id + "?\nOnce the new text is saved, the old text is gone."; break;
+    case "memory.replace": text = "Replace the note " + args.id + "?\nOnce the new text is saved, the old text is gone."
+        + written("New text:", args.text, "note"); break;
     case "fleet.request": text = "Send this to Jarvis in the terminal?\n" + args.text; break;
     // The key judge trims the space around each key, so a chord can hold a
     // line break, which would start a line of its own.
-    case "input.key": text = "Press " + args.chord.replace(/[\r\n]/g, " ") + "?"; break;
+    case "input.key": text = "Press " + oneLine(args.chord) + "?"; break;
     case "input.click": text = "Click with the " + args.button + " mouse button at " + args.x + ", " + args.y + "?"; break;
     case "input.scroll":
         text = "Scroll " + args.direction + " by " + args.steps
@@ -79,7 +84,8 @@ function sentence(call, scope, grant, screen, browser) {
     case "files.list": text = "List files in " + name(args.path) + "?\n" + args.path; break;
     case "files.read": text = "Read " + name(args.path) + "?\n" + args.path; break;
     case "files.search": text = "Search " + name(args.path) + "?\n" + args.path + "\nSearch for:\n" + args.query; break;
-    case "files.write": text = "Write " + name(args.path) + "?\n" + args.path + "\nA file with this name is replaced.\nText:\n" + args.text; break;
+    case "files.write": text = "Write " + name(args.path) + "?\n" + args.path + "\nA file with this name is replaced."
+        + written("Text:", args.text, "file"); break;
     case "files.mkdir": text = "Create the folder " + name(args.path) + "?\n" + args.path; break;
     case "files.move": text = "Move " + name(args.from) + " to " + name(args.to) + "?\n" + args.from + " → " + args.to; break;
     case "files.delete": text = "Delete " + name(args.path) + "?\n" + args.path
@@ -135,13 +141,15 @@ function sentence(call, scope, grant, screen, browser) {
     case "fleet.forward":
         // A session grant names both ends, the tainted turns it does not
         // cover (D148) and what it leaves to main (D134).
+        // Its first request stands quoted above those lines, and no mark of its
+        // own closes the quotation.
         if (grant !== undefined) text = "Send requests from this conversation to your main computer without asking again?"
             + "\nFrom: " + grant.id + "\nTo: " + grant.main
+            + "\nFirst request: “" + oneLine(args.text).replace(/["“”„«»\u201f\u2033\u275d\u275e\u301d-\u301f\uff02]/g, "'") + "”"
             + "\nJarvis still asks after it reads a file, the screen, a web page or an AI agent’s answer."
             + "\nYour yes covers only the sending. Anything that deletes, costs money or makes a commitment to someone"
             + " needs a separate yes to Jarvis on your main computer."
-            + "\nThe answers come back here. To end this, say “stop forwarding”, press Stop or close the conversation."
-            + "\nFirst request:\n" + args.text;
+            + "\nThe answers come back here. To end this, say “stop forwarding”, press Stop or close the conversation.";
         break;
     }
     if (scope !== undefined) text += "\nYour yes also lets Jarvis click and type " + (call.id === "browser" ? "on " : "in ")

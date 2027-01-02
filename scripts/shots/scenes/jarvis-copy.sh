@@ -154,6 +154,10 @@ pages = [
         tool("click", "input.click", x=640, y=360, button="left"),
         tool("scroll without a place", "input.scroll", direction="down", steps=3),
     ]),
+    ("asks-long", [
+        tool("replace a note: long text", "memory.replace", id="projects/website-relaunch/decisions-of-the-december-review.md",
+             text="\n".join("- Point " + str(n) + ": the page keeps its name." for n in range(1, 61)), hash="0" * 64),
+    ]),
     ("asks-forward", [
         dict(tool("send the whole conversation's requests", "fleet.forward", text="What did the team finish this week?", scope="session"),
              grant={"id": "vgs-voice:3f0c1a52-7d4e-4b8a-9c61-2e5f8a7b9d10", "main": "studio:/home/sam/Jarvis"}),

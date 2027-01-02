@@ -130,6 +130,17 @@ Item {
             physical: false, verb: "Write", destructive: false,
             text: "Write notes.txt?\n/home/fixture/notes.txt\n" + body.join("\n") } });
     }
+    // A held memory.replace whose new text has LINES numbered lines, for a
+    // note whose name is longer than the card's line.
+    readonly property string noteTitle: "Replace the note projects/datenschutzgrundverordnung/konformitaetspruefung-of-the-december-review.md?"
+    readonly property string noteLine: "Once the new text is saved, the old text is gone."
+    function replaceNote(id, lines) {
+        const body = [];
+        for (let i = 1; i <= lines; i++) body.push("line " + i + " of the new note");
+        return session({ approval: { kind: "held", id: id, gen: 1, digest: "d", purpose: "action", tool: "memory.replace",
+            physical: false, verb: "Replace", destructive: false, grantable: true, always: false, label: "Replace any note",
+            text: noteTitle + "\n" + noteLine + "\nNew text:\n" + body.join("\n") } });
+    }
 
     UnitCase {
         name: "jarvis-prompt"
@@ -739,6 +750,43 @@ Item {
             verify(confirm !== undefined && inside(layer, confirm), "Write lies inside the layer");
             mouseClick(confirm);
             verify(service.confirmed !== null && service.confirmed.id === "w", "Write answers the long write");
+        }
+
+        // A long note's new text scrolls as a long file's does, and Replace
+        // answers it. Its whole name and what happens to the old text stand
+        // above the region: no path under the title repeats a cut name.
+        function test_a_long_note_scrolls_under_its_whole_name() {
+            const layer = presentedOn(root.width, 1040, root.replaceNote("r", 60));
+            tryVerify(() => acknowledgedOn(layer, "r"), 2000, "the long note is acknowledged");
+            const area = all(layer, []).find(item => item.overflowing !== undefined && layer.drawn(item));
+            verify(area !== undefined && area.overflowing, "the new text runs past a scrolled region");
+            verify(inside(layer, area), "the region lies inside the layer");
+            verify(layer.inputItems.indexOf(area) !== -1, "the region takes the pointer, so the wheel scrolls it");
+            for (const text of [root.noteTitle, root.noteLine]) {
+                const line = linesOf(layer, text);
+                compare(line.length, 1, "one drawn line reads " + text);
+                verify(!line[0].truncated && line[0].height >= line[0].implicitHeight, "the line draws whole: " + text);
+                verify(inside(layer, line[0]), "the line lies inside the layer: " + text);
+                verify(all(area, []).indexOf(line[0]) === -1, "the line does not scroll: " + text);
+            }
+            verify(linesOf(layer, root.noteTitle)[0].lineCount > 1, "the long name wraps");
+            const confirm = all(layer, []).find(item => item.quiet !== undefined && item.form !== undefined && item.text === "Replace" && layer.drawn(item));
+            verify(confirm !== undefined && inside(layer, confirm), "Replace lies inside the layer");
+            mouseClick(confirm);
+            verify(service.confirmed !== null && service.confirmed.id === "r", "Replace answers the long note");
+        }
+
+        // A layer too short for the card's own lines and the region's least
+        // height holds both requests unanswered.
+        function test_a_short_layer_acknowledges_no_long_text_data() {
+            return [{ tag: "file", state: root.write("s", 60) }, { tag: "note", state: root.replaceNote("s", 60) }];
+        }
+        function test_a_short_layer_acknowledges_no_long_text(data) {
+            const layer = presentedOn(root.width, 320, data.state);
+            verify(renderedFrame(root), "the short layer draws");
+            verify(!layer.approvalWhole, "the card does not fit");
+            verify(renderedFrame(root), "a second frame draws");
+            verify(!acknowledgedOn(layer, "s"), "no frame acknowledges it");
         }
 
         // A payload at the approval bound, 16 KiB (ToolRouter.js
