@@ -240,10 +240,70 @@ const stop = async () => {
     removeRoot();
 };
 
+// The login lacks TMUX_TMPDIR. Redirect the fixed /tmp in a disposable
+// command copy and permit only explicit sockets under this test's root.
+const reloadServers = () => {
+    const runtime = env.TMUX_TMPDIR;
+    const standard = path.join(root, "standard");
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(bin);
+    fs.mkdirSync(standard);
+    fs.writeFileSync(path.join(bin, "tmux"), `#!/bin/sh
+case "$1:$2" in
+    -S:"$ROOT"/*) PATH="$ORIGINAL_PATH" exec tmux "$@" ;;
+    *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+    const runtimeServer = server("runtime", template);
+    tmux(runtimeServer, "set", "-g", "status-right-style", "fg=red");
+    const standardEnv = { ...env, TMUX_TMPDIR: standard };
+    const standardTmux = (...args) => {
+        const run = spawnSync("tmux", ["-L", "standard", "-f", "/dev/null", ...args],
+            { env: standardEnv, timeout: DEADLINE_MS, encoding: "utf8" });
+        assert.equal(run.status, 0, run.stderr);
+        return run.stdout;
+    };
+    standardTmux("new-session", "-d", "exec tail --pid=" + process.pid + " -f /dev/null");
+    try {
+        const colour = ["show", "-gv", "status-right-style"];
+        const before = tmux(runtimeServer, ...colour);
+        standardTmux("set", "-g", "status-right-style", "fg=blue");
+        assert.equal(standardTmux(...colour), "fg=blue\n");
+        const include = path.join(root, "tmux.conf");
+        fs.writeFileSync(include, rendered(template, themes.get("rose-pine-moon")));
+        const argv = render.reloadCommand(judged.target, root, targetDir);
+        argv[2] = argv[2].replaceAll("/tmp", "$STANDARD");
+        const reload = variables => {
+            const run = spawnSync(argv[0], argv.slice(1), {
+                env: { PATH: bin + ":" + env.PATH, HOME: env.HOME, VGS_TEST_RUN: "1",
+                    ROOT: root, STANDARD: standard, ORIGINAL_PATH: env.PATH, ...variables },
+                timeout: DEADLINE_MS, encoding: "utf8"
+            });
+            assert.equal(run.status, 0, run.stdout + run.stderr);
+        };
+        reload({ XDG_RUNTIME_DIR: runtime });
+        const after = tmux(runtimeServer, ...colour);
+        assert.notEqual(after, before, "runtime server with TMUX_TMPDIR unset");
+        assert.equal(after, "fg=default,dim\n");
+        assert.equal(standardTmux(...colour), after);
+        console.log("test-theme-tmux: reload runtime and standard sockets with TMUX_TMPDIR unset");
+        tmux(runtimeServer, "set", "-g", "status-right-style", "fg=red");
+        standardTmux("set", "-g", "status-right-style", "fg=blue");
+        reload({ TMUX_TMPDIR: runtime, XDG_RUNTIME_DIR: standard });
+        assert.equal(tmux(runtimeServer, ...colour), after);
+        assert.equal(standardTmux(...colour), "fg=blue\n");
+        reload({ XDG_RUNTIME_DIR: include });
+        assert.equal(standardTmux(...colour), after);
+    } finally {
+        standardTmux("kill-server");
+    }
+};
+
 (async () => {
     try {
         fs.mkdirSync(env.HOME);
         fs.mkdirSync(env.TMUX_TMPDIR);
+        reloadServers();
         for (const [index, [variable, value]] of VARIABLES.entries()) {
             const line = `set-environment -g ${variable} ${value}`;
             assert.equal(paneVariable(`v${index}1`, template, variable), value, variable);

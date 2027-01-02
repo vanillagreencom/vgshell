@@ -26,7 +26,7 @@ theme_pkg "$tree/themes/nord" '{ "schemaVersion": 1, "name": "nord", "tokens": {
 # recording every call: `list-sessions` succeeds only while $tmp/tmux-server
 # exists, and `source-file` exits with $tmp/tmux-exit, 0 when absent.
 hook_tools="$tmp/hook-tools"; mkdir -p "$hook_tools"
-for tool in sh id touch; do
+for tool in sh id touch stat; do
   tool_bin="$(command -v "$tool")" || { echo "test-vgshell-chat-tools: status=not-measured missing=$tool"; exit 77; }
   ln -s -- "$tool_bin" "$hook_tools/$tool"
 done
@@ -35,6 +35,23 @@ for stub in vesktop equibop discord btop oh-my-posh obsidian; do
   chmod +x "$stubs/$stub"
 done
 signals="$tmp/signals"; tmux_calls="$tmp/tmux-calls"
+socket="$tmp/tmux/tmux-$uid/default"
+mkdir -p -- "${socket%/*}"
+python3 -c 'import os,socket,sys
+os.chdir(sys.argv[1])
+for name in ("default", "dead", "foreign"):
+    socket.socket(socket.AF_UNIX).bind(name)' "${socket%/*}"
+ln -s -- "$socket" "${socket%/*}/link"
+touch -- "${socket%/*}/ordinary"
+stat_bin="$(command -v stat)"
+cat >"$stubs/stat" <<EOF
+#!/bin/sh
+if [ "\$4" = "${socket%/*}/foreign" ]; then echo "$((uid+1))"; exit 0; fi
+exec "$stat_bin" "\$@"
+EOF
+chmod +x "$stubs/stat"
+probe="-S ${socket%/*}/dead list-sessions"$'\n'"-S $socket list-sessions"
+source_theme="-S $socket source-file -q $live/tmux.conf"
 cat >"$stubs/pkill" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >>"$signals"
@@ -45,7 +62,8 @@ EOF
 cat >"$stubs/tmux" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >>"$tmux_calls"
-case "\$1" in
+[ "\$2" = "$socket" ] || exit 1
+case "\$3" in
 list-sessions) [ -f "$tmp/tmux-server" ] ;;
 source-file) st=0; [ -f "$tmp/tmux-exit" ] && read -r st <"$tmp/tmux-exit"; exit "\$st" ;;
 *) exit 64 ;;
@@ -144,7 +162,7 @@ check "no hookless target is pending" test ! -e "$pending"
 # The hooks: btop is signalled by exact name for this user, tmux probes for
 # a server before it sources, and with none running nothing is sourced.
 check "the btop hook signals btop by exact name for this user" calls_are "$signals" "-USR2 -x -u $uid btop"
-check "with no tmux server the hook only probes" calls_are "$tmux_calls" "list-sessions"
+check "with no tmux server the hook only probes" calls_are "$tmux_calls" "$probe"
 
 # Changed bytes touch the three Discord links, which their clients' watch of
 # the themes directory sees, and source the theme into a running tmux
@@ -158,7 +176,7 @@ check "a changed theme leaves every tool target written" all_state "$all_written
 check "the Discord hooks touched each link itself" none_at_1000 "${discord_links[@]}"
 check "a touched link still names its state file" links_to "$cfg/vesktop/themes/vgs.css" "$live/vesktop.css"
 check "a changed theme signals btop again" calls_are "$signals" "-USR2 -x -u $uid btop"
-check "a running tmux server sources the theme file" calls_are "$tmux_calls" "list-sessions"$'\n'"source-file -q $live/tmux.conf"
+check "a running tmux server sources the theme file" calls_are "$tmux_calls" "$probe"$'\n'"$source_theme"
 touch -h -d @1000 -- "${discord_links[@]}"
 : >"$signals"; : >"$tmux_calls"
 printf '# owner settings\ncolor_theme = "Default" # choice\nupdate_ms = 1000\n' >"$cfg/btop/btop.conf"
@@ -176,7 +194,7 @@ check "tmux is reload-pending with reload-failed" test "$(target_state tmux)" ==
 check "the failed reload is pending" test "$(cat "$pending")" == '{"schemaVersion":1,"targets":["tmux"]}'
 rm -- "$tmp/tmux-exit"; : >"$tmux_calls"
 tinst "reload sources the pending tmux theme" "$cfg" "$rt_empty" 0 "ok reload state=reloaded" "" theme reload
-check "reload sourced the theme file" calls_are "$tmux_calls" "list-sessions"$'\n'"source-file -q $live/tmux.conf"
+check "reload sourced the theme file" calls_are "$tmux_calls" "$probe"$'\n'"$source_theme"
 check "a reload that succeeds clears tmux" test ! -e "$pending"
 rm -- "$tmp/tmux-server"
 

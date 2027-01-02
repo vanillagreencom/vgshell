@@ -279,7 +279,7 @@ unset THEME_BIN
 cp -R -- "$repo/themes/targets/kitty" "$tree/themes/targets/"
 printf '{ "disabledTargets": ["alpha", "plain"] }\n' >"$cfg/vgshell/shell.json"
 signals="$tmp/signals"; guard_tools="$tmp/hook-tools"; mkdir -p "$guard_tools"
-for tool in sh id; do
+for tool in sh id stat; do
   tool_bin="$(command -v "$tool")" || { echo "test-vgshell-reload: status=not-measured missing=$tool"; exit 77; }
   ln -s -- "$tool_bin" "$guard_tools/$tool"
 done
@@ -376,4 +376,22 @@ for channel in XDG_RUNTIME_DIR TMUX_TMPDIR; do
   inst_env=()
 done
 
+# The actual tmux hook must pass both channel checks before it can probe
+# even a private socket. Keep the other channel inside for each refusal.
+cp -R -- "$repo/themes/targets/tmux" "$tree/themes/targets/"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\nexit 1\n' "$runs" >"$stubs/tmux"
+chmod +x "$stubs/tmux"
+socket="$tmp/tmux/tmux-$(id -u)/default"
+mkdir -p -- "${socket%/*}" "$cfg/tmux"
+python3 -c 'import os,socket,sys; os.chdir(sys.argv[1]); socket.socket(socket.AF_UNIX).bind("default")' "${socket%/*}"
+printf 'source-file -q "%s/theme/tmux.conf"\n' "$state" >"$cfg/tmux/tmux.conf"
+printf '{"schemaVersion":1,"targets":["tmux"]}\n' >"$pending"
+for channel in XDG_RUNTIME_DIR TMUX_TMPDIR; do
+  fresh; inst_env=("$channel=$outside")
+  THEME_PATH="$guard_path" tinst "tmux refuses $channel outside scratch" "$cfg" "$rt_empty" 3 "$any_out" "vgshell: refused: target=tmux reason=reload-refused command=sh env=$channel path=$outside scratch=$tmp" theme reload --json
+  check "no tmux probe with outside $channel" ran ""
+done
+inst_env=()
+THEME_PATH="$guard_path" tinst "tmux can probe the private socket" "$cfg" "$rt_empty" 0 "$any_out" "" theme reload --json
+check "only the private socket was probed" ran "-S $socket list-sessions"
 rows_done test-vgshell-reload

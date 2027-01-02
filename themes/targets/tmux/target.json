@@ -5,5 +5,10 @@
   "files": [{ "template": "tmux.conf", "destination": "tmux.conf" }],
   "detect": ["tmux"],
   "wiring": { "file": "tmux/tmux.conf", "line": "source-file -q '@{state}/tmux.conf'", "create": false, "fallbacks": [".tmux.conf"], "last": true },
-  "reload": { "command": ["sh", "-c", "tmux list-sessions >/dev/null 2>&1 || exit 0; exec tmux source-file -q \"$1\"", "sh", "@{state}/tmux.conf"], "timeoutMs": 5000 }
+  "reload": {
+    "command": ["sh", "-c",
+      "uid=$(id -u) || exit 1; file=$1; status=0; if [ -n \"$TMUX_TMPDIR\" ]; then set -- \"$TMUX_TMPDIR\"; elif [ -z \"$XDG_RUNTIME_DIR\" ] || [ \"$XDG_RUNTIME_DIR\" -ef /tmp ]; then set -- /tmp; else set -- \"$XDG_RUNTIME_DIR\" /tmp; fi; for base do dir=$base/tmux-$uid; [ -d \"$dir\" ] && [ ! -L \"$dir\" ] || continue; for socket in \"$dir\"/* \"$dir\"/.[!.]* \"$dir\"/..?*; do [ ! -L \"$socket\" ] && [ -S \"$socket\" ] && [ \"$(stat -c %u -- \"$socket\")\" = \"$uid\" ] || continue; tmux -S \"$socket\" list-sessions >/dev/null 2>&1 || continue; tmux -S \"$socket\" source-file -q \"$file\" || status=1; done; done; exit \"$status\"",
+      "sh", "@{state}/tmux.conf"],
+    "timeoutMs": 5000
+  }
 }
