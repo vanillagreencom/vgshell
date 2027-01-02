@@ -171,41 +171,52 @@ Column {
             width: parent.width
             iconName: "plus"
             text: "Add layout"
-            GroupList {
-                rowStyle: "settings"
-                FormRow {
-                    width: parent.width
-                    label: "Layout"
-                    Select {
-                        id: layoutPicker
-                        objectName: "layoutPicker"
-                        enabled: root.catalog.length > 0
-                        model: root.catalog
-                        textRole: "name"
-                        currentIndex: root.layoutChoice
-                        onActivated: index => { root.layoutChoice = index; root.variantChoice = 0; }
-                    }
-                }
-                FormRow {
-                    width: parent.width
-                    label: "Variant"
-                    Select {
-                        objectName: "variantPicker"
-                        enabled: root.variants.length > 0
-                        model: root.variants
-                        textRole: "name"
-                        currentIndex: root.variantChoice
-                        onActivated: index => root.variantChoice = index
-                    }
-                }
+            Loader {
+                width: parent.width
+                active: addRow.expanded
+                visible: active
+                sourceComponent: root.layoutEditor
             }
+        }
+    }
 
-            Button {
-                objectName: "addSource"
-                text: "Add"
-                enabled: root.catalog.length > 0
-                onClicked: root.addSource()
+    // Keep the choices on the page, but build the pickers only while editing.
+    readonly property Component layoutEditor: Column {
+        width: parent.width
+        GroupList {
+            rowStyle: "settings"
+            FormRow {
+                width: parent.width
+                label: "Layout"
+                Select {
+                    id: layoutPicker
+                    objectName: "layoutPicker"
+                    enabled: root.catalog.length > 0
+                    model: root.catalog
+                    textRole: "name"
+                    currentIndex: root.layoutChoice
+                    onActivated: index => { root.layoutChoice = index; root.variantChoice = 0; }
+                }
             }
+            FormRow {
+                width: parent.width
+                label: "Variant"
+                Select {
+                    objectName: "variantPicker"
+                    enabled: root.variants.length > 0
+                    model: root.variants
+                    textRole: "name"
+                    currentIndex: root.variantChoice
+                    onActivated: index => root.variantChoice = index
+                }
+            }
+        }
+
+        Button {
+            objectName: "addSource"
+            text: "Add"
+            enabled: root.catalog.length > 0
+            onClicked: root.addSource()
         }
     }
 

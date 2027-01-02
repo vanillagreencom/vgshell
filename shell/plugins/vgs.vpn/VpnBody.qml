@@ -87,7 +87,7 @@ FocusScope {
     readonly property real promptCorner: promptPane === null ? 0 : promptPane.cornerRadius
     // The room the host gives the body's first view: its window's height
     // unless the host names its cap (FirstView `cap`).
-    property alias cap: content.cap
+    property real cap: Window.window !== null && Window.window.height > 0 ? Window.window.height : Infinity
 
     implicitHeight: Math.max(content.implicitHeight, confirming ? confirm.implicitHeight + 2 * Theme.dialog.margin : 0,
         prompting ? prompt.implicitHeight + 2 * Theme.dialog.margin : 0, release.asking ? release.dialogHeight : 0)
@@ -265,7 +265,7 @@ FocusScope {
     }
     function focusRemove(uuid) {
         const row = list === null ? null : list.rowFor(uuid);
-        if (row !== null) row.removeAction.forceActiveFocus(Qt.TabFocusReason);
+        if (row !== null) (row.removeAction ?? row.focusItem).forceActiveFocus(Qt.TabFocusReason);
     }
     // The removed profile left the list: focus its neighbour.
     function removed() {
@@ -375,6 +375,9 @@ FocusScope {
     FirstView {
         id: content
         width: root.width
+        // The fitted flyout's cap includes its title, status and footer.
+        // The row list only needs to fill the space left for the body.
+        cap: root.promptPane === null ? root.cap : Math.min(root.cap, root.promptPane.bodyRoom)
         enabled: !root.confirming && !root.prompting && !release.asking
         spacing: Theme.stack.group
         // While the kill switch holds the block for a dropped profile, the

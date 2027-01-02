@@ -35,7 +35,7 @@ Disclosure {
     property var check: null
     readonly property var view: Logic.rowView(modelData, profiles, missingRequirements, killOn, held, paused)
     readonly property var checkView: Logic.checkView(check, modelData, held)
-    readonly property Item removeAction: remove
+    readonly property Item removeAction: detailLoader.item?.removeAction ?? null
     readonly property Item switchAction: toggle
 
     signal toggleRequested(bool wanted)
@@ -93,8 +93,20 @@ Disclosure {
         value: root.view.danger ? "danger" : ""
     }
 
-    Column {
+    // The row and its switch are always ready. A collapsed disclosure
+    // has no detail height, so build its fields and actions only when
+    // the user expands it. Synchronous loading keeps the reveal whole.
+    Loader {
+        id: detailLoader
         width: parent.width
+        visible: root.expanded
+        active: root.expanded
+        sourceComponent: root.details
+    }
+
+    readonly property Component details: Column {
+        readonly property alias removeAction: remove
+        width: detailLoader.width
         spacing: Theme.stack.group
         bottomPadding: Theme.stack.group
 

@@ -64,6 +64,14 @@ Column {
         onOpenHyprlandConfig: root.openHyprlandConfig()
     }
 
+    component PaneRow: Loader {
+        width: parent.width
+        active: !root.compact
+        visible: active
+        default property Component row: null
+        sourceComponent: row
+    }
+
     SectionHeader {
         width: parent.width
         visible: !root.compact
@@ -117,35 +125,37 @@ Column {
             }
         }
 
-        MouseRow {
-            id: leftHandedSource
-            visible: !root.compact
-            setting: "leftHanded"
-            label: "Left-handed"
-            Switch {
-                size: "sm"
-                Accessible.name: "Left-handed"
-                checked: root.shell !== null && leftHandedSource.shownValue === true
-                onToggled: {
-                    const wanted = checked;
-                    checked = Qt.binding(() => root.shell !== null && leftHandedSource.shownValue === true);
-                    root.setValue("leftHanded", wanted);
+        PaneRow {
+            MouseRow {
+                id: leftHandedSource
+                setting: "leftHanded"
+                label: "Left-handed"
+                Switch {
+                    size: "sm"
+                    Accessible.name: "Left-handed"
+                    checked: root.shell !== null && leftHandedSource.shownValue === true
+                    onToggled: {
+                        const wanted = checked;
+                        checked = Qt.binding(() => root.shell !== null && leftHandedSource.shownValue === true);
+                        root.setValue("leftHanded", wanted);
+                    }
                 }
             }
         }
 
-        MouseRow {
-            id: scrollFactorSource
-            visible: !root.compact
-            setting: "scrollFactor"
-            label: "Scroll speed"
-            SavedSlider {
-                from: 0
-                to: 2
-                stepSize: 0.05
-                shown: scrollFactorSource.shownValue ?? 1
-                formatValue: value => Logic.factorText(value)
-                onSaved: value => root.setValue("scrollFactor", value)
+        PaneRow {
+            MouseRow {
+                id: scrollFactorSource
+                setting: "scrollFactor"
+                label: "Scroll speed"
+                SavedSlider {
+                    from: 0
+                    to: 2
+                    stepSize: 0.05
+                    shown: scrollFactorSource.shownValue ?? 1
+                    formatValue: value => Logic.factorText(value)
+                    onSaved: value => root.setValue("scrollFactor", value)
+                }
             }
         }
     }
@@ -184,86 +194,91 @@ Column {
             }
         }
 
-        MouseRow {
-            id: tapToClickSource
-            visible: !root.compact
-            setting: "tapToClick"
-            label: "Tap to click"
-            Switch {
-                size: "sm"
-                Accessible.name: "Tap to click"
-                checked: root.shell !== null && tapToClickSource.shownValue === true
-                onToggled: {
-                    const wanted = checked;
-                    checked = Qt.binding(() => root.shell !== null && tapToClickSource.shownValue === true);
-                    root.setValue("tapToClick", wanted);
+        PaneRow {
+            MouseRow {
+                id: tapToClickSource
+                setting: "tapToClick"
+                label: "Tap to click"
+                Switch {
+                    size: "sm"
+                    Accessible.name: "Tap to click"
+                    checked: root.shell !== null && tapToClickSource.shownValue === true
+                    onToggled: {
+                        const wanted = checked;
+                        checked = Qt.binding(() => root.shell !== null && tapToClickSource.shownValue === true);
+                        root.setValue("tapToClick", wanted);
+                    }
                 }
             }
         }
 
-        MouseRow {
-            id: touchpadNaturalScrollSource
-            visible: !root.compact
-            setting: "touchpadNaturalScroll"
-            label: "Natural scroll"
-            Switch {
-                size: "sm"
-                Accessible.name: "Touchpad natural scroll"
-                checked: root.shell !== null && touchpadNaturalScrollSource.shownValue === true
-                onToggled: {
-                    const wanted = checked;
-                    checked = Qt.binding(() => root.shell !== null && touchpadNaturalScrollSource.shownValue === true);
-                    root.setValue("touchpadNaturalScroll", wanted);
+        PaneRow {
+            MouseRow {
+                id: touchpadNaturalScrollSource
+                setting: "touchpadNaturalScroll"
+                label: "Natural scroll"
+                Switch {
+                    size: "sm"
+                    Accessible.name: "Touchpad natural scroll"
+                    checked: root.shell !== null && touchpadNaturalScrollSource.shownValue === true
+                    onToggled: {
+                        const wanted = checked;
+                        checked = Qt.binding(() => root.shell !== null && touchpadNaturalScrollSource.shownValue === true);
+                        root.setValue("touchpadNaturalScroll", wanted);
+                    }
                 }
             }
         }
 
-        MouseRow {
-            id: disableWhileTypingSource
-            visible: !root.compact
-            setting: "disableWhileTyping"
-            label: "Disable while typing"
-            Switch {
-                size: "sm"
-                Accessible.name: "Disable while typing"
-                checked: root.shell !== null && disableWhileTypingSource.shownValue === true
-                onToggled: {
-                    const wanted = checked;
-                    checked = Qt.binding(() => root.shell !== null && disableWhileTypingSource.shownValue === true);
-                    root.setValue("disableWhileTyping", wanted);
+        PaneRow {
+            MouseRow {
+                id: disableWhileTypingSource
+                setting: "disableWhileTyping"
+                label: "Disable while typing"
+                Switch {
+                    size: "sm"
+                    Accessible.name: "Disable while typing"
+                    checked: root.shell !== null && disableWhileTypingSource.shownValue === true
+                    onToggled: {
+                        const wanted = checked;
+                        checked = Qt.binding(() => root.shell !== null && disableWhileTypingSource.shownValue === true);
+                        root.setValue("disableWhileTyping", wanted);
+                    }
                 }
             }
         }
 
-        MouseRow {
-            id: clickMethodSource
-            visible: !root.compact
-            setting: "clickMethod"
-            label: "Two-finger right-click"
-            Switch {
-                size: "sm"
-                Accessible.name: "Two-finger right-click"
-                checked: root.shell !== null && clickMethodSource.shownValue === true
-                onToggled: {
-                    const wanted = checked;
-                    checked = Qt.binding(() => root.shell !== null && clickMethodSource.shownValue === true);
-                    root.setValue("clickMethod", wanted);
+        PaneRow {
+            MouseRow {
+                id: clickMethodSource
+                setting: "clickMethod"
+                label: "Two-finger right-click"
+                Switch {
+                    size: "sm"
+                    Accessible.name: "Two-finger right-click"
+                    checked: root.shell !== null && clickMethodSource.shownValue === true
+                    onToggled: {
+                        const wanted = checked;
+                        checked = Qt.binding(() => root.shell !== null && clickMethodSource.shownValue === true);
+                        root.setValue("clickMethod", wanted);
+                    }
                 }
             }
         }
 
-        MouseRow {
-            id: touchpadScrollFactorSource
-            visible: !root.compact
-            setting: "touchpadScrollFactor"
-            label: "Scroll speed"
-            SavedSlider {
-                from: 0
-                to: 2
-                stepSize: 0.05
-                shown: touchpadScrollFactorSource.shownValue ?? 1
-                formatValue: value => Logic.factorText(value)
-                onSaved: value => root.setValue("touchpadScrollFactor", value)
+        PaneRow {
+            MouseRow {
+                id: touchpadScrollFactorSource
+                setting: "touchpadScrollFactor"
+                label: "Scroll speed"
+                SavedSlider {
+                    from: 0
+                    to: 2
+                    stepSize: 0.05
+                    shown: touchpadScrollFactorSource.shownValue ?? 1
+                    formatValue: value => Logic.factorText(value)
+                    onSaved: value => root.setValue("touchpadScrollFactor", value)
+                }
             }
         }
     }

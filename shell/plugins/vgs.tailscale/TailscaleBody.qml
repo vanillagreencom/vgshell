@@ -105,7 +105,7 @@ FocusScope {
     // switch, nor on Sign out.
     readonly property Item initialFocus: connectField.visible && toggle.enabled && root.lockReason === "" ? toggle : root
     readonly property bool prompting: signingOut && !signedOut && reached
-    readonly property var inlineChooser: inlineChooserLoader.item
+    readonly property var inlineChooser: paneSections.item?.chooser ?? null
 
     implicitHeight: Math.max(content.implicitHeight, prompting && promptPane === null ? prompt.implicitHeight + 2 * Theme.dialog.margin : 0)
 
@@ -238,10 +238,11 @@ FocusScope {
     // where the pane opens.
     onConnectedChanged: {
         if (connected || !expanded || inlineChooser === null) return;
-        const parts = [inlineChooser, inlineSearch];
+        const search = paneSections.item.search;
+        const parts = [inlineChooser, search];
         const held = parts.some(part => part.activeFocus);
         inlineChooser.country = "";
-        inlineSearch.text = "";
+        search.text = "";
         if (!held) return;
         for (const part of parts) part.focus = false;
         initialFocus.forceActiveFocus(Qt.TabFocusReason);
@@ -297,12 +298,16 @@ FocusScope {
     Component {
         id: secondNetwork
         Section {
+            id: secondSection
+            readonly property bool checkingFlyout: !root.expanded && root.second.state === "checking"
             objectName: "tailscale-second-network"
             width: parent.width
             title: "Second network"
             Label {
                 visible: text !== ""
                 width: parent.width
+                // Allow a second line for the result in the hint itself.
+                height: secondSection.checkingFlyout ? implicitHeight + lineBox : implicitHeight
                 role: "hint"
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
@@ -337,12 +342,20 @@ FocusScope {
                 tone: "warning"
                 text: Logic.terminalProblem(root.second.rows)
             }
+            // Reserve both actions while the lease's first read runs.
+            Item {
+                visible: secondSection.checkingFlyout
+                width: parent.width
+                height: connectSecond.implicitHeight + removeSecond.implicitHeight + secondSection.rowSpacing
+            }
             RowAction {
+                id: connectSecond
                 visible: root.second.state !== "checking" && root.second.state !== "running"
                 text: root.second.state === "waiting" ? "Cancel" : "Connect second network"
                 onClicked: root.shell.ipc.call("second", JSON.stringify({ kind: root.second.state === "waiting" ? "cancel" : "connect" }))
             }
             RowAction {
+                id: removeSecond
                 visible: ["running", "waiting", "saved", "failed", "browser"].indexOf(root.second.state) !== -1
                 text: "Remove second network"
                 onClicked: root.shell.ipc.call("second", '{"kind":"remove"}')
@@ -699,11 +712,27 @@ FocusScope {
                 }
             }
         }
+        // The fitted card must count these actions before its first frame.
         Loader {
             width: parent.width
             active: !root.expanded
             sourceComponent: secondNetwork
         }
+        // The flyout never shows the System sections. Leave their controls
+        // out of its object tree, including the inline chooser's search.
+        Loader {
+            id: paneSections
+            width: parent.width
+            active: root.expanded
+            sourceComponent: root.paneContent
+        }
+    }
+
+    readonly property Component paneContent: Column {
+        readonly property alias chooser: inlineChooserLoader.item
+        readonly property alias search: inlineSearch
+        width: parent.width
+        spacing: Theme.stack.group
         Section {
             objectName: "tailscale-device-section"
             visible: root.expanded && root.deviceShown

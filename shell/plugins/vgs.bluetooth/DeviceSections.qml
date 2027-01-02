@@ -49,7 +49,7 @@ Column {
     readonly property var airpods: search ? search.airpods : null
     // A string, so a new report of the same AirPods rebuilds no choice.
     readonly property string airpodsProduct: airpods === null ? "" : airpods.product
-    readonly property alias mine: mineList
+    readonly property Item mine: controls.item?.mine ?? null
 
     signal pairRequested(string address)
     signal renameRequested(string address)
@@ -68,7 +68,8 @@ Column {
     }
 
     function refresh(mineOnly) {
-        if (!root.opened || !root.powerOn) return;
+        if (!root.opened || !root.powerOn || controls.item === null) return;
+        const mineList = controls.item.mine, nearbyList = controls.item.nearby;
         const now = Date.now();
         // Qt Timer follows animation ticks. This clock check holds the
         // publication bound even when adjacent ticks are slightly early.
@@ -169,127 +170,143 @@ Column {
         }
     }
 
-    Section {
-        title: "My devices"
-        visible: root.powerOn
+    // A blocked or powered-off page keeps its state, but has no lists
+    // to draw. Load synchronously and publish both snapshots before the
+    // host takes the size of a newly shown section.
+    Loader {
+        id: controls
         width: parent.width
-        DeviceList {
-            id: mineList
-            width: parent.width
-            rows: root.lists.mine
-            removable: root.manage
-            actionOf: row => Logic.drawnAction(row, root.pairBusy)
-            menuOf: row => root.manage ? Logic.manageMenu(row, root.pairBusy) : Logic.deviceMenu(row, root.pairBusy)
-            onActed: key => root.act(rows, key)
-            onChose: (key, entry) => root.choose(key, entry)
-            onRemoved: key => root.choose(key, "forget")
-        }
-        Repeater {
-            model: root.failures
-            Label {
-                width: parent.width
-                role: "hint"
-                color: Theme.color.danger
-                wrapMode: Text.Wrap
-                text: modelData
-            }
-        }
-        Label {
-            width: parent.width
-            visible: root.lists.mine.length === 0
-            role: "hint"
-            text: "No devices yet"
-        }
+        active: root.visible && root.powerOn
+        sourceComponent: root.deviceControls
+        onLoaded: root.refreshLifecycle()
     }
 
-    Section {
-        title: {
-            const device = root.airpods === null ? null : root.deviceFor(root.airpods.address);
-            return device === null ? "" : Logic.deviceName(device);
-        }
-        visible: root.powerOn && root.airpods !== null
+    readonly property Component deviceControls: Column {
+        readonly property alias mine: mineList
+        readonly property alias nearby: nearbyList
         width: parent.width
-        GroupList {
-            rowStyle: "settings"
-            Field {
+        spacing: Theme.stack.group
+
+        Section {
+            title: "My devices"
+            width: parent.width
+            DeviceList {
+                id: mineList
                 width: parent.width
-                visible: root.airpods !== null && root.airpods.mode !== null
-                label: "Listening mode"
-                inline: true
-                // Narrower than its limit, beside its label in the flyout,
-                // the control cuts the longer modes off.
-                controlMinimumWidth: Theme.field.maxWidth
-                Select {
-                    objectName: "listeningMode"
-                    Accessible.name: "Listening mode, " + (currentText === "" ? placeholderText : currentText)
-                    model: Logic.listeningModes(root.airpodsProduct)
-                    textRole: "label"
-                    // The AirPods' own report decides, so a mode they
-                    // refuse goes back by itself.
-                    currentIndex: root.airpods === null ? -1 : model.findIndex(choice => choice.value === root.airpods.mode)
-                    placeholderText: "Another mode"
-                    onActivated: index => root.shell.ipc.call("listening", model[index].value)
-                    // Qt keeps the focus of an item that hides:
-                    // https://doc.qt.io/qt-6/qml-qtquick-item.html#visible-prop
-                    onVisibleChanged: {
-                        if (visible || !root.visible) return;
-                        const held = activeFocus || listOpen;
-                        const row = mineList.rowAt(mineList.current);
-                        if (held && row !== null) KeyNavLogic.returnFocus(row);
+                rows: root.lists.mine
+                removable: root.manage
+                actionOf: row => Logic.drawnAction(row, root.pairBusy)
+                menuOf: row => root.manage ? Logic.manageMenu(row, root.pairBusy) : Logic.deviceMenu(row, root.pairBusy)
+                onActed: key => root.act(rows, key)
+                onChose: (key, entry) => root.choose(key, entry)
+                onRemoved: key => root.choose(key, "forget")
+            }
+            Repeater {
+                model: root.failures
+                Label {
+                    width: parent.width
+                    role: "hint"
+                    color: Theme.color.danger
+                    wrapMode: Text.Wrap
+                    text: modelData
+                }
+            }
+            Label {
+                width: parent.width
+                visible: root.lists.mine.length === 0
+                role: "hint"
+                text: "No devices yet"
+            }
+        }
+
+        Section {
+            title: {
+                const device = root.airpods === null ? null : root.deviceFor(root.airpods.address);
+                return device === null ? "" : Logic.deviceName(device);
+            }
+            visible: root.airpods !== null
+            width: parent.width
+            GroupList {
+                rowStyle: "settings"
+                Field {
+                    width: parent.width
+                    visible: root.airpods !== null && root.airpods.mode !== null
+                    label: "Listening mode"
+                    inline: true
+                    // Narrower than its limit, beside its label in the flyout,
+                    // the control cuts the longer modes off.
+                    controlMinimumWidth: Theme.field.maxWidth
+                    Select {
+                        objectName: "listeningMode"
+                        Accessible.name: "Listening mode, " + (currentText === "" ? placeholderText : currentText)
+                        model: Logic.listeningModes(root.airpodsProduct)
+                        textRole: "label"
+                        // The AirPods' own report decides, so a mode they
+                        // refuse goes back by itself.
+                        currentIndex: root.airpods === null ? -1 : model.findIndex(choice => choice.value === root.airpods.mode)
+                        placeholderText: "Another mode"
+                        onActivated: index => root.shell.ipc.call("listening", model[index].value)
+                        // Qt keeps the focus of an item that hides:
+                        // https://doc.qt.io/qt-6/qml-qtquick-item.html#visible-prop
+                        onVisibleChanged: {
+                            if (visible || !root.visible) return;
+                            const held = activeFocus || listOpen;
+                            const row = mineList.rowAt(mineList.current);
+                            if (held && row !== null) KeyNavLogic.returnFocus(row);
+                        }
+                    }
+                }
+                Repeater {
+                    model: Logic.batteryParts(root.airpodsProduct)
+                    Field {
+                        id: part
+                        required property var modelData
+                        readonly property var level: root.airpods === null ? undefined : root.airpods.battery[modelData.value]
+                        width: parent === null ? 0 : parent.width
+                        visible: level !== undefined
+                        label: modelData.label
+                        inline: true
+                        Label { role: "value"; text: part.level + "%" }
                     }
                 }
             }
-            Repeater {
-                model: Logic.batteryParts(root.airpodsProduct)
-                Field {
-                    id: part
-                    required property var modelData
-                    readonly property var level: root.airpods === null ? undefined : root.airpods.battery[modelData.value]
-                    width: parent === null ? 0 : parent.width
-                    visible: level !== undefined
-                    label: modelData.label
-                    inline: true
-                    Label { role: "value"; text: part.level + "%" }
-                }
-            }
         }
-    }
 
-    Section {
-        title: "Nearby"
-        visible: root.powerOn
-        width: parent.width
-        DeviceList {
-            id: nearbyList
+        Section {
+            title: "Nearby"
             width: parent.width
-            rows: root.lists.nearby
-            actionOf: row => Logic.drawnAction(row, root.pairBusy)
-            menuOf: row => Logic.deviceMenu(row, root.pairBusy)
-            onActed: key => root.act(rows, key)
-            onChose: (key, entry) => root.choose(key, entry)
-        }
-        Row {
-            id: searchLine
-            width: parent.width
-            // Keep Nearby's scroll extent when Pair first becomes available.
-            height: Math.max(spinner.implicitHeight, hint.implicitHeight)
-            spacing: Theme.control.gap
-            Spinner {
-                id: spinner
-                anchors.verticalCenter: parent.verticalCenter
-                visible: root.searching && hint.visible
+            DeviceList {
+                id: nearbyList
+                width: parent.width
+                rows: root.lists.nearby
+                actionOf: row => Logic.drawnAction(row, root.pairBusy)
+                menuOf: row => Logic.deviceMenu(row, root.pairBusy)
+                onActed: key => root.act(rows, key)
+                onChose: (key, entry) => root.choose(key, entry)
             }
-            Label {
-                id: hint
-                objectName: "bluetooth-search-note"
-                visible: root.searchFailed || !root.lists.nearby.some(row => row.pairable)
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - (root.searching ? searchLine.spacing + spinner.width : 0)
-                wrapMode: Text.Wrap
-                role: "hint"
-                text: root.discoveryProblem !== "" ? root.discoveryProblem
-                    : root.searchFailed ? "The search for nearby devices stopped. VGS could not tell why. Close the Bluetooth panel and section, then reopen either one."
-                    : "Still looking for devices you can pair."
+            Row {
+                id: searchLine
+                width: parent.width
+                // Keep Nearby's scroll extent when Pair first becomes available.
+                height: Math.max(spinner.implicitHeight, hint.implicitHeight)
+                spacing: Theme.control.gap
+                Spinner {
+                    id: spinner
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.searching && hint.visible
+                }
+                Label {
+                    id: hint
+                    objectName: "bluetooth-search-note"
+                    visible: root.searchFailed || !root.lists.nearby.some(row => row.pairable)
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - (root.searching ? searchLine.spacing + spinner.width : 0)
+                    wrapMode: Text.Wrap
+                    role: "hint"
+                    text: root.discoveryProblem !== "" ? root.discoveryProblem
+                        : root.searchFailed ? "The search for nearby devices stopped. VGS could not tell why. Close the Bluetooth panel and section, then reopen either one."
+                        : "Still looking for devices you can pair."
+                }
             }
         }
     }

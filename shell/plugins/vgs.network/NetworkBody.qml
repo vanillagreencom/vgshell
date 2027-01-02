@@ -67,6 +67,8 @@ FocusScope {
         if (entry !== null && entry.details.activeFocus) focusNetworkDetails();
     }
     property bool showHotspot: false
+    readonly property Item hotspotSwitch: hotspotSection.item?.control ?? null
+    readonly property Item wifiDetails: wifiSection.item?.details ?? null
     readonly property bool unavailable: network.state === "unavailable"
     readonly property bool menuAutoJoin: wifiNetworks.visible && rows.some(row => row.known)
     property Item hotspotForm: null
@@ -123,7 +125,7 @@ FocusScope {
     // Settings the Wi-Fi switch sits just below the connection notice.
     readonly property Item initialFocus: prompting ? password
         : unavailable ? unavailableNotice.firstStop
-        : showHotspot && hotspotSwitch.visible && hotspotSwitch.enabled ? hotspotSwitch
+        : showHotspot && hotspotSwitch !== null && hotspotSwitch.visible && hotspotSwitch.enabled ? hotspotSwitch
         : expanded && radio.visible && radio.enabled ? radio
         : list.visible && list.enabled ? list : release.focusItem.visible ? release.focusItem : root
     readonly property string promptName: network.prompt === null || !network.prompt ? "" : network.prompt.name
@@ -570,9 +572,11 @@ FocusScope {
     // reference), and Tab passes over it (network smoke row, Tab from the
     // System search, 2026-10-13), so a focus from outside the body reaches
     // the dialog and never the list behind the scrim.
-    Column {
+    FirstView {
         id: page
         width: root.width
+        cap: root.promptPane !== null ? root.promptPane.bodyRoom
+            : Window.window !== null && Window.window.height > 0 ? Window.window.height : Infinity
         visible: root.shareTarget === null && root.joinTarget === undefined
         enabled: !root.prompting && !release.asking
         spacing: Theme.stack.group
@@ -703,19 +707,21 @@ FocusScope {
                         currentIndex: root.rows.findIndex(row => row.key === root.currentKey)
                         cursor: networkCursor
                         flickable: root.scrollArea
-                        itemAt: index => wifiRepeater.itemAt(index)?.row
+                        // A keyboard move can reach a row beyond the first view.
+                        itemAt: index => page.ensure(wifiRepeater, index)?.row
                         labelAt: index => root.rows[index].name
                         onMoved: index => root.currentKey = root.rows[index].key
                         onActivated: index => root.activate(root.rows[index])
                         onRemoved: index => { if (root.rows[index].known) root.action("forget", root.rows[index]); }
-                        onMenuRequested: index => wifiRepeater.itemAt(index).row.openMenu("key")
+                        onMenuRequested: index => page.ensure(wifiRepeater, index)?.row.openMenu("key")
                     }
                     Column {
                         id: wifiList
                         width: list.width
-                        Repeater {
+                        FirstView.Rows {
                             id: wifiRepeater
-                            model: ScriptModel { values: root.rows; objectProp: "key" }
+                            values: root.rows
+                            objectProp: "key"
                             Column {
                                 id: wifiEntry
                                 required property var modelData
@@ -770,154 +776,24 @@ FocusScope {
                     onClicked: root.join(null)
                 }
             }
-            Column {
-                objectName: "network-hotspot"
+            Loader {
+                id: hotspotSection
                 width: parent.width
+                active: root.expanded
                 visible: root.expanded && (!!root.network.hasWifi || root.hotspotActive)
-                spacing: Theme.stack.group
-                Field {
-                    width: parent.width
-                    label: "Hotspot"
-                    hint: root.hotspot.saved ? root.hotspot.name : ""
-                    inline: true
-                    Row {
-                        spacing: Theme.stack.inline
-                        RowAction {
-                            text: "Edit"
-                            Accessible.name: "Change hotspot name and password"
-                            visible: root.hotspot.saved && !root.hotspotActive && !root.hotspotNeedsTools
-                            enabled: root.canToggleHotspot
-                            onClicked: root.showHotspot = true
-                        }
-                        Button {
-                            visible: root.hotspotNeedsTools
-                            variant: "secondary"
-                            text: "Install Wi-Fi tools"
-                            enabled: root.hotspotIdle
-                            onClicked: root.answered(root.shell.requirements.offer(root.hotspot.tools))
-                        }
-                        Switch {
-                            id: hotspotSwitch
-                            objectName: "network-hotspot-action"
-                            size: "sm"
-                            Accessible.name: "Hotspot"
-                            checked: root.hotspotActive
-                            enabled: root.canToggleHotspot && !root.hotspotNeedsTools
-                            onToggled: {
-                                checked = Qt.binding(() => root.hotspotActive);
-                                if (root.toggleHotspot() === "settings") root.showHotspot = true;
-                            }
-                        }
-                    }
-                }
-                Label {
-                    objectName: "network-hotspot-warning"
-                    width: parent.width
-                    role: "hint"
-                    text: root.hotspotNotice
-                    visible: text !== ""
-                    wrapMode: Text.Wrap
-                }
-                ModalDialog {
-                    id: setup
-                    objectName: "network-hotspot-dialog"
-                    shown: root.showHotspot && root.expanded && !root.hotspotActive && !root.hotspotNeedsTools
-                    title: "Hotspot"
-                    message: root.hotspotNotice.split("\n").concat(root.localProblem)
-                        .filter((text, index, lines) => text !== "" && lines.indexOf(text) === index).join("\n")
-                    actions: [
-                        { label: "Cancel", role: "cancel" },
-                        { label: "Start", role: "accept", enabled: root.hotspotIdle && root.hotspot.disabledReason === "" && root.hotspotInput !== "" }
-                    ]
-                    onAccepted: root.submitHotspot()
-                    onRejected: root.showHotspot = false
-                    body: Column {
-                        id: form
-                        spacing: Theme.stack.group
-                        readonly property Item initialFocus: hotspotName
-                        readonly property list<Item> tabItems: [nameHelp, hotspotName, passwordHelp, hotspotPassword]
-                        readonly property string input: Logic.hotspotInput(hotspotName.text, hotspotPassword.text, root.hotspot)
-                        function clear() { hotspotPassword.clear(); }
-                        function write(helper) {
-                            const input = JSON.stringify({ name: hotspotName.text, password: hotspotPassword.text });
-                            clear();
-                            helper.write(input);
-                        }
-                        Component.onCompleted: root.hotspotForm = form
-                        Component.onDestruction: {
-                            clear();
-                            if (root.hotspotForm === form) root.hotspotForm = null;
-                        }
-                        Column {
-                            width: parent.width
-                            spacing: Theme.field.gap
-                            InfoButton {
-                                id: nameHelp
-                                objectName: "network-hotspot-name-help"
-                                width: parent.width
-                                title: "Name"
-                                helpMark: true
-                                wrapMode: Text.Wrap
-                                info: "It can have up to 32 characters. Accents and emoji count as more."
-                            }
-                            TextField {
-                                width: parent.width
-                                Accessible.name: nameHelp.title
-                                id: hotspotName
-                                objectName: "network-hotspot-name"
-                                // The first edit takes ownership of the draft. A status
-                                // refresh can replace the hotspot object before the write.
-                                property string draft: root.hotspot.name
-                                text: draft
-                                onTextEdited: draft = text
-                                enabled: root.hotspotIdle
-                                error: text !== "" && !Logic.hotspotNameValid(text)
-                            }
-                        }
-                        Column {
-                            width: parent.width
-                            spacing: Theme.field.gap
-                            InfoButton {
-                                id: passwordHelp
-                                objectName: "network-hotspot-password-help"
-                                width: parent.width
-                                title: "Password"
-                                helpMark: true
-                                wrapMode: Text.Wrap
-                                info: "Use 8 to 63 characters that are on an English keyboard."
-                            }
-                            PasswordField {
-                                width: parent.width
-                                Accessible.name: passwordHelp.title
-                                id: hotspotPassword
-                                objectName: "network-hotspot-password"
-                                enabled: root.hotspotIdle
-                                placeholderText: root.hotspot.saved && hotspotName.text === root.hotspot.name ? "Saved password" : ""
-                                Keys.onReturnPressed: root.submitHotspot()
-                                Keys.onEnterPressed: root.submitHotspot()
-                            }
-                        }
-                    }
-                }
+                sourceComponent: root.hotspotSectionContent
             }
+            // Keep the section in the page's column so the next heading
+            // measures the Wi-Fi row's ink, even with the details unloaded.
             Section {
                 width: parent.width
                 visible: root.expanded && !!root.network.wifiInterface
                 title: "Wi-Fi device"
-                // The row and its cursor, beside the section's column: a
-                // positioner would lay the plate out as a row.
-                Item {
+                Loader {
+                    id: wifiSection
                     width: parent.width
-                    height: wifiDetails.height
-                    ListCursor { id: wifiDetailsCursor }
-                    DeviceDetails {
-                        id: wifiDetails
-                        cursor: wifiDetailsCursor
-                        device: root.network.wifiInterface
-                        label: root.network.wifiInterface
-                        stateLine: Logic.stateText(root.rows.some(row => row.connected) ? "connected" : "offline")
-                        glyph: "wifi"
-                    }
+                    active: root.expanded
+                    sourceComponent: root.wifiSectionContent
                 }
             }
             Section {
@@ -933,8 +809,9 @@ FocusScope {
                         id: ethernetRows
                         width: parent.width
                         spacing: Theme.stack.row
-                        Repeater {
-                            model: ScriptModel { values: root.network.ethernet || []; objectProp: "name" }
+                        FirstView.Rows {
+                            values: root.network.ethernet || []
+                            objectProp: "name"
                             DeviceDetails {
                                 required property var modelData
                                 cursor: ethernetCursor
@@ -952,75 +829,239 @@ FocusScope {
                 text: "Install nmcli"
                 onClicked: root.installDetailsTool()
             }
-            Section {
+            Loader {
+                id: dnsSection
                 width: parent.width
+                active: root.expanded
                 visible: root.expanded
-                title: "DNS"
-                GroupList {
-                    rowStyle: "settings"
-                    Field {
-                        width: parent.width
-                        label: "Provider"
-                        inline: true
-                        hint: root.dns.disabledReason || root.dns.hint
-                        info: "DNS finds the address of each website, so the provider can see which sites you open.\nA network that you join later uses its own DNS until you choose again."
-                        Select {
-                            objectName: "network-dns-provider"
-                            model: root.dnsChoices
-                            textRole: "label"
-                            currentIndex: root.dnsChoices.findIndex(choice => choice.value === root.dns.provider)
-                            placeholderText: root.dns.kind === "pending" ? "Checking…" : root.dns.kind === "unavailable" ? "Not available" : root.dns.kind === "partial" ? "On some networks" : "Set outside VGS"
-                            disabledReason: root.dns.disabledReason
-                            onActivated: index => {
-                                // Select also emits on closed-list arrow navigation. Only
-                                // a confirmed menu choice may start a system change.
-                                if (listOpen) root.chooseDns(root.dnsChoices[index].value);
-                            }
-                        }
-                    }
-                    Button {
-                        objectName: "network-dns-start"
-                        visible: root.dns.startResolver === true
-                        text: "Start DNS service"
-                        variant: "secondary"
-                        onClicked: {
-                            if (root.shell === null || !root.dns.startResolver) return;
-                            const reply = root.shell.status.act("dnsResolver");
-                            root.localProblem = root.shell.status.isOk(reply) ? "" : "The DNS setup window could not open. Try again.";
-                        }
+                sourceComponent: root.dnsSectionContent
+            }
+        }
+        Loader {
+            id: barSection
+            width: parent.width
+            active: root.expanded
+            visible: root.expanded && (content.visible || unavailableNotice.visible)
+            sourceComponent: root.barSectionContent
+        }
+    }
+
+    readonly property Component barSectionContent: Section {
+        width: parent.width
+        visible: root.expanded && (content.visible || unavailableNotice.visible)
+        enabled: !root.prompting
+        title: "Bar"
+        GroupList {
+            rowStyle: "settings"
+            Field {
+                width: parent.width
+                label: "Show icon when not connected"
+                hint: root.failedSave?.message || ""
+                hintTone: "warning"
+                hintLink: root.failedSave?.action || ""
+                onHintLinkActivated: {
+                    const save = root.failedSave;
+                    Reply.openSettingsFile(root.shell.surfaces, save, result => {
+                        if (root.failedSave === save) root.failedSave = result;
+                    });
+                }
+                inline: true
+                control: Switch {
+                    size: "sm"
+                    objectName: "network-show-disconnected"
+                    checked: root.shell === null || root.shell.settings.showDisconnected
+                    onClicked: {
+                        const reply = root.shell.configure.set("showDisconnected", checked);
+                        root.failedSave = Reply.saveRefusal("showDisconnected", reply);
                     }
                 }
             }
         }
-        Section {
+    }
+
+    readonly property Component hotspotSectionContent: Column {
+        readonly property alias control: hotspotSwitch
+        objectName: "network-hotspot"
+        width: parent.width
+        visible: root.expanded && (!!root.network.hasWifi || root.hotspotActive)
+        spacing: Theme.stack.group
+        Field {
             width: parent.width
-            visible: root.expanded && (content.visible || unavailableNotice.visible)
-            enabled: !root.prompting
-            title: "Bar"
-            GroupList {
-                rowStyle: "settings"
-                Field {
+            label: "Hotspot"
+            hint: root.hotspot.saved ? root.hotspot.name : ""
+            inline: true
+            Row {
+                spacing: Theme.stack.inline
+                RowAction {
+                    text: "Edit"
+                    Accessible.name: "Change hotspot name and password"
+                    visible: root.hotspot.saved && !root.hotspotActive && !root.hotspotNeedsTools
+                    enabled: root.canToggleHotspot
+                    onClicked: root.showHotspot = true
+                }
+                Button {
+                    visible: root.hotspotNeedsTools
+                    variant: "secondary"
+                    text: "Install Wi-Fi tools"
+                    enabled: root.hotspotIdle
+                    onClicked: root.answered(root.shell.requirements.offer(root.hotspot.tools))
+                }
+                Switch {
+                    id: hotspotSwitch
+                    objectName: "network-hotspot-action"
+                    size: "sm"
+                    Accessible.name: "Hotspot"
+                    checked: root.hotspotActive
+                    enabled: root.canToggleHotspot && !root.hotspotNeedsTools
+                    onToggled: {
+                        checked = Qt.binding(() => root.hotspotActive);
+                        if (root.toggleHotspot() === "settings") root.showHotspot = true;
+                    }
+                }
+            }
+        }
+        Label {
+            objectName: "network-hotspot-warning"
+            width: parent.width
+            role: "hint"
+            text: root.hotspotNotice
+            visible: text !== ""
+            wrapMode: Text.Wrap
+        }
+        ModalDialog {
+            id: setup
+            objectName: "network-hotspot-dialog"
+            shown: root.showHotspot && root.expanded && !root.hotspotActive && !root.hotspotNeedsTools
+            title: "Hotspot"
+            message: root.hotspotNotice.split("\n").concat(root.localProblem)
+                .filter((text, index, lines) => text !== "" && lines.indexOf(text) === index).join("\n")
+            actions: [
+                { label: "Cancel", role: "cancel" },
+                { label: "Start", role: "accept", enabled: root.hotspotIdle && root.hotspot.disabledReason === "" && root.hotspotInput !== "" }
+            ]
+            onAccepted: root.submitHotspot()
+            onRejected: root.showHotspot = false
+            body: Column {
+                id: form
+                spacing: Theme.stack.group
+                readonly property Item initialFocus: hotspotName
+                readonly property list<Item> tabItems: [nameHelp, hotspotName, passwordHelp, hotspotPassword]
+                readonly property string input: Logic.hotspotInput(hotspotName.text, hotspotPassword.text, root.hotspot)
+                function clear() { hotspotPassword.clear(); }
+                function write(helper) {
+                    const input = JSON.stringify({ name: hotspotName.text, password: hotspotPassword.text });
+                    clear();
+                    helper.write(input);
+                }
+                Component.onCompleted: root.hotspotForm = form
+                Component.onDestruction: {
+                    clear();
+                    if (root.hotspotForm === form) root.hotspotForm = null;
+                }
+                Column {
                     width: parent.width
-                    label: "Show icon when not connected"
-                    hint: root.failedSave?.message || ""
-                    hintTone: "warning"
-                    hintLink: root.failedSave?.action || ""
-                    onHintLinkActivated: {
-                        const save = root.failedSave;
-                        Reply.openSettingsFile(root.shell.surfaces, save, result => {
-                            if (root.failedSave === save) root.failedSave = result;
-                        });
+                    spacing: Theme.field.gap
+                    InfoButton {
+                        id: nameHelp
+                        objectName: "network-hotspot-name-help"
+                        width: parent.width
+                        title: "Name"
+                        helpMark: true
+                        wrapMode: Text.Wrap
+                        info: "It can have up to 32 characters. Accents and emoji count as more."
                     }
-                    inline: true
-                    control: Switch {
-                        size: "sm"
-                        objectName: "network-show-disconnected"
-                        checked: root.shell === null || root.shell.settings.showDisconnected
-                        onClicked: {
-                            const reply = root.shell.configure.set("showDisconnected", checked);
-                            root.failedSave = Reply.saveRefusal("showDisconnected", reply);
-                        }
+                    TextField {
+                        width: parent.width
+                        Accessible.name: nameHelp.title
+                        id: hotspotName
+                        objectName: "network-hotspot-name"
+                        // The first edit takes ownership of the draft. A status
+                        // refresh can replace the hotspot object before the write.
+                        property string draft: root.hotspot.name
+                        text: draft
+                        onTextEdited: draft = text
+                        enabled: root.hotspotIdle
+                        error: text !== "" && !Logic.hotspotNameValid(text)
                     }
+                }
+                Column {
+                    width: parent.width
+                    spacing: Theme.field.gap
+                    InfoButton {
+                        id: passwordHelp
+                        objectName: "network-hotspot-password-help"
+                        width: parent.width
+                        title: "Password"
+                        helpMark: true
+                        wrapMode: Text.Wrap
+                        info: "Use 8 to 63 characters that are on an English keyboard."
+                    }
+                    PasswordField {
+                        width: parent.width
+                        Accessible.name: passwordHelp.title
+                        id: hotspotPassword
+                        objectName: "network-hotspot-password"
+                        enabled: root.hotspotIdle
+                        placeholderText: root.hotspot.saved && hotspotName.text === root.hotspot.name ? "Saved password" : ""
+                        Keys.onReturnPressed: root.submitHotspot()
+                        Keys.onEnterPressed: root.submitHotspot()
+                    }
+                }
+            }
+        }
+    }
+
+    // The row and its cursor stand beside each other.
+    readonly property Component wifiSectionContent: Item {
+        readonly property alias details: wifiDetails
+        width: parent.width
+        height: wifiDetails.height
+        ListCursor { id: wifiDetailsCursor }
+        DeviceDetails {
+            id: wifiDetails
+            cursor: wifiDetailsCursor
+            device: root.network.wifiInterface
+            label: root.network.wifiInterface
+            stateLine: Logic.stateText(root.rows.some(row => row.connected) ? "connected" : "offline")
+            glyph: "wifi"
+        }
+    }
+
+    readonly property Component dnsSectionContent: Section {
+        width: parent.width
+        visible: root.expanded
+        title: "DNS"
+        GroupList {
+            rowStyle: "settings"
+            Field {
+                width: parent.width
+                label: "Provider"
+                inline: true
+                hint: root.dns.disabledReason || root.dns.hint
+                info: "DNS finds the address of each website, so the provider can see which sites you open.\nA network that you join later uses its own DNS until you choose again."
+                Select {
+                    objectName: "network-dns-provider"
+                    model: root.dnsChoices
+                    textRole: "label"
+                    currentIndex: root.dnsChoices.findIndex(choice => choice.value === root.dns.provider)
+                    placeholderText: root.dns.kind === "pending" ? "Checking…" : root.dns.kind === "unavailable" ? "Not available" : root.dns.kind === "partial" ? "On some networks" : "Set outside VGS"
+                    disabledReason: root.dns.disabledReason
+                    onActivated: index => {
+                        // Select also emits on closed-list arrow navigation. Only
+                        // a confirmed menu choice may start a system change.
+                        if (listOpen) root.chooseDns(root.dnsChoices[index].value);
+                    }
+                }
+            }
+            Button {
+                objectName: "network-dns-start"
+                visible: root.dns.startResolver === true
+                text: "Start DNS service"
+                variant: "secondary"
+                onClicked: {
+                    if (root.shell === null || !root.dns.startResolver) return;
+                    const reply = root.shell.status.act("dnsResolver");
+                    root.localProblem = root.shell.status.isOk(reply) ? "" : "The DNS setup window could not open. Try again.";
                 }
             }
         }

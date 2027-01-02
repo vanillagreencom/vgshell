@@ -2064,7 +2064,7 @@ NETWORK_CONTROLS = {
     ),
     "prompt-focus": (
         Binding("NetworkBody.qml", "FocusScope", "onShownPromptChanged", None, "root"),
-        Binding("NetworkBody.qml", "Column", "enabled", None, "page"),
+        Binding("NetworkBody.qml", "FirstView", "enabled", None, "page"),
         Binding("NetworkBody.qml", "Column", "enabled", None, "content"),
     ),
     "prompt-scrim": (Binding("NetworkBody.qml", "Scrim", "parent", None, parent_id="root"),),
