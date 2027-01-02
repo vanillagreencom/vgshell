@@ -28,7 +28,8 @@ world(async () => {
                 const observation = owner.record.observe(call(command, args));
                 if (changed !== undefined) {
                     assert.deepEqual(observation, { target: { kind: "site", id: "https://first.test", password: false, submit: false },
-                        ref: args.ref, type: "text" }, name + " observes the ordinary control before approval");
+                        ref: args.ref, type: "text", ...(command === "click" ? { name: "Name" } : {}) },
+                        name + " observes the ordinary control before approval");
                     update(changed);
                 }
             }
@@ -191,7 +192,7 @@ world(async () => {
     function decision(implementation, command, fixture, grants, taint, profile = "standard") {
         mode(fixture);
         const owner = implementation.create({ environment });
-        const request = call(command, { ref: command === "fill" ? "@e1" : "@e3", ...(command === "fill" ? { text: "fixture" } : {}) });
+        const request = call(command, { ref: command === "fill" ? "@e1" : "@e2", ...(command === "fill" ? { text: "fixture" } : {}) });
         try { return Policy.decide(request, { locked: false, profile, grants, taint,
             input: owner.record.observe(request) }); } finally { owner.close(); }
     }
@@ -200,7 +201,14 @@ world(async () => {
         grant: "site:https%3A//first.test", line: "Click and type anything on https://first.test" });
     assert.equal(decision(Browser, "fill", {}, ["site:https://first.test"], clean).kind, "allow");
     assert.equal(decision(Browser, "fill", { site: "https://second.test/" }, ["site:https://first.test"], clean).kind, "confirm");
-    assert.equal(decision(Browser, "fill", {}, ["site:https://first.test"], Policy.observe(clean, "web")).kind, "confirm");
+    const web = Policy.observe(clean, "web");
+    const grants = ["site:https://first.test"];
+    assert.equal(decision(Browser, "fill", {}, grants, web).kind, "allow");
+    assert.equal(decision(Browser, "click", { site: "https://first.test:443/next" }, grants, web).kind, "allow");
+    for (const site of ["https://second.test", "https://first.test:8443", "http://first.test"])
+        assert.equal(decision(Browser, "click", { site }, grants, web).scope, "site:" + site);
+    assert.equal(decision(Browser, "click", {}, grants, web, "cautious").kind, "confirm");
+    assert.equal(decision(Browser, "fill", { type: "password" }, grants, web).reason, "password-target");
     assert.equal(decision(Browser, "fill", { type: "password" }, [], clean, "trusted").reason, "password-target");
     const submit = implementation => assert.equal(decision(implementation, "click", { type: "submit" }, ["site:https://first.test"], clean, "trusted").effect, "external");
     submit(Browser);

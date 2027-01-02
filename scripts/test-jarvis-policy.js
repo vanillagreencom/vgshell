@@ -66,7 +66,7 @@ world(() => {
         exec: "shell.line:exec:cwd=" + project, external: "browser:external:site=https%3A//example.test",
         destructive: "files.delete:destructive:path=" + existing };
     const lines = { input: "Type any text in org.example.Editor", persistent: "Write any text to " + newFile,
-        exec: "Run any command in " + project, external: "Submit anything on https://example.test", destructive: "Delete " + existing };
+        exec: "Run any command in " + project, external: "Send any form on https://example.test", destructive: "Delete " + existing };
     function expected(effect, rule) {
         if (rule === "allow") return { kind: "allow", effect };
         const result = { kind: "confirm", effect, physical: rule === "physical" };
@@ -387,6 +387,32 @@ world(() => {
         asks("input", false, "site:https%3A//example.test", "Click and type anything on https://example.test", { scope: "site:https://example.test" }));
     assert.deepEqual(Policy.decide(browserInput, { ...context, input: site, grants: ["site:https://example.test"] }),
         { kind: "allow", effect: "input" });
+    const browserCall = (command, args = {}) => call("browser", { command, args });
+    const click = browserCall("click", { ref: "@e1" });
+    for (const profile of ["standard", "trusted"]) {
+        const page = { ...context, profile, input: site, grants: [] };
+        assert.equal(Policy.decide(browserCall("open", { url: "https://example.test/" }), page).kind, "allow");
+        const readPage = () => {
+            assert.equal(Policy.decide(browserCall("read"), page).kind, "allow");
+            page.taint = Policy.observe(page.taint, "web");
+        };
+        readPage();
+        const question = Policy.decide(click, page);
+        assert.equal(question.kind, "confirm", profile + ": ask after the first page read");
+        // Pass back the scope the router would store after an acknowledged Yes.
+        if (question.scope !== undefined) page.grants.push(question.scope);
+        assert.equal(Policy.decide(click, { ...page, grants: [] }).kind, "confirm", profile + ": the first Yes answers the held click");
+        readPage();
+        assert.equal(Policy.decide(click, page).kind, "allow", profile + ": a second click after a page read uses the first Yes");
+        assert.equal(Policy.decide(browserInput, page).kind, "allow", profile + ": the same Yes also covers typing");
+        assert.deepEqual(page.grants, ["site:https://example.test"]);
+        for (const action of [effects.external, click]) {
+            const form = { ...page, input: { target: { ...site.target, submit: true } } };
+            assert.deepEqual(Policy.decide(action, form), asks("external", false, keys.external, lines.external));
+            assert.deepEqual(Policy.decide(action, { ...form, allowed: [keys.external] }),
+                { kind: "allow", effect: "external", grant: keys.external });
+        }
+    }
     const terminal = { target: { kind: "terminal", id: "org.example.Terminal" }, text: true };
     for (const profile of ["cautious", "standard"])
         for (const kind of ["clean", "tainted"])
@@ -652,8 +678,8 @@ world(() => {
         logic => assert.equal(logic.decide(effects.input, { ...context,
             input: { target: { kind: "application", id: "org.example.Other" }, text: true },
             grants: ["application:org.example.Editor"] }).kind, "confirm"));
-    control("taint-upgrade", 'if (context.taint.kind === "tainted" && ["persistent", "exec", "input", "external"].includes(effect))',
-        'if (false && context.taint.kind === "tainted" && ["persistent", "exec", "input", "external"].includes(effect))',
+    control("taint-upgrade", 'if (context.taint.kind === "tainted" && !siteInput && ["persistent", "exec", "input", "external"].includes(effect))',
+        'if (false && context.taint.kind === "tainted" && !siteInput && ["persistent", "exec", "input", "external"].includes(effect))',
         logic => assert.deepEqual(bare(logic.decide(effects.persistent, { ...context, taint: { kind: "tainted" } })), bare(expected("persistent", "confirm"))));
     control("forward-off-taint", 'return clean ? { kind: "allow", effect } : { kind: "refuse", reason: "turn-taint" };',
         'return { kind: "allow", effect };', forwardPolicy);

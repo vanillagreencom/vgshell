@@ -40,7 +40,7 @@ function sameRoute(a, b) {
 
 // grant is the live-session binding a session grant request names. details
 // is what the card leaves for its More: a screen task's whole words.
-function sentence(call, scope, grant, screen) {
+function sentence(call, scope, grant, screen, browser) {
     const all = screen?.displays === "all";
     const template = screen === undefined ? Tools.TABLE[call.id].sentence
         : Tools.TABLE[call.id].sentence
@@ -96,7 +96,23 @@ function sentence(call, scope, grant, screen) {
     // Tools.refine admits only the catalog's actions and browser commands.
     case "windows.fullscreen":
     case "windows.float": verb = args.action; break;
-    case "browser": verb = args.command; break;
+    case "browser": {
+        verb = args.command;
+        let question = "Click on this website?";
+        if (browser.submit || args.command === "submit") {
+            verb = "send";
+            question = "Send this form?";
+        } else if (args.command === "fill") {
+            verb = "type";
+            question = "Type this text on this website?";
+        } else if (browser.name) {
+            // The page supplies only the quoted label, never a line of its own.
+            const label = browser.name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}“”"]/gu, " ").trim();
+            if (label) question = Policy.grantLine(["Click “", { value: label }, "” on this website?"]);
+        }
+        text = question + "\n" + browser.id;
+        break;
+    }
     case "harness.command": verb = "Run"; break;
     case "harness.files": {
         const groups = [["write", args.write], ["move", args.move], ["delete", args.remove]].filter(([, files]) => files.length > 0);
@@ -117,9 +133,11 @@ function sentence(call, scope, grant, screen) {
             + "\nFirst request:\n" + args.text;
         break;
     }
-    return { verb: verb[0].toUpperCase() + verb.slice(1), details, text: scope === undefined ? text
-        : text + "\nYour yes also lets Jarvis click and type in " + scope.slice(scope.indexOf(":") + 1)
-            + " until this conversation ends, without asking again." };
+    if (scope !== undefined) text += "\nYour yes also lets Jarvis click and type " + (call.id === "browser" ? "on " : "in ")
+            + scope.slice(scope.indexOf(":") + 1)
+            + " until this conversation ends, without asking again.";
+    if (call.id === "browser" && args.command === "fill") text += "\nText:\n" + args.args.text;
+    return { verb: verb[0].toUpperCase() + verb.slice(1), details, text };
 }
 
 /**
@@ -275,7 +293,10 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             forwardGranted: forwardGrant !== null && forwardGrant.binding === value.binding,
             ...(correction === undefined ? {} : { correction }) });
         if (value.refined.input === null || decision.kind === "refuse") return decision;
-        return { ...decision, inputTarget: Policy.inputApprovalTarget(input.target) };
+        const inputTarget = Policy.inputApprovalTarget(input.target);
+        if (value.refined.input === "browser")
+            return { ...decision, inputTarget, browser: { id: input.target.id, submit: input.target.submit, name: input.name } };
+        return { ...decision, inputTarget };
     }
 
     function judge(value, confirmed = false) {
@@ -515,7 +536,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
                 + (decision.inputTarget === undefined ? "" : "\n" + decision.inputTarget)
                 + (value.screen === undefined ? "" : "\n" + canonical(value.screen))
                 + (value.binding === undefined ? "" : "\n" + canonical(value.binding))).digest("hex");
-            const { text: summary, verb, details } = sentence(value.call, decision.scope, value.grantRequested ? value.binding : undefined, value.screen);
+            const { text: summary, verb, details } = sentence(value.call, decision.scope,
+                value.grantRequested ? value.binding : undefined, value.screen, decision.browser);
             // Outside content could have written the short text of a tainted
             // turn's request, so there the card shows all of it.
             const text = details && taint.kind === "tainted" ? summary + "\n" + details : summary;
@@ -562,6 +584,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         const accepted = e.confirmed !== undefined;
         if (fresh.kind === "refuse") return fresh;
         if ((accepted || value.spoken) && prior.inputTarget !== undefined && fresh.inputTarget !== prior.inputTarget)
+            return { kind: "refuse", reason: "input-target-changed" };
+        if (accepted && prior.browser?.name !== fresh.browser?.name)
             return { kind: "refuse", reason: "input-target-changed" };
         const authorized = fresh.kind === "allow" && fresh.effect === prior.effect
             || accepted && fresh.kind === "confirm" && fresh.effect === prior.effect

@@ -232,7 +232,9 @@ function create({ environment, commandMs = COMMAND_MS, log = null }) {
         const type = (attribute.data.value ?? "").toLowerCase();
         const submit = command === "submit" || command === "click" && (type === "submit" || type === "image"
             || ref.role === "button" && type !== "button");
-        return { target: { kind: "site", id: site, password: type === "password", submit }, ref: args.ref, type };
+        // Bind a click's displayed name to the same observation as its role and type.
+        return { target: { kind: "site", id: site, password: type === "password", submit }, ref: args.ref, type,
+            ...(command === "click" && typeof ref.name === "string" ? { name: ref.name } : {}) };
     }
     function observe(call) {
         try { observation = inspect(call); return observation; }

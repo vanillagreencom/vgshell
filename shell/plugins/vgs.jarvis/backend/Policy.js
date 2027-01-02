@@ -479,10 +479,13 @@ function decide(call, context) {
     if (rule === "physical") return asked(true);
     if (context.taint.kind === "tainted" && refined.executor === "memory-write")
         return { kind: "allow", effect };
-    if (context.taint.kind === "tainted" && ["persistent", "exec", "input", "external"].includes(effect))
+    // REVISIT(D176): Only browser input can use the conversation scope after a read.
+    // A submit has already become external, and Cautious still confirms.
+    const siteInput = refined.input === "browser" && effect === "input" && rule !== "confirm";
+    if (context.taint.kind === "tainted" && !siteInput && ["persistent", "exec", "input", "external"].includes(effect))
         return asked(false);
     if (rule === "confirm") return asked(false);
-    if (rule === "application") {
+    if (rule === "application" || (siteInput && context.taint.kind === "tainted")) {
         if (!Array.isArray(context.grants) || !context.grants.every(grant => typeof grant === "string"))
             return { kind: "refuse", reason: "input-grants" };
         if (!context.grants.includes(scope)) return asked(false, { scope });
@@ -706,7 +709,7 @@ function standing(refined, effect, target, scoped, forward) {
         "input.key": () => ["Press any keys", ...where],
         "input.click": () => ["Click anywhere", ...where],
         "input.scroll": () => ["Scroll anywhere", ...where],
-        "browser": () => [effect === "external" ? "Submit anything" : "Click and type anything", ...where],
+        "browser": () => [effect === "external" ? "Send any form" : "Click and type anything", ...where],
         "memory.replace": () => "Replace any note",
         "fleet.request": () => "Send any request to Jarvis in the terminal",
         "windows.close": () => "Close any window",

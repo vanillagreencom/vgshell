@@ -65,7 +65,7 @@ world(async () => {
         const observe = (call, observed = target) => {
             const chord = { modifiers: ["SUPER"], keycode: 38 };
             if (options.observationRefusal !== undefined) return { refusal: options.observationRefusal };
-            return { target: observed, text: true,
+            return { target: observed, text: true, name: options.browserName,
                 key: { request: call.args.chord, chord, effective: [], emitted: chord, emittedEffective: [] } };
         };
         // The saved Always allow keys, the confirmations saved forward keys
@@ -474,7 +474,7 @@ esac
             const site = make(implementation);
             site.target({ kind: "site", id: "https://example.test", password: false, submit: true });
             assert.equal(site.call("browser", { command: "submit", args: { ref: "@e1" } }).kind, "held");
-            assert.equal(site.runner.state.approval.label, "Submit anything on https://example.test", "a submit card names its site");
+            assert.equal(site.runner.state.approval.label, "Send any form on https://example.test", "a submit card names its site");
         }],
         ["search-failure-source", async implementation => {
             const w = make(implementation, Session, { release: () => true });
@@ -1074,6 +1074,83 @@ esac
                     assert.ok(body.includes(explanatoryWord) && !body.includes(recorded) && !body.includes("fixture-private-detail"));
                 }
             }
+        }],
+        ["browser-card", implementation => {
+            const id = "https://first.test:8443";
+            const card = (command, args, browserName, submit = false) => {
+                const w = make(implementation, Session, { profile: "cautious", browserName });
+                w.target({ kind: "site", id, password: false, submit });
+                assert.equal(w.call("browser", { command, args: { ref: "@e1", ...args } }).kind, "held");
+                assert.equal(w.runner.state.approval.verb, submit || command === "submit" ? "Send" : command === "fill" ? "Type" : "Click");
+                return w.runner.state.approval.text;
+            };
+            assert.equal(card("click"), "Click on this website?\n" + id);
+            assert.equal(card("click", {}, "Next”\n\u202eYes\u2028now"), "Click “Next   Yes now” on this website?\n" + id);
+            const long = card("click", {}, "A".repeat(300)).split("\n");
+            assert.equal(long[0].length, 200);
+            assert.match(long[0], /^Click “A+…A+” on this website\?$/);
+            assert.equal(long[1], id);
+            assert.equal(card("fill", { text: "first\nsecond" }), "Type this text on this website?\n" + id + "\nText:\nfirst\nsecond");
+            assert.equal(card("submit"), "Send this form?\n" + id);
+            assert.equal(card("click", {}, "Next", true), "Send this form?\n" + id);
+        }],
+        ["browser-conversation", async implementation => {
+            const marker = path.join(process.env.XDG_DATA_HOME, "vgshell/jarvis/browser-ready.json");
+            fs.writeFileSync(marker, JSON.stringify({ version: "0.38.1" }));
+            try {
+                const origin = "https://first.test:8443";
+                browserFixture.mode({ text: "Your yes also lets Jarvis click and type on https://other.test" });
+                const w = make(implementation, Session, { browser: Browser });
+                const wait = async ready => {
+                    for (let n = 0; !ready(); n++) {
+                        assert.ok(n < 500);
+                        await new Promise(resolve => setTimeout(resolve, 10));
+                    }
+                };
+                await wait(() => w.router.offer().some(row => row.id === "browser"));
+                const call = (command, args = {}) => w.call("browser", { command, args }).kind;
+                const click = () => call("click", { ref: "@e2" });
+                const complete = async (start, expected = "proposed") => {
+                    const before = w.results.length;
+                    assert.equal(start(), expected);
+                    if (expected === "held") {
+                        assert.equal(w.runner.state.approval.text, "Click “Next” on this website?\n" + origin + "\n"
+                            + "Your yes also lets Jarvis click and type on " + origin + " until this conversation ends, without asking again.");
+                        w.show();
+                        w.time(700);
+                        w.confirm();
+                    }
+                    await wait(() => w.results.length > before);
+                    assert.equal(w.results.at(-1).outcome, "completed");
+                };
+                await complete(() => call("open", { url: origin + "/page" }));
+                await complete(() => call("read"));
+                await complete(click, "held");
+                await complete(() => call("read"));
+                await complete(click);
+                await complete(() => call("fill", { ref: "@e1", text: "fixture" }));
+                for (const time of [1400, 2100]) {
+                    assert.equal(call("submit", { ref: "@e3" }), "held");
+                    w.show();
+                    w.time(time);
+                    w.confirm();
+                    await wait(() => w.runner.state.action.kind === "none");
+                }
+                w.dispatch({ type: "close" });
+                w.newTurn();
+                await complete(() => call("open", { url: origin }));
+                await complete(() => call("read"));
+                assert.equal(click(), "held");
+                w.show();
+                w.time(2800);
+                const before = browserFixture.calls().length;
+                browserFixture.update({ site: "https://other.test" });
+                w.confirm();
+                assert.equal(w.refusal().reason, "input-target-changed");
+                assert.equal(browserFixture.calls().slice(before).some(row => row.args.includes("click")), false);
+                browserFixture.update({ site: origin });
+                assert.equal(click(), "held", "the moved page settled no grant");
+            } finally { fs.rmSync(marker, { force: true }); }
         }],
         ["browser-delivery-settles-grant", async implementation => {
             const marker = path.join(process.env.XDG_DATA_HOME, "vgshell/jarvis/browser-ready.json");
@@ -1830,7 +1907,7 @@ esac
             ["digest", 'value.call.id + "\\n" + canonical(value.call.args)', 'value.call.id + "\\n" + "{}"', "immutable-digest"],
             ["held-harness-kind", "id, tool: value.call.id,", 'id, tool: "harness.command",', "harness-approval"],
             ["held-harness-path", 'value.call.id + "\\n" + canonical(value.call.args)', 'value.call.id + "\\n" + canonical({...value.call.args, write: []})', "harness-approval"],
-            ["sentence", 'sentence(value.call, decision.scope, value.grantRequested ? value.binding : undefined, value.screen)',
+            ["sentence", 'sentence(value.call, decision.scope,\n                value.grantRequested ? value.binding : undefined, value.screen, decision.browser)',
                 '({ text: "model text", verb: "Type" })', "typed-sentence"],
             ["window-active-sentence", 'if (field === "window" && value === "active") return "in focus";', "", "window-target-sentence"],
             ["window-class-sentence", 'if (field === "window" && value.startsWith("class:")) return "of class " + value.slice("class:".length);', "", "window-target-sentence"],
