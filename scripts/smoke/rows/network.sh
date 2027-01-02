@@ -354,25 +354,32 @@ net_scroll_away() {
   actual="$(ipc smoke setViewY window vgs.system 'VGS Smoke Wi-Fi' "$net_away")" || return 1
   [[ $actual == "$net_away" ]] || return 1
   net_scroll_at away || return 1
+  net_away_extent="$net_extent"
   [[ $net_y == "$net_away" ]]
 }
 net_scroll_at() {
   local view position
   view="$(ipc smoke viewHolding window vgs.system 'VGS Smoke Wi-Fi')" || return 1
-  printf 'network: scroll %s %s\n' "$1" "$view"
+  net_extent="$(ipc smoke readDescendant window vgs.network NetworkBody recoveryExtent)" || return 1
+  printf 'network: scroll %s %s recovery=%s\n' "$1" "$view" "$net_extent"
   [[ $view == \{* ]] || return 1
   position="$(python3 -c 'import json,sys
 v=json.loads(sys.argv[1])
 y, height, page = (v[k] for k in ("contentY", "height", "contentHeight"))
 if any(type(n) not in (int, float) for n in (y, height, page)): sys.exit(1)
 if not (0 <= y <= page-height and height > 0): sys.exit(1)
-print(format(y, ".17g"), format(min(int(sys.argv[2]), page-height), ".17g"))' "$view" "$net_away")" || return 1
+offset = int(sys.argv[2]) + float(sys.argv[3]) - float(sys.argv[4])
+print(format(y, ".17g"), format(min(offset, page-height), ".17g"))' "$view" "$net_away" "$net_extent" "${net_away_extent:-$net_extent}")" || return 1
   net_y="${position%% *}"
   net_limit="${position#* }"
 }
 net_scrolled() {
   net_scroll_at joined >&2 || return 1
-  if [[ $net_y == "$net_saved_y" ]]; then echo kept; else echo moved; fi
+  # The offer above the details can come or go. Compare the same page
+  # position below it, allowing only its measured height and the end clamp.
+  python3 -c 'import sys
+y, saved, extent, previous = map(float, sys.argv[1:])
+print("kept" if y == saved + extent - previous else "moved")' "$net_y" "$net_saved_y" "$net_extent" "$net_saved_extent"
 }
 # net_list_height HOST: the Wi-Fi list's height. A state word fails, so two
 # absent lists never read as the same height.
@@ -672,17 +679,24 @@ expect_poll "Network's pane is mounted" shown net_shown window
 net_recovery_read() {
   ipc smoke readInstance service vgs.network dnsSteps | py_reply 'import json,sys; step=json.load(sys.stdin).get("vpn-kill-switch", {}); print(step.get("reason","unread"))'
 }
-net_recovery_step() { # STATE REASON VISIBLE
+net_recovery_visibility() { # HOST
+  local connectivity button hint
+  connectivity="$(net_snapshot | py_reply 'import json,sys; network=json.load(sys.stdin)["network"]; print("offline" if network["state"]=="offline" else network["connectivity"])')" || return 1
+  button="$(ipc smoke readMatchingDescendant "$1" vgs.network Button objectName vpn-kill-switch-off visible)" || return 1
+  hint="$(ipc smoke readMatchingDescendant "$1" vgs.network Label text 'If the VPN kill switch blocks your internet, turn it off here.' visible)" || return 1
+  printf '%s %s %s\n' "$connectivity" "$button" "$hint"
+}
+net_recovery_step() { # STATE REASON CONNECTIVITY VISIBLE
   system_status_fixture_set "{\"vpn-kill-switch\":{\"state\":\"$1\",\"reason\":\"$2\"}}" || return 1
   expect "Network refreshes $2" ok net_refresh
   expect_poll "Network reads $2" "$2" net_recovery_read
-  expect_poll "recovery visibility for $2" "$3" ipc smoke readMatchingDescendant window vgs.network Button objectName vpn-kill-switch-off visible
+  expect_poll "recovery visibility for $2 with $3 connectivity" "$3 $4 $4" net_recovery_visibility window
 }
 expect "the VPN service is absent" False record_exists vgs.vpn
-net_recovery_step needed never-set-up false
-net_recovery_step unknown setup-unreadable true
-net_recovery_step needed not-set-up true
-net_recovery_step ready granted true
+net_recovery_step needed never-set-up offline false
+net_recovery_step unknown setup-unreadable offline true
+net_recovery_step needed not-set-up offline true
+net_recovery_step ready granted offline true
 click_item 'window:System Settings' window vgs.network Button 'Turn off the VPN kill switch' || fail "the recovery button could not be pressed"
 expect_poll "Network asks before releasing protection" true ipc smoke readMatchingDescendant window vgs.network Dialog objectName vpn-kill-switch-confirm visible
 expect_poll "Cancel takes focus first" '["Button","Cancel"]' ipc smoke activeFocusItem window vgs.network
@@ -1576,6 +1590,7 @@ expect_poll "the disconnect releases the operation" idle net_action
 net_scroll_at saved || return 1
 expect "the saved page keeps the scroll position up to its new end" "$net_limit" printf '%s\n' "$net_y"
 net_saved_y="$net_y"
+net_saved_extent="$net_extent"
 # The new connection has its own address, so the old reading cannot pass.
 net_address_reply 192.0.2.3
 expect "the network joins again under its details" ok net_do connect
@@ -1825,6 +1840,23 @@ expect_poll "the restored probe finishes before the manual check" false net_prob
 net_checks_before="$(net_native_checks)"
 expect "the user can request a fresh connectivity check" ok ipc vgs.network invoke action '{"kind":"check-connectivity"}'
 expect_poll "the manual check reaches CheckConnectivity" yes net_check_progress
+# The private plugin copy used for the seed and polling controls cannot
+# release the firewall. Only the bundled Network receives that capability.
+system_status_fixture_setup '{"vpn-kill-switch":{"state":"ready","reason":"granted"}}' || return 1
+net_dns_fixture_active=true
+expect "the bundled Network panel opens for recovery" ok ipc shell summon panel vgs.network '{}'
+expect_poll "the recovery panel is mounted" shown net_shown panel
+expect "Network refreshes the granted kill switch" ok net_refresh
+expect_poll "Network reads the granted kill switch" granted net_recovery_read
+net_expect_fixture "the connection has full access" full || return 1
+expect_poll "full connectivity hides the recovery line and button" "Full false false" net_recovery_visibility panel
+net_expect_fixture "the connection loses full access" limited || return 1
+expect_poll "limited connectivity offers the recovery line and button" "Limited true true" net_recovery_visibility panel
+expect "the recovery panel closes" ok ipc shell hide panel vgs.network
+expect_poll "the recovery panel releases its scan lease" '{"leases":0,"device":null,"scanning":false}' ipc smoke networkScan
+network_dns_restore || return 1
+net_dns_fixture_active=false
+expect "Network refreshes the restored system status" ok net_refresh
 net_expect_fixture "the portal test restores disabled checks" checks-off || return 1
 expect_poll "the portal test restores the connected result" '"connected"' net_state
 expect "a full connection refuses an unrelated sign-in request" 'refused: portal=unavailable' ipc vgs.network invoke action '{"kind":"sign-in"}'
@@ -2110,6 +2142,7 @@ net_expect_fixture "the details controls' network is left" drop-active || return
 expect_poll "the details controls draw the left network's facts" "{\"visible\":true,\"rows\":[$net_saved_facts]}" ipc smoke networkDetails window
 net_scroll_at saved || return 1
 net_saved_y="$net_y"
+net_saved_extent="$net_extent"
 net_address_reply 192.0.2.3
 expect "the details controls join the network again" ok net_activate
 expect_poll "control: a reading that outlives its connection draws the old address" "{\"visible\":true,\"rows\":[$net_joined_facts]}" ipc smoke networkDetails window

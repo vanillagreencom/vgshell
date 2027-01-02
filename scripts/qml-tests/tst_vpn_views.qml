@@ -91,7 +91,14 @@ Item {
     }
     Component {
         id: networkComponent
-        Network.Pane { y: outside.height; width: 720 }
+        ScrollArea {
+            y: outside.height
+            width: 720
+            height: 160
+            property alias shell: pane.shell
+            function close() { pane.close(); }
+            Network.Pane { id: pane; width: parent.width }
+        }
     }
     Component {
         id: panelComponent
@@ -450,7 +457,11 @@ Item {
             root.calls = [];
             root.values = {};
             view = createTemporaryObject(networkComponent, root);
-            const reading = (state, reason) => {
+            const reading = (state, reason, connectivity) => {
+                root.values = connectivity === undefined ? {} : {
+                    network: { state: "connected", connectivity: connectivity, text: "Connected", wifiInterface: "",
+                        wifi: [], ethernet: [], action: { kind: "idle" } }
+                };
                 const shell = root.shell();
                 shell.system.state["vpn-kill-switch"] = { state: state, reason: reason };
                 view.shell = shell;
@@ -462,6 +473,28 @@ Item {
             verify(named("vpn-kill-switch-off") !== null, "a partial setup offers recovery");
             reading("ready", "granted");
             verify(named("vpn-kill-switch-off") !== null, "an installed switch offers recovery");
+            let connectionY = null;
+            let connection = null;
+            for (const connectivity of ["Full", "Limited", "None", "Unknown"]) {
+                reading("ready", "granted", connectivity);
+                connection = find(view, item => item.text === "Connected");
+                verify(connection !== null);
+                const y = connection.mapToItem(view, 0, 0).y;
+                if (connectionY === null) connectionY = y;
+                const expected = connectivity !== "Full";
+                compare(y > connectionY, expected, "the offer precedes the connection at the top");
+                compare(named("vpn-kill-switch-off") !== null, expected, connectivity);
+                compare(find(view, item => item.text === "If the VPN kill switch blocks your internet, turn it off here.") !== null, expected, connectivity);
+            }
+            const scrollTo = connection.mapToItem(view.contentItem, 0, 0).y + connection.height;
+            verify(view.contentHeight - view.height >= scrollTo);
+            view.contentY = scrollTo;
+            const anchor = connection.mapToItem(view, 0, 0).y;
+            for (const connectivity of ["Full", "Limited"]) {
+                reading("ready", "granted", connectivity);
+                compare(connection.mapToItem(view, 0, 0).y, anchor, "the scrolled connection stays in place");
+            }
+            view.contentY = 0;
             reading("unknown", "setup-unreadable");
             verify(named("vpn-kill-switch-off") !== null, "an unreadable setup offers recovery");
             view.shell = root.shell();
@@ -470,8 +503,10 @@ Item {
             verify(off !== null, "Network offers recovery with no service reading");
             press(off);
             compare(root.calls, []);
+            reading("ready", "granted", "Full");
             confirmRelease();
             compare(root.calls, [["release"]]);
+            verify(named("vpn-kill-switch-off") !== null, "the pending release stays visible");
             root.releaseDone({ code: 12, reason: null });
             verify(named("vpn-kill-switch-result").text.includes("can return"));
             verify(named("vpn-kill-switch-off") !== null, "a failed save can be retried");
@@ -480,6 +515,11 @@ Item {
             root.releaseDone({ code: 0, reason: null });
             compare(named("vpn-kill-switch-result").text, "The VPN kill switch was turned off.");
             verify(named("vpn-kill-switch-off") !== null, "Network can recover again without reopening");
+            reading("ready", "granted", "Limited");
+            verify(named("vpn-kill-switch-result") === null, "a change in connectivity clears the result");
+            press(named("vpn-kill-switch-off"));
+            confirmRelease();
+            root.releaseDone({ code: 0, reason: null });
             reading("ready", "granted");
             verify(named("vpn-kill-switch-result") === null, "a changed probe clears the result");
             verify(named("vpn-kill-switch-off") !== null);

@@ -85,8 +85,10 @@ FocusScope {
     // own offer, as a join's and a share's are.
     readonly property bool detailsReady: shell !== null && !shell.requirements.missing.includes("nmcli")
     readonly property var network: values.network || ({ wifi: [], ethernet: [], state: "unavailable", text: "", wifiInterface: "", action: { kind: "idle" }, prompt: null, details: ({}) })
+    readonly property string connectivity: network.connectivity ?? "Unknown"
     readonly property string connectionState: network.state
     onConnectionStateChanged: release.result = null
+    onConnectivityChanged: release.result = null
     readonly property var rows: network.wifi || []
     readonly property var hotspot: network.hotspot || ({
         state: "unknown", name: "", saved: false, pending: "", warning: "", problem: "", disabledReason: "Checking the Wi-Fi card.", tools: []
@@ -145,6 +147,22 @@ FocusScope {
     readonly property ScrollArea scrollArea: {
         for (let at = parent; at !== null; at = at.parent) if (at instanceof ScrollArea) return at;
         return null;
+    }
+    // The recovery row and its following gap precede the connection. Keep
+    // the same content under the pointer once the reader has passed them.
+    readonly property real recoveryExtent: release.visible ? release.height + page.spacing : 0
+    property real previousRecoveryExtent: 0
+    onRecoveryExtentChanged: {
+        const before = previousRecoveryExtent;
+        previousRecoveryExtent = recoveryExtent;
+        const view = scrollArea;
+        if (!page.visible || view === null || view.contentY <= 0) return;
+        const top = page.mapToItem(view.contentItem, 0, 0).y;
+        if (view.contentY < top + before) return;
+        const offset = view.contentY;
+        page.forceLayout();
+        view.contentY = Math.max(0, offset + recoveryExtent - before);
+        if (revealedY === offset) revealedY = view.contentY;
     }
     property real promptOrigin: 0
     readonly property real shownTop: promptPane !== null || promptView === null ? 0 : Math.max(0, Math.min(height, promptView.contentY - promptOrigin))
@@ -598,6 +616,8 @@ FocusScope {
             host: root.promptHost
             corner: root.promptCorner
             system: root.shell?.system
+            // A connected device alone says nothing about internet access.
+            showButton: root.connectionState !== "connected" || root.connectivity !== "Full" || asking || pending || releasing || result !== null
             hint: "If the VPN kill switch blocks your internet, turn it off here."
         }
         Column {

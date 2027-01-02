@@ -45,6 +45,11 @@ function releaseSuite(source) {
     assert.ok(binding);
     const calls = [];
     let done;
+    const offer = body.match(/KillSwitchOff \{[^}]*showButton: ([^\n]+)/);
+    assert.ok(offer);
+    const connectivity = body.match(/readonly property string connectivity: ([^\n]+)/);
+    assert.ok(connectivity);
+    const network = { state: "unavailable" };
     const system = { state: {}, turnOffKillSwitch(callback) { calls.push("release"); done = callback; return "ok"; } };
     const context = vm.createContext({
         Reply: replies, visible: true, pending: false, releasing: false, observedBlock: false, question: null, result: null,
@@ -64,11 +69,31 @@ function releaseSuite(source) {
     }
     Object.defineProperties(context, {
         asking: { get: () => context.question !== null },
-        showButton: { get: () => true }
+        showButton: { get: () => vm.runInNewContext(offer[1], {
+            root: { connectionState: network.state, connectivity: vm.runInNewContext(connectivity[1], { network }) },
+            asking: context.asking, pending: context.pending,
+            releasing: context.releasing, result: context.result
+        }) }
     });
     const button = source.match(/objectName: "vpn-kill-switch-off"\s+visible: ([^\n]+)/);
     assert.ok(button);
     const shown = () => vm.runInContext(button[1], context);
+    const hint = source.match(/visible: (release\.visible && root\.hint !== "")/);
+    assert.ok(hint);
+    context.hint = "Recovery";
+    Object.defineProperty(context.release, "visible", { get: shown });
+    system.state["vpn-kill-switch"] = { state: "ready", reason: "granted" };
+    for (const [state, connectivity, expected] of [
+        ["connected", "Full", false], ["limited", "Limited", true],
+        ["connected", "None", true], ["connected", "Unknown", true],
+        ["connected", undefined, true], ["unavailable", "Full", true],
+        ["offline", "Full", true], ["portal", "Portal", true]
+    ]) {
+        Object.assign(network, { state, connectivity });
+        assert.equal(shown(), expected, state + " " + connectivity);
+        assert.equal(vm.runInContext(hint[1], context), expected, "hint: " + state + " " + connectivity);
+    }
+    network.state = "unavailable";
     for (const [step, expected] of [
         [{ state: "needed", reason: "never-set-up" }, false],
         [{ state: "needed", reason: "not-set-up" }, true],
@@ -92,11 +117,17 @@ function releaseSuite(source) {
     context.host = {};
     vm.runInContext(click[1], context);
     assert.equal(context.asking, true);
+    Object.assign(network, { state: "connected", connectivity: "Full" });
+    assert.equal(shown(), true, "a new full reading keeps the question");
     assert.deepEqual(calls, []);
     context.answer(false);
+    assert.equal(shown(), false, "Cancel ends the offer on a full connection");
     assert.deepEqual(calls, []);
+    network.connectivity = "Unknown";
     vm.runInContext(click[1], context);
     context.answer(true);
+    network.connectivity = "Full";
+    assert.equal(shown(), true, "a new full reading keeps a pending request");
     context.answer(true);
     assert.deepEqual(calls, ["release"]);
     assert.equal(context.pending, true);
@@ -111,6 +142,8 @@ function releaseSuite(source) {
     context.answer(false);
     context.clear();
     assert.equal(context.result, null);
+    assert.equal(shown(), false, "a full connection hides recovery after the result clears");
+    network.connectivity = "None";
     assert.equal(shown(), true, "reopening restores recovery");
     vm.runInContext(click[1], context);
     context.answer(true);
@@ -177,6 +210,13 @@ function refusalSuite(bodySource, formSource, serviceSource) {
 }
 refusalSuite(body, joinForm, service);
 function portalSuite(source) {
+    const connectivity = source.match(/^        connectivity: (.*),$/m);
+    assert.ok(connectivity);
+    for (const checkedConnectivity of ["Full", "Limited", "None", "Unknown"]) {
+        const published = connectivityProblem => vm.runInNewContext(connectivity[1], { checkedConnectivity, connectivityProblem });
+        assert.equal(published(""), checkedConnectivity);
+        assert.equal(published("failed"), "Unknown", "a failed check cannot hide recovery behind a stale Full");
+    }
     const open = source.match(/function openPortal\(\) \{[\s\S]*?\n    \}/);
     const check = source.match(/function checkConnectivity\(\) \{[\s\S]*?\n    \}/);
     const finish = source.match(/function finishConnectivity\(text, code\) \{[\s\S]*?\n    \}/);

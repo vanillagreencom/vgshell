@@ -28,7 +28,7 @@ Column {
     readonly property real dialogHeight: dialog.implicitHeight + 2 * Theme.dialog.margin
 
     spacing: Theme.stack.group
-    visible: host !== null && (available || pending || result !== null)
+    visible: host !== null && ((available && showButton) || asking || pending || result !== null)
     onSetupChanged: result = null
     onReleasingChanged: if (releasing) result = null
     onVisibleChanged: if (!visible) clear()

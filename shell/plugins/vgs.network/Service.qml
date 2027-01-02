@@ -174,6 +174,7 @@ Item {
         return { kind: "default", provider: "default", ready: "", configurationManaged: configurationManaged, hint: guidance, disabledReason: "" };
     }
     readonly property var snapshot: ({ state: state, access: access, text: Logic.summary({ state: state, wifi: wifiRows, ethernet: wiredRows }),
+        connectivity: connectivityProblem === "" ? checkedConnectivity : "Unknown",
         wifi: wifiRows, ethernet: wiredRows, wifiEnabled: Networking.wifiEnabled,
         wifiHardwareEnabled: Networking.wifiHardwareEnabled, hasWifi: wifiDevice !== null,
         wifiAutoconnect: wifiDevice ? wifiDevice.autoconnect : false, wifiInterface: wifiDevice ? wifiDevice.name : "",
