@@ -10,13 +10,13 @@ TestCase {
     property var service
 
     function process(name) {
-        const matches = ProcessRegistry.processes.filter(p => p.running && p.command[0].split("/").pop() === name);
+        const matches = ProcessRegistry.processes.filter(p => p.running && (p.command[0] === "timeout" ? p.command[5] : p.command[0]).split("/").pop() === name);
         compare(matches.length, 1, name);
         return matches[0];
     }
 
     function answerRead() {
-        compare(process("lpstat").command, ["lpstat", "-r", "-d"]);
+        compare(process("lpstat").command, ["timeout", "--foreground", "-s", "KILL", "10", "lpstat", "-r", "-d"]);
         process("lpstat").finish(0, 0, "scheduler is running\nno system default destination\n");
         process("ipptool").finish(0, 0,
             "printer-name,printer-info,printer-state,printer-state-reasons,printer-state-message,printer-is-accepting-jobs,printer-uri-supported,printer-dns-sd-name,device-uri\n" +
@@ -34,6 +34,71 @@ TestCase {
         compare(service.viewCall("begin"), "lease=1");
         answerRead();
         compare(service.watch, "starting");
+    }
+
+    // expected-log: printers: ipptool exit=1 ipptool: Unable to connect to "localhost" on port 631 - Connection refused -- no answer from a running service
+    // expected-log: printers: read reason=no-answer -- the connection failed before a reply
+    // expected-log: printers: read reason=tables=0 -- the reply held no tables
+    function test_list_faults_and_recovery() {
+        compare(service.retry(), "ok");
+        compare(process("lpstat").command.slice(0, 5), ["timeout", "--foreground", "-s", "KILL", "10"]);
+        process("lpstat").finish(0, 0, "scheduler is running\n");
+        compare(process("ipptool").command.slice(0, 5), ["timeout", "--foreground", "-s", "KILL", "10"]);
+        process("ipptool").finish(1, 0, "", 'ipptool: Unable to connect to "localhost" on port 631 - Connection refused\n');
+        compare(service.view.cups, "failed");
+        compare(service.view.fault, "no-answer");
+        compare(service.find(), "ok");
+        process("ippfind").finish(1, 0, "");
+        compare(service.retry(), "ok");
+        process("lpstat").finish(0, 0, "scheduler is running\n");
+        process("ipptool").finish(0, 0, "");
+        compare(service.view.fault, "unreadable");
+        compare(service.retry(), "ok");
+        answerRead();
+        compare(service.view.cups, "read");
+        compare(service.view.fault, "");
+        compare(service.retry(), "ok");
+        process("lpstat").finish(0, 0, "scheduler is not running\n");
+        compare(service.view.cups, "down");
+        compare(service.view.fault, "");
+    }
+
+    // expected-log: printers: watcher ended exit=2 printers-watch: refused: subscribe=failed -- the subscription helper cannot load libcups
+    function test_missing_library() {
+        process("printers-watch").finish(2, 0, "", "printers-watch: refused: subscribe=failed\nprinters-subscription: missing=libcups.so.2\n");
+        compare(service.view.watch, "missing-library");
+        answerRead();
+        compare(service.retry(), "ok");
+        answerRead();
+        compare(service.view.watch, "starting");
+    }
+
+    function test_installing_monitor_starts_watch_on_open_page() {
+        compare(service.viewCall("end 1"), "ok");
+        const shell = service.shell;
+        service.shell = Object.assign({}, shell, { requirements: { missing: ["dbus-monitor"], revision: 1 } });
+        compare(service.viewCall("begin"), "lease=2");
+        answerRead();
+        compare(service.view.watch, "off");
+
+        service.shell = Object.assign({}, shell, { requirements: { missing: [], revision: 2 } });
+        answerRead();
+        compare(service.view.watch, "starting");
+        verify(process("printers-watch").running);
+    }
+
+    function test_missing_tools_block_changes() {
+        const shell = service.shell;
+        shell.requirements.missing = ["python3"];
+        service.shell = Object.assign({}, shell);
+        compare(service.addAddress("printer.local"), "refused: python3=missing");
+        verify(service.watchMissing);
+        compare(service.view.cups, "read");
+        shell.requirements.missing = ["org.opensuse.CupsPkHelper.Mechanism"];
+        service.shell = Object.assign({}, shell);
+        compare(service.addAddress("printer.local"), "refused: helper=missing");
+        verify(!service.watchMissing);
+        compare(service.op.phase, "idle");
     }
 
     function test_close_data() {
@@ -59,7 +124,7 @@ TestCase {
         compare(service.viewCall("end 1"), "ok");
         compare(watcher.running, false);
         compare(service.view.watch, "off");
-        verify(!ProcessRegistry.processes.some(p => p.running && p.command[0] === "lpstat"));
+        verify(!ProcessRegistry.processes.some(p => p.running && p.command.includes("lpstat")));
     }
 
     function test_live_ready_reads() {

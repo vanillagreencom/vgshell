@@ -19,6 +19,8 @@ scene_printers_init() {
   # The service holds `system`, so the setup makes the fakes' system tree
   # first, as the Bluetooth setup does.
   printers_shot_ready=false
+  printers_fault_view=false
+  if grep -q "Logic.pageState" "$repo/shell/plugins/vgs.printers/Pane.qml"; then printers_fault_view=true; fi
   # The settings a color printer offers, as ipp/settings.test reads them.
   local settings='"settings": {
     "media": {"supported": ["na_letter_8.5x11in", "iso_a4_210x297mm", "na_legal_8.5x14in"], "default": "na_letter_8.5x11in"},
@@ -31,11 +33,12 @@ scene_printers_init() {
   printers_office_busy="{$office, \"state\": \"printing\", \"jobs\": [$jobs], $settings}"
   printers_lab='{"name": "Lab", "info": "Lab Printer", "uri": "ipp://lab.local/ipp/print", "state": "idle", "jobs": []}'
   printers_hall_stopped='{"name": "Hall", "info": "Hall Printer", "uri": "usb://Brother/HL-L2350DW?serial=E7", "state": "stopped", "message": "Paper jam", "reasons": ["media-jam-error"], "jobs": []}'
-  printers_none='{"down": false, "printers": [], "default": "", "unreachable": [], "found": [], "searchFailed": false, "refuse": false, "quiet": false}'
+  printers_none='{"down": false, "printers": [], "default": "", "unreachable": [], "found": [], "searchFailed": false, "refuse": false, "quiet": false, "listFault": "", "missingLibrary": false, "watchFailed": false}'
   printers_copy="$home/.config/vgshell/plugins/vgs.printers"
   return 0
 }
 
+printers_fault() { ipc smoke statusValues vgs.printers | py_reply 'import json,sys; v=json.load(sys.stdin).get("printers"); print("unpublished" if v is None else json.dumps(v.get("fault")))'; }
 printers_watch() { ipc smoke statusValues vgs.printers | py_reply 'import json,sys; v=json.load(sys.stdin).get("printers"); print("unpublished" if v is None else json.dumps(v["watch"]))'; }
 
 # printers_rows: each printer's name and line in the list, in its order.
@@ -68,6 +71,93 @@ printers_plant() {
   expect "$1: CUPS notifies it" signal=sent cups_signal "$3" "$4"
 }
 
+printers_notice() {
+  ipc smoke readMatchingDescendant window vgs.printers Callout objectName printers-notice "$1"
+}
+
+printers_fault_shot() { # MODE NAME FAULT TEXT
+  expect "the list request fails with $2" world=set cups_world "{\"listFault\": \"$2\"}"
+  printers_call "Try again reads $2" ok call retry ""
+  expect_poll "the Printers section reports $2" '"failed"' printers_cups
+  if [[ $printers_fault_view == true ]]; then
+    expect_poll "the list distinguishes $2" "\"$3\"" printers_fault
+    expect_poll "the notice explains $2" "\"$4\"" printers_notice text
+    expect_poll "the notice offers another read for $2" '["Try again"]' printers_notice links
+    expect_poll "Add printer is available with $2" true ipc smoke readMatchingDescendant window vgs.printers Button objectName printers-add visible
+    expect_poll "the empty state is hidden with $2" false ipc smoke readMatchingDescendant window vgs.printers EmptyState objectName printers-empty visible
+  fi
+  if [[ $2 != timeout ]]; then take "printers-$1-$2"; fi
+}
+
+# Remove one requirement in a disposable plugin copy. Change its lookup
+# beside the declaration, as cups_uninstalled_copy does for lpstat.
+printers_without() { # TOOL
+  python3 - "$repo/shell/plugins/vgs.printers" "$printers_copy" "$1" <<'PY'
+import json, pathlib, shutil, sys
+source, dest = map(pathlib.Path, sys.argv[1:3])
+tool = sys.argv[3]
+shutil.copytree(source, dest)
+manifest = dest / "manifest.json"
+doc = json.loads(manifest.read_text())
+for row in doc["requirements"]:
+    spec, key = (row, "command") if "command" in row else (row["dbus"], "name")
+    if spec[key] == tool:
+        spec[key] = "org.opensuse.CupsPkHelper.Missing" if key == "name" else "vgs-smoke-" + tool
+        manifest.write_text(json.dumps(doc, indent=2) + "\n")
+        for file in ("PrintersLogic.js", "Service.qml"):
+            path = dest / file
+            path.write_text(path.read_text().replace('"' + tool + '"', '"' + spec[key] + '"'))
+        break
+else:
+    sys.exit("missing requirement")
+print("copy=written")
+PY
+}
+
+printers_extra_shot() { # MODE NAME TOOL
+  if [[ -n $3 ]]; then
+    expect "the $2 Printers copy is written" copy=written printers_without "$3"
+  else
+    cp -R -- "$repo/shell/plugins/vgs.printers" "$printers_copy"
+  fi
+  rescan "a scan reads the $2 Printers copy"
+  expect "the $2 Printers copy enables" ok ipc shell setPluginEnabled vgs.printers true
+  expect "the $2 Printers section summons" ok ipc shell summon window vgs.system '{"pane":"vgs.printers"}'
+  expect_poll "the $2 Printers section reads its list" '"read"' printers_cups
+  if [[ $printers_fault_view == true ]]; then
+    case "$2" in
+      missing-library)
+        expect_poll "the CUPS library is missing" '"missing-library"' printers_watch
+        expect_poll "the notice names the missing library" '"Printing is damaged on this computer. A part of CUPS, libcups.so.2, is missing. Install CUPS again."' printers_notice text
+        expect_poll "the list can be read again" '["Try again"]' printers_notice links ;;
+      missing-monitor)
+        expect_poll "the list offers its monitor and a new read" '["Install dbus-monitor","Try again"]' printers_notice links ;;
+      missing-python|missing-helper)
+        local label="Python" action="Install Python"
+        if [[ $2 == missing-helper ]]; then
+          label="Printer helper"
+          action="Install the printer helper"
+        fi
+        expect_poll "the form names the missing tool" "\"$label\"" ipc smoke readMatchingDescendant window vgs.printers FormRow objectName printers-helper label
+        expect_poll "the missing tool offers its install" "\"$action\"" ipc smoke readMatchingDescendant window vgs.printers RowAction objectName printers-helper-install text
+        expect_poll "Add requires $3" false ipc smoke readInstance window vgs.printers canAdd
+        expect_poll "the empty view is hidden without $3" false ipc smoke readMatchingDescendant window vgs.printers EmptyState objectName printers-empty visible ;;
+      watch-failed)
+        expect_poll "CUPS refused the subscription" '"ended"' printers_watch
+        expect_poll "the notice explains the stopped updates" '"This list does not update by itself at the moment. Try again to see changes."' printers_notice text
+        expect_poll "the printer stays on the list" "Lab Printer: Ready" printers_rows
+        expect_poll "the list can be read again" '["Try again"]' printers_notice links ;;
+    esac
+  fi
+  park_pointer
+  take "printers-$1-$2"
+  expect "the System window hides after $2" ok ipc shell hide window vgs.system
+  expect_poll "the System window is gone after $2" hidden system_shown
+  expect "the $2 Printers copy disables" ok ipc shell setPluginEnabled vgs.printers false
+  rm -rf -- "${printers_copy:?}"
+  rescan "a scan drops the $2 Printers copy"
+}
+
 scene_printers() { # MODE
   [[ $printers_shot_ready == true ]] || return 0
   expect "the printers world starts empty" world=set cups_world "$printers_none"
@@ -78,9 +168,15 @@ scene_printers() { # MODE
   expect_poll "the Printers section lists no printer" "" printers_rows
   expect_poll "the Printers watcher is ready for CUPS's notifications" '"ready"' printers_watch
   park_pointer
+  if [[ $printers_fault_view == true ]]; then
+    expect_poll "the empty list offers Add printer" '"Add printer"' ipc smoke readMatchingDescendant window vgs.printers EmptyState objectName printers-empty actionText
+  fi
   take "printers-$1-empty"
   printers_plant "two printers" "{\"printers\": [$printers_office, $printers_lab], \"default\": \"Office\"}" PrinterAdded Lab
   expect_poll "the Printers section lists two printers" "Lab Printer: Ready; Office Printer: Ready" printers_rows
+  if [[ $printers_fault_view == true ]]; then
+    expect_poll "the list offers Add printer" true ipc smoke readMatchingDescendant window vgs.printers Button objectName printers-add visible
+  fi
   take "printers-$1-two"
   printers_plant "a busy, a stopped and an unreachable printer" "{\"printers\": [$printers_office_busy, $printers_lab, $printers_hall_stopped], \"unreachable\": [\"ipp://lab.local/ipp/print\"]}" JobCreated Office
   printers_call "Try again asks each printer" ok call retry ""
@@ -124,9 +220,22 @@ scene_printers() { # MODE
   printers_call "Try again reads a stopped service" ok call retry ""
   expect_poll "the read that finds it off asks for the step again" '"needed"' ipc smoke readInstance service vgs.printers step
   expect_poll "the Printers section reads printing off" '"down"' printers_cups
+  if [[ $printers_fault_view == true ]]; then
+    expect_poll "the notice names the stopped service" '"The printing service is stopped."' printers_notice text
+    expect_poll "the notice offers the printing step" '["Turn on printing","Try again"]' printers_notice links
+    expect_poll "Add needs a running service" false ipc smoke readInstance window vgs.printers canAdd
+  fi
   take "printers-$1-off"
   device_reply systemctl 0 "" is-active --quiet cups.service
   expect "the printing service runs again" world=set cups_world '{"down": false}'
+  printers_call "the service reads again" ok call retry ""
+  expect_poll "the list returns" '"read"' printers_cups
+  printers_fault_shot "$1" no-answer no-answer "The printing service did not answer. Try again, or restart the computer if this stays."
+  printers_fault_shot "$1" unreadable unreadable "The printing service answered, but VGS could not read its list. Try again."
+  printers_fault_shot "$1" timeout no-answer "The printing service did not answer. Try again, or restart the computer if this stays."
+  expect "the list answers again" world=set cups_world '{"listFault": ""}'
+  printers_call "Try again reads the restored list" ok call retry ""
+  expect_poll "the restored list is readable" '"read"' printers_cups
   expect "the System window hides after the Printers shots" ok ipc shell hide window vgs.system
   expect_poll "the System window is gone after the Printers shots" hidden system_shown
   expect "disabling vgs.printers after its shots is allowed" ok ipc shell setPluginEnabled vgs.printers false
@@ -138,6 +247,10 @@ scene_printers() { # MODE
   expect "the not-installed Printers section summons" ok ipc shell summon window vgs.system '{"pane":"vgs.printers"}'
   expect_poll "the not-installed Printers section reads printing not installed" '"missing"' printers_cups
   park_pointer
+  if [[ $printers_fault_view == true ]]; then
+    expect_poll "the notice offers to install printing" '["Install printing"]' printers_notice links
+    expect_poll "Add needs printing" false ipc smoke readInstance window vgs.printers canAdd
+  fi
   take "printers-$1-uninstalled"
   expect "the System window hides after the not-installed shot" ok ipc shell hide window vgs.system
   expect_poll "the System window is gone after the not-installed shot" hidden system_shown
@@ -145,4 +258,12 @@ scene_printers() { # MODE
   rm -rf -- "${printers_copy:?}"
   rescan "a scan drops the not-installed Printers copy"
   expect "the printers world is empty again" world=set cups_world "$printers_none"
+  printers_extra_shot "$1" missing-helper org.opensuse.CupsPkHelper.Mechanism
+  printers_extra_shot "$1" missing-python python3
+  printers_extra_shot "$1" missing-monitor dbus-monitor
+  expect "the CUPS library is unavailable" world=set cups_world '{"missingLibrary": true}'
+  printers_extra_shot "$1" missing-library ""
+  expect "the CUPS library returns and the next subscription fails" world=set cups_world "{\"missingLibrary\": false, \"watchFailed\": true, \"printers\": [$printers_lab]}"
+  printers_extra_shot "$1" watch-failed ""
+  expect "the printers world is reset after the last shot" world=set cups_world "$printers_none"
 }

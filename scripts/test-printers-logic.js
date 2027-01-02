@@ -221,6 +221,65 @@ function suite(logic) {
             [shown, needed, button], name);
     }
 
+    // A refusal before the first table and a damaged reply require
+    // different guidance. Neither can stand for an empty printer list.
+    const refused = logic.listReading(1, "", 'ipptool: Unable to connect to "localhost" on port 631 - Connection refused');
+    const damaged = logic.listReading(0, HEADS[0] + "\n");
+    const printingRow = state => pluginLogic.statusRows(judged.manifest, { printing: logic.printingView(down, false, state) }).find(row => row.key === "printing");
+    for (const [name, reading, cups, helper, state, text, action, canAdd, empty] of [
+        ["no printing", unread, "missing", "present", "absent", "Printing is not installed.", "Install printing", false, false],
+        ["scheduler stopped", down, "down", "present", "needed", "The printing service is stopped.", "Turn on printing", false, false],
+        ["masked", down, "down", "present", "denied", "An administrator turned printing off on this computer.", "", false, false],
+        ["no answer", refused, "failed", "present", "ready", "The printing service did not answer. Try again, or restart the computer if this stays.", "", true, false],
+        ["bad answer", damaged, "failed", "present", "ready", "The printing service answered, but VGS could not read its list. Try again.", "", true, false],
+        ["a silent scheduler", logic.schedulerReading("", 137), "failed", "present", "unknown", "The printing service did not answer. Try again, or restart the computer if this stays.", "", false, false],
+        ["a silent list", logic.listReading(137, ""), "failed", "present", "ready", "The printing service did not answer. Try again, or restart the computer if this stays.", "", true, false],
+        ["unknown scheduler", logic.schedulerReading(""), "failed", "present", "unknown", "VGS could not check if the printing service is running.", "", false, false],
+        ["could not start the reader", logic.listReading(-1, ""), "failed", "present", "ready", "VGS could not start the program that reads the printer list.", "", true, false],
+        ["empty list", read(0), "read", "present", "ready", "", "", true, true],
+        ["listed", read(1), "read", "present", "ready", "", "", true, false],
+        ["missing helper", read(0), "read", "missing", "ready", "", "", false, false],
+        ["missing helper and a bad answer", damaged, "failed", "missing", "ready", "The printing service answered, but VGS could not read its list. Try again.", "", false, false]
+    ]) {
+        const view = { cups, fault: logic.listFault(reading), helper, printers: reading.printers || [], watch: "ready" };
+        const page = logic.pageState(view, printingRow(state), helper === "missing" ? [logic.HELPER] : []);
+        assert.deepEqual([page.canAdd, page.empty, page.helper !== null], [canAdd, empty, helper === "missing"], name);
+        assert.equal(page.notice === null, text === "", name);
+        if (page.notice === null) continue;
+        assert.ok(page.notice.text.startsWith(text), name);
+        assert.equal(page.notice.action, action, name);
+        assert.equal(page.notice.retry, cups !== "missing", name);
+        if (cups === "missing") assert.deepEqual(plain(page.notice.tools), plain(logic.CUPS_COMMANDS));
+    }
+    const missingLibrary = logic.watchEnd("printers-watch: refused: subscribe=failed\nprinters-subscription: missing=libcups.so.2\n");
+    for (const [watch, missing, action, text] of [
+        ["off", ["dbus-monitor"], "Install dbus-monitor", "The program dbus-monitor is missing. Try again reads it anew."],
+        [missingLibrary, [], "", "Printing is damaged on this computer. A part of CUPS, libcups.so.2, is missing. Install CUPS again."],
+        [logic.watchEnd("printers-watch: refused: subscribe=failed"), [], "", "This list does not update by itself at the moment. Try again to see changes."]
+    ]) {
+        const page = logic.pageState({ cups: "read", printers: [], helper: "present", watch }, printingRow("ready"), missing);
+        assert.ok(page.canAdd && page.empty && page.notice.text.includes(text), text);
+        assert.equal(page.notice.action, action, text);
+        assert.deepEqual(plain(page.notice.tools).sort(), missing.slice().sort(), text);
+        assert.equal(page.notice.retry, true, text);
+    }
+
+    for (const [missing, action] of [
+        [["python3"], "Install Python"],
+        [[logic.HELPER], "Install the printer helper"],
+        [["python3", logic.HELPER], "Install Python and the printer helper"]
+    ]) {
+        for (const cups of ["read", "failed"]) {
+            const page = logic.pageState({ cups, fault: "unreadable", printers: [], watch: "off" }, printingRow("ready"), missing);
+            assert.equal(page.canAdd, false, action);
+            assert.equal(page.empty, false, action);
+            assert.equal(page.helper.action, action);
+            assert.deepEqual(plain(page.helper.tools), missing);
+            assert.ok(page.helper.text.includes("add or change printers"));
+            assert.equal(page.helper.text.includes("update the list automatically"), missing.includes("python3"));
+        }
+    }
+
     // The rows and the words.
     const printers = logic.listReading(0, busy).printers;
     const service = { cups: "read", printers, unreached: ["ipp://[2001:db8::7]:631/ipp/print"], asking: false, watch: "ready", op: logic.opIdle(),
@@ -419,6 +478,18 @@ function address(logic, scratch) {
     const fixture = path.join(repo, "scripts/smoke/fixtures/devices/cups.py");
     const bad = "ipp://%2Frun%2Fcups%2Fcups.sock/";
     const fake = args => spawnSync("python3", ["-I", fixture, "ipptool", scratch, JSON.stringify(args)], { encoding: "utf8" });
+    const world = path.join(scratch, "cups.json");
+    for (const [listFault, code, fault] of [["no-answer", 1, "no-answer"], ["unreadable", 0, "unreadable"], ["timeout", 137, "no-answer"]]) {
+        fs.writeFileSync(world, JSON.stringify({ listFault }));
+        const run = fake(argv.slice(1));
+        assert.equal(run.status, code, listFault);
+        assert.equal(logic.listFault(logic.listReading(run.status, run.stdout, run.stderr)), fault, listFault);
+    }
+    fs.writeFileSync(world, JSON.stringify({ watchFailed: true }));
+    const watch = spawnSync("python3", ["-I", fixture, "subscription", scratch, logic.CUPS_SOCKET, "10", "create", "0", "600"], { encoding: "utf8", timeout: 4000 });
+    assert.equal(watch.status, 1);
+    assert.equal(logic.watchEnd(watch.stderr), "ended");
+    fs.writeFileSync(world, "{}");
     const refused = fake(["-c", bad, test]);
     assert.equal(refused.status, 1);
     assert.equal(refused.stderr.trim(), 'ipptool: Bad URI "' + bad + '".');
@@ -436,7 +507,7 @@ function address(logic, scratch) {
         "--setenv", "CUPS_SERVER", logic.CUPS_SOCKET, "--ro-bind", "/usr", "/usr",
         "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64", "--symlink", "usr/bin", "/bin",
         "--dev", "/dev", "--dir", "/etc", "--dir", "/run", "--ro-bind", test, test,
-        "python3", "-I", "-c", LIST_SERVER, JSON.stringify(logic.SCHEDULER_ARGV), ...argv
+        "python3", "-I", "-c", LIST_SERVER, JSON.stringify(logic.timedArgv(logic.IPP_TIMEOUT_S, logic.SCHEDULER_ARGV)), ...logic.timedArgv(logic.IPP_TIMEOUT_S, argv)
     ], { encoding: "utf8", timeout: 15000 });
     assert.equal(run.status, 0, run.stderr);
     const result = logic.listReading(run.status, run.stdout);
@@ -476,6 +547,10 @@ changes(scratch).then(() => {
         ["an added printer is offered again", "return endpoint(uri) === endpoint(p.uri);", "return false;"],
         ["an empty search reads as a failed one", "state: code === 2 && printers.length === 0", "state: code !== 0 && printers.length === 0"],
         ["the first check counts as a problem", "case \"\": return { tone: \"info\", text: \"Checking printing\", pending: true };", "case \"\": return { tone: \"info\", text: \"Checking printing\" };"],
+        ["a damaged list hides Add printer", 'view.cups === "failed" && view.fault !== "scheduler" && view.fault !== "scheduler-timeout"', 'false'],
+        ["a failed list shows the empty state", 'empty: read && !helper && view.printers.length === 0', 'empty: view.printers.length === 0'],
+        ["a missing helper still permits Add printer", 'canAdd: available && !helper', 'canAdd: available'],
+        ["no answer counts as a damaged reply", 'return failed("no-answer");', 'return failed("cut");'],
         ["a failed list counts as a problem", "if (reading.running === true) return", "if (false) return"],
         ["a printer that refuses jobs reads Ready", "p.state === \"stopped\" || !p.accepting", "p.state === \"stopped\""],
         ["a printer that does not answer reads Ready", "unreached.indexOf(p.uri) !== -1 || ", ""],

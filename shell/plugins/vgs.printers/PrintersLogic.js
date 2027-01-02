@@ -11,6 +11,7 @@ var HELPER = "org.opensuse.CupsPkHelper.Mechanism";
 // The requirements CUPS brings: without one of them VGS reads or finds no
 // printer.
 var CUPS_COMMANDS = ["lpstat", "ipptool", "ippfind"];
+var WATCH_COMMANDS = ["python3", "dbus-monitor"];
 // cupsd's local domain socket, CUPS's own default server: every read asks
 // this computer's service, whatever server the user's environment names.
 var CUPS_SOCKET = "/run/cups/cups.sock";
@@ -141,7 +142,8 @@ var PRINTER_STATES = { "idle": "idle", "processing": "printing", "stopped": "sto
 
 // What the first line of `lpstat -r -d` says: { state: "running" }, { state: "down" }, or a
 // failed reading for any other line.
-function schedulerReading(stdout) {
+function schedulerReading(stdout, code) {
+    if (code === 137) return { state: "failed", running: false, reason: "no-answer" };
     var line = String(stdout).split("\n")[0];
     return line === "scheduler is running" ? { state: "running" } : line === "scheduler is not running" ? { state: "down" }
         : { state: "failed", running: false, reason: "scheduler-line" };
@@ -155,8 +157,11 @@ function schedulerReading(stdout) {
 //                                 under, a job { id, title, owner, held, kb }
 //   { state: "failed", running: true, reason }   an exit or a row VGS does
 //                                 not know from a service that runs
-function listReading(code, stdout) {
+function listReading(code, stdout, stderr) {
     function failed(reason) { return { state: "failed", running: true, reason: reason }; }
+    // ipptool reports a refused connection on stderr before it has any
+    // tables. A truncated or malformed table is an answer we cannot read.
+    if (code === 137 || (code === 1 && stdout === "" && /^ipptool: Unable to connect to /.test(stderr))) return failed("no-answer");
     if (code !== 0) return failed("exit=" + code);
     var tables = csvTables(String(stdout), LIST_TABLES);
     if (tables === null) return failed("cut");
@@ -224,7 +229,12 @@ function words(value) {
 // to connect for 30 seconds and then waits for an answer with no limit
 // (ipptool.c, do_tests), and its TERM handler only sets a flag that neither
 // wait reads. So timeout ends it with KILL.
-function onlineArgv(uri, test) { return ["timeout", "--foreground", "-s", "KILL", String(ONLINE_TIMEOUT_S), "ipptool", "-t", uri, test]; }
+// A disconnected scheduler can also leave ipptool retrying indefinitely,
+// even with -T (VGS-3019, private loopback closed before its first reply).
+function timedArgv(seconds, argv) {
+    return ["timeout", "--foreground", "-s", "KILL", String(seconds)].concat(argv);
+}
+function onlineArgv(uri, test) { return timedArgv(ONLINE_TIMEOUT_S, ["ipptool", "-t", uri, test]); }
 // Whether that printed an answer, a refusal included.
 function answered(stdout) { return /^ +(printer-state \([^)]*\) = |status-code = client-error-)/m.test(stdout); }
 // The addresses of PRINTERS that take the question, each once.
@@ -382,7 +392,7 @@ function within(list, bytes) {
 function printersView(m) {
     var open = m.printers.find(function (p) { return p.name === m.settings.name; });
     return {
-        cups: m.cups, helper: m.helper, watch: m.watch, op: m.op, asking: m.asking, settings: m.settings,
+        cups: m.cups, fault: m.fault || "", helper: m.helper, watch: m.watch, op: m.op, asking: m.asking, settings: m.settings,
         printers: within(m.printers.map(function (p) {
             var state = printerState(p, m.unreached);
             return { name: p.name, title: p.title, state: state.text, tone: state.tone, resume: state.resume, isDefault: p.isDefault, waiting: p.jobs.length };
@@ -412,12 +422,83 @@ function printingView(reading, cupsMissing, step) {
     switch (step) {
     case "": return { tone: "info", text: "Checking printing", pending: true };
     case "needed":
-    case "nixos": return { tone: "warning", text: "Printing is off.", action: true };
+    case "nixos": return { tone: "warning", text: "The printing service is stopped.", action: true };
     case "denied": return { tone: "warning", text: "Turned off", available: false,
-        hint: "An administrator turned printing off on this computer. It stays off until they turn it back on." };
-    case "absent": return { tone: "warning", text: "Printing is off.", available: false, hint: "VGS found no printing service on this computer." };
+        hint: "An administrator turned printing off on this computer. Ask them to turn it back on." };
+    case "absent": return { tone: "warning", text: "VGS found no printing service on this computer.", available: false, hint: "Install CUPS to use printers." };
     }
-    return { tone: "warning", text: reading.state === "down" ? "Printing is off." : "VGS could not check printing.", available: false, hint: "Turn Printers off and on to check again." };
+    return { tone: "warning", text: reading.state === "down" ? "The printing service is stopped." : "VGS could not check printing.", available: false, hint: "Turn Printers off and on to check again." };
+}
+
+// Only the scheduler can tell us it is stopped. A failed list after a
+// positive scheduler check leaves discovery and the printer helper usable.
+function listFault(reading) {
+    if (reading.state !== "failed") return "";
+    if (!reading.running) return reading.reason === "no-answer" ? "scheduler-timeout" : "scheduler";
+    if (reading.reason === "no-answer") return "no-answer";
+    if (reading.reason === "exit=-1") return "start";
+    return "unreadable";
+}
+
+function changeTools(missing) {
+    return ["python3", HELPER].filter(function (command) { return missing.indexOf(command) !== -1; });
+}
+
+function watchTools(missing) {
+    return WATCH_COMMANDS.filter(function (command) { return missing.indexOf(command) !== -1; });
+}
+
+function watchEnd(stderr) {
+    return /^printers-subscription: missing=libcups\.so\.2$/m.test(stderr) ? "missing-library" : "ended";
+}
+
+// The pane uses the same install and start actions as the Printing step.
+// A failed list must never draw the empty state or hide a working Add.
+function pageState(view, step, missing) {
+    var read = view.cups === "read";
+    var available = read || (view.cups === "failed" && view.fault !== "scheduler" && view.fault !== "scheduler-timeout");
+    var tools = changeTools(missing);
+    var helper = null;
+    if (available && tools.length) {
+        var needed = tools.length === 2 ? "Python and the printer helper" : tools[0] === "python3" ? "Python" : "the printer helper";
+        var reason = tools.length === 2 ? "Python and the printer helper are missing." : needed === "Python" ? "Python is missing." : "The printer helper is missing.";
+        var effect = tools.indexOf("python3") === -1 ? "To add or change printers, VGS needs the printer helper." : "VGS cannot add or change printers or update the list automatically.";
+        helper = { label: needed === "the printer helper" ? "Printer helper" : needed, text: reason + " " + effect, action: "Install " + needed, tools: tools };
+    }
+    var notice = null;
+    function message(tone, text, action, tools) {
+        return { tone: tone, title: "", text: text, action: action || "", tools: tools || [], retry: !action };
+    }
+    if (view.cups === "missing") {
+        notice = message("warning", "Printing is not installed.", "Install printing", CUPS_COMMANDS);
+    } else if (view.cups === "down") {
+        var action = step && step.action.offered ? step.action.label : "";
+        notice = message("warning", "The printing service is stopped.", action);
+        notice.retry = true;
+        if (step && step.value && step.value.available === false) {
+            notice.title = step.value.text;
+            notice.text = step.hint;
+        }
+    } else if (view.cups === "failed") {
+        var faults = {
+            scheduler: "VGS could not check if the printing service is running. Check the service on this computer.",
+            "scheduler-timeout": "The printing service did not answer. Try again, or restart the computer if this stays.",
+            "no-answer": "The printing service did not answer. Try again, or restart the computer if this stays.",
+            start: "VGS could not start the program that reads the printer list. Reinstall CUPS.",
+            unreadable: "The printing service answered, but VGS could not read its list. Try again."
+        };
+        notice = message("danger", faults[view.fault]);
+    } else if (read) {
+        if (missing.indexOf("dbus-monitor") !== -1) {
+            notice = message("warning", "The list does not change by itself. The program dbus-monitor is missing. Try again reads it anew.", "Install dbus-monitor", ["dbus-monitor"]);
+            notice.retry = true;
+        } else if (view.watch === "missing-library") {
+            notice = message("warning", "Printing is damaged on this computer. A part of CUPS, libcups.so.2, is missing. Install CUPS again.");
+        } else if (view.watch === "ended") {
+            notice = message("info", "This list does not update by itself at the moment. Try again to see changes.");
+        }
+    }
+    return { notice: notice, helper: helper, canAdd: available && !helper, empty: read && !helper && view.printers.length === 0 };
 }
 
 // What the printer P does now: { text, tone, resume }, `tone` "" where all

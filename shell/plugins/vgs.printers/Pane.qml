@@ -39,7 +39,7 @@ FocusScope {
     readonly property var rows: view === null ? [] : Logic.printerRows(view.printers)
     readonly property var op: view === null ? Logic.opIdle() : view.op
     readonly property string busyReason: op.phase === "running" ? "Another printer change is still running." : ""
-    readonly property bool helperMissing: view !== null && view.helper === "missing"
+    readonly property var helper: page === null ? null : page.helper
 
     // The view over the list: "" for none, "add", or "printer" for the page
     // of the printer `pageRow` holds, its last row of the list.
@@ -50,24 +50,14 @@ FocusScope {
     readonly property var removingRow: rows.find(row => row.key === removing) || null
     readonly property string problem: op.phase === "failed" ? Logic.problemText(op.problem) : ""
 
-    // The notice over the views, null for none: `action` its first link. For
-    // printing not installed or off it is the required step's own row, the
-    // `printing` entry: its text, its reason where it offers no action, and
-    // its action, the plugin's offer of CUPS's commands or the core's.
-    readonly property var notice: {
-        if (cups === "missing" || cups === "down") {
-            const row = shell.status.rows.find(r => r.key === "printing");
-            const reason = row.value.available === false ? row.hint : "";
-            return { tone: "warning", title: reason === "" ? "" : row.value.text, text: reason === "" ? row.value.text : reason,
-                action: cups === "missing" ? "Install printing" : row.action.offered ? row.action.label : "", retry: cups === "down" };
-        }
-        if (cups === "failed") return { tone: "danger", title: "", text: "VGS could not read the printers.", action: "", retry: true };
-        if (cups === "read" && view.watch === "ended") return { tone: "info", title: "", text: "This list does not update by itself at the moment.", action: "", retry: true };
-        return null;
-    }
+    // A failed list can leave Add printer available. Keep its action
+    // separate from the empty state, which needs a successful reading.
+    readonly property var page: view === null ? null : Logic.pageState(view, shell.status.rows.find(r => r.key === "printing"), shell.requirements.missing)
+    readonly property var notice: page === null ? null : page.notice
+    readonly property bool canAdd: page !== null && page.canAdd
     // As in VPN, the empty state's action is its first Tab stop.
-    readonly property Item addTarget: empty.visible ? empty.nextItemInFocusChain(true) : addButton
-    readonly property Item initialFocus: place === "" && cups === "read" ? (rows.length > 0 ? printerList : addTarget) : root
+    readonly property Item addTarget: !canAdd ? root : empty.visible ? empty.nextItemInFocusChain(true) : addButton
+    readonly property Item initialFocus: place !== "" ? root : rows.length > 0 ? printerList : addTarget
 
     implicitWidth: Theme.size.window.width
     implicitHeight: content.implicitHeight
@@ -121,7 +111,11 @@ FocusScope {
         }
     }
 
+    onCupsChanged: if (cups !== "read" && place === "printer") place = ""
+    onCanAddChanged: if (!canAdd && place === "add") place = ""
+
     function openAdd() {
+        if (!canAdd) return;
         find();
         place = "add";
         Qt.callLater(() => { if (addView.item !== null) addView.item.takeFocus(); });
@@ -155,9 +149,10 @@ FocusScope {
     }
     // A change: `offered` when the press offered the printer helper's
     // install instead.
-    function change(name, arg) { return helperMissing ? offerHelper() : call(name, arg); }
+    function change(name, arg) { return helper !== null ? offerHelper() : call(name, arg); }
     function offerHelper() {
-        const reply = shell.requirements.offer([Logic.HELPER]);
+        if (helper === null) return;
+        const reply = shell.requirements.offer(helper.tools);
         if (reply !== "ok" && reply !== "satisfied") console.warn("printers: requirements " + reply);
         return "offered";
     }
@@ -172,17 +167,18 @@ FocusScope {
     function choose(name, entry) {
         if (entry !== "remove") return change(entry, name);
         if (busyReason !== "") return "busy";
-        if (helperMissing) return offerHelper();
+        if (helper !== null) return offerHelper();
         removing = name;
         return "ok";
     }
     function runNotice(index) {
+        if (notice === null) return;
         if (notice.action === "" || index > 0) {
             call("retry", "");
             return;
         }
-        const reply = cups === "missing" ? shell.requirements.offer(Logic.CUPS_COMMANDS) : shell.status.act("printing");
-        if (reply !== "ok") console.warn("printers: printing step " + reply);
+        const reply = notice.tools.length ? shell.requirements.offer(notice.tools) : shell.status.act("printing");
+        if (reply !== "ok" && reply !== "satisfied") console.warn("printers: printing step " + reply);
     }
 
     ModalDialog {
@@ -232,11 +228,12 @@ FocusScope {
         FormRow {
             objectName: "printers-helper"
             width: parent.width
-            visible: root.cups === "read" && root.helperMissing
-            label: "Printer helper"
-            info: "To add or change printers, VGS needs the printer helper."
+            visible: root.helper !== null
+            label: root.helper === null ? "" : root.helper.label
+            warning: root.helper === null ? "" : root.helper.text
             RowAction {
-                text: "Install"
+                objectName: "printers-helper-install"
+                text: root.helper === null ? "" : root.helper.action
                 onClicked: root.offerHelper()
             }
         }
@@ -244,17 +241,17 @@ FocusScope {
         Column {
             id: listView
             width: parent.width
-            visible: root.cups === "read" && root.place === ""
+            visible: (root.cups === "read" || root.canAdd) && root.place === ""
             spacing: Theme.stack.group
 
             EmptyState {
                 id: empty
                 objectName: "printers-empty"
                 width: parent.width
-                visible: root.rows.length === 0
+                visible: root.page !== null && root.page.empty
                 iconName: "printer"
                 text: "No printers added"
-                actionText: "Add printer"
+                actionText: root.canAdd ? "Add printer" : ""
                 onActivated: root.openAdd()
             }
             DeviceList {
@@ -273,7 +270,7 @@ FocusScope {
             Button {
                 id: addButton
                 objectName: "printers-add"
-                visible: root.rows.length > 0
+                visible: root.canAdd && !empty.visible
                 text: "Add printer"
                 variant: "secondary"
                 iconName: "plus"
@@ -283,7 +280,7 @@ FocusScope {
         Loader {
             id: addView
             width: parent.width
-            active: root.cups === "read" && root.place === "add"
+            active: root.canAdd && root.place === "add"
             visible: active
             sourceComponent: AddPrinter {
                 found: root.view.found

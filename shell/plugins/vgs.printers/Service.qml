@@ -68,7 +68,7 @@ Item {
 
     readonly property var missing: shell === null ? [] : shell.requirements.missing
     readonly property bool cupsMissing: Logic.CUPS_COMMANDS.some(command => missing.indexOf(command) !== -1)
-    readonly property bool watchMissing: missing.indexOf("dbus-monitor") !== -1 || missing.indexOf("python3") !== -1
+    readonly property bool watchMissing: Logic.watchTools(missing).length !== 0
     readonly property bool helperMissing: missing.indexOf(Logic.HELPER) !== -1
     readonly property int scans: shell === null ? 0 : shell.requirements.revision
     readonly property string step: {
@@ -80,7 +80,8 @@ Item {
     // The last read: { state: "unread" }, or one of PrintersLogic's.
     property var reading: ({ state: "unread" })
     // The watcher: off, starting, ready, stopping once the last view
-    // closed, or ended once it exited on its own.
+    // closed, or ended once it exited on its own. The missing CUPS library
+    // has its own remedy.
     property string watch: "off"
     property var op: Logic.opIdle()
     // The last search: { state: idle|finding|found|failed, printers }.
@@ -99,6 +100,7 @@ Item {
     readonly property var printing: Logic.printingView(reading, cupsMissing, step)
     readonly property var view: Logic.printersView({
         cups: cupsMissing ? "missing" : reading.state,
+        fault: Logic.listFault(reading),
         printers: printers,
         unreached: unreached,
         asking: asker.running,
@@ -128,7 +130,7 @@ Item {
     onPrintingChanged: publish()
     onShownChanged: {
         if (shown) {
-            if (watch === "ended") watch = "off";
+            if (watch === "ended" || watch === "missing-library") watch = "off";
             forgetProblem();
             askDue = true;
             checkStep();
@@ -140,7 +142,7 @@ Item {
         }
     }
     onViewedChanged: if (viewed) read()
-    onScansChanged: if ((shown || viewed) && reading.state !== "read") read()
+    onScansChanged: if ((shown || viewed) && (reading.state !== "read" || (shown && watch === "off" && !watchMissing))) read()
     // A step that changed is newer than the last read: one that disagrees
     // is read again, and one nobody looks at is dropped.
     onStepChanged: {
@@ -170,7 +172,7 @@ Item {
             scheduler.again = true;
             return;
         }
-        scheduler.begin(Logic.SCHEDULER_ARGV);
+        scheduler.begin(Logic.timedArgv(Logic.IPP_TIMEOUT_S, Logic.SCHEDULER_ARGV));
     }
 
     function readEnded(next) {
@@ -302,6 +304,7 @@ Item {
     function begin(kind, target, args) {
         if (op.phase === "running") return "busy";
         if (helperMissing) return "refused: helper=missing";
+        if (missing.indexOf("python3") !== -1) return "refused: python3=missing";
         op = Logic.opBegin(kind, target);
         changer.begin([file("bin/printers-change"), "--tree", Quickshell.shellDir + "/..", kind].concat(args));
         return "ok";
@@ -322,7 +325,7 @@ Item {
         id: child
         property int code: -1
         property bool again: false
-        signal ended(int code, string output)
+        signal ended(int code, string output, string error)
         function begin(argv) {
             code = -1;
             command = argv;
@@ -335,22 +338,22 @@ Item {
         onExited: (code, status) => { child.code = code; }
         onRunningChanged: {
             if (running || root.closing) return;
-            if (child.code !== -1 && errors.text.trim() !== "") console.warn("printers: " + command[0].replace(/^.*\//, "") + " exit=" + child.code + " " + errors.text.trim().split("\n")[0]);
-            ended(child.code, child.code === -1 ? "" : output.text);
+            if (child.code !== -1 && errors.text.trim() !== "") console.warn("printers: " + (command[0] === "timeout" ? command[5] : command[0]).replace(/^.*\//, "") + " exit=" + child.code + " " + errors.text.trim().split("\n")[0]);
+            ended(child.code, child.code === -1 ? "" : output.text, child.code === -1 ? "" : errors.text);
         }
     }
 
     Command {
         id: scheduler
         onEnded: (code, output) => {
-            const answer = Logic.schedulerReading(output);
-            if (answer.state === "running") lister.begin(Logic.ippArgv("-c", root.file("ipp/list.test"), {}));
+            const answer = Logic.schedulerReading(output, code);
+            if (answer.state === "running") lister.begin(Logic.timedArgv(Logic.IPP_TIMEOUT_S, Logic.ippArgv("-c", root.file("ipp/list.test"), {})));
             else root.readEnded(answer);
         }
     }
     Command {
         id: lister
-        onEnded: (code, output) => root.readEnded(Logic.listReading(code, output))
+        onEnded: (code, output, error) => root.readEnded(Logic.listReading(code, output, error))
     }
     Command {
         id: settler
@@ -432,7 +435,7 @@ Item {
             }
             const code = watcher.completion === null ? "not-started" : watcher.completion.code;
             console.warn("printers: watcher ended exit=" + code + " " + watchErrors.text.trim().split("\n")[0]);
-            root.watch = "ended";
+            root.watch = Logic.watchEnd(watcher.completion === null ? "" : watchErrors.text);
             root.read();
         }
     }

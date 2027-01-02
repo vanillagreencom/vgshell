@@ -39,6 +39,9 @@ printer and no subscription on a network where nothing announces itself:
                               prompt, and changes nothing
    "quiet": false,            the helper changes the world and sends no
                               signal
+   "listFault": "",           no-answer, unreadable or timeout on list.test only
+   "watchFailed": false,      CUPS refuses a new subscription
+   "missingLibrary": false,   the subscription helper cannot load libcups
    "subscriptions": {"next": 1, "live": [], "cancelled": [],
                      "owners": {"<id>": "<user>"}}}
 
@@ -53,10 +56,9 @@ name, which ipptool reports as a failure and prints whole. ipp/online.test
 goes to a printer, which answers unless it is unreachable. As in ipptool
 2.4.21, a socket path in the URI host is a bad address.
 
-The printers-subscription stand-in gives a subscription's id from "next", a renewal of a live id, and a cancel that
-moves a live id to "cancelled"; any other id fails. A subscription's owner
-is the caller, and a renewal or cancel passes only for
-its owner over the domain socket, where cupsd authenticates the peer by
+The printers-subscription stand-in gives an id from "next", renews a live
+id and moves a cancelled id to "cancelled". A renewal or cancel passes only
+for its owner over the domain socket, where cupsd authenticates the peer by
 PeerCred: the stock policy's `Require user @OWNER @SYSTEM`. With "down" a
 request to the scheduler fails as a refused connection.
 
@@ -183,6 +185,18 @@ def ipptool(state, argv):
         print('ipptool: Unable to connect to "localhost" on port 631 - Connection refused', file=sys.stderr)
         sys.exit(1)
     if test == "list.test":
+        fault = doc.get("listFault", "")
+        if fault == "no-answer":
+            sys.exit('ipptool: Unable to connect to "localhost" on port 631 - Connection refused')
+        if fault == "unreadable":
+            print("broken table")
+            return
+        if fault == "timeout":
+            # The list runs under the real timeout command. Simulate its exit
+            # status without delaying a capture or leaving a process alive.
+            sys.exit(137)
+        if fault:
+            sys.exit("unknown list fault")
         list_tables(doc)
         return
     print(f'"{test}":')
@@ -198,6 +212,10 @@ def subscription(state, argv):
     append(os.path.join(state, "calls", "printers-subscription.calls"), argv)
     socket, seconds, action, identifier, lease = argv
     doc = load(state)
+    if doc.get("watchFailed") and action == "create":
+        sys.exit("subscription refused")
+    if doc.get("missingLibrary"):
+        sys.exit("printers-subscription: missing=libcups.so.2")
     if doc["down"] or socket != "/run/cups/cups.sock" or int(seconds) <= 0 or int(lease) <= 0:
         sys.exit("connect failed")
     subs = doc["subscriptions"]
