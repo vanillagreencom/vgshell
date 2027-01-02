@@ -323,12 +323,15 @@ bt_search_case() {
   expect "the mock refuses filters" refuse bluez discovery refuse
   expect "the flyout opens over a refusal" ok ipc shell summon panel vgs.bluetooth '{}'
   expect_poll "the page reports the failed search" true ipc smoke readDescendant panel vgs.bluetooth DeviceSections searchFailed
+  expect_poll "the search explains its failure and retry" '"The search for nearby devices stopped. VGS could not tell why. Close the Bluetooth panel and section, then reopen either one."' \
+    ipc smoke readMatchingDescendant panel vgs.bluetooth DisplayedText objectName bluetooth-search-note text
   expect "the refusal starts no unfiltered search" idle bluez search
   expect "the failed search closes" ok ipc shell hide panel vgs.bluetooth
   expect_poll "the failed search released its lease" '[]' bt_leases
   expect "the mock accepts filters again" confirm bluez discovery confirm
   expect "the flyout opens for inquiry" ok ipc shell summon panel vgs.bluetooth '{}'
   expect_poll "one client asks for classic first" bredr bluez search
+  expect_poll "the reopened search clears the failure" false ipc smoke readDescendant panel vgs.bluetooth DeviceSections searchFailed
   expect_poll "the mock answers the classic inquiry" present bt_device_gone C4:A9:B8:CB:8E:85
   expect "the bus supplies all four advertised identities" \
     '[["5A:FA:4C:F6:61:5E", "random", 0, [], [2], false], ["7F:5D:ED:D6:2C:A0", "random", 0, ["0000fe2c-0000-1000-8000-00805f9b34fb"], [2], false], ["C4:A9:B8:CB:8E:85", "public", 2360324, [], [], true], ["C5:A9:B8:CB:8E:86", "random", 0, ["0000fddf-0000-1000-8000-00805f9b34fb"], [2], false]]' bt_jbl_facts
@@ -655,6 +658,7 @@ bt_focus() { ipc smoke focused window "${1:-vgs.bluetooth}" | py_reply 'import j
 bt_agent_stdin() { device_calls bluetoothctl | py_reply 'import json,sys; print(json.dumps([c["stdin"] if "stdin" in c else "EOF" for c in json.load(sys.stdin)[int(sys.argv[1]):] if isinstance(c, dict) and ("stdin" in c or "eof" in c)]))' "$1"; }
 bt_waited() { device_calls bluetoothctl | py_reply 'import json,sys; print(any(isinstance(c, dict) and c.get("waited") == sys.argv[1] for c in json.load(sys.stdin)))' "$1"; }
 bt_agent_holders() { ipc shell lent | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["holders"].get("bluetoothAgent")))'; }
+bt_agent_state() { ipc shell lent | py_reply 'import json,sys; print(json.load(sys.stdin)["bluetoothAgent"]["state"])'; }
 # Whether the count CMD prints has risen above BEFORE.
 bt_rose() { local before="$1" now; shift; now="$("$@")" || return; [[ $now -gt $before ]] && echo rose || echo "still $now"; }
 # `kept` when the pairing dialog's field reads TEXT for 5 reads 0.2 s
@@ -1165,6 +1169,18 @@ bt_main() {
     expect "a nearby ${dev#* } joins the mock" "$(bt_path "${dev%% *}")" bluez add-device "${dev%% *}" "${dev#* }" held
   done
   expect "enabling the System window is allowed" ok ipc shell setPluginEnabled vgs.system true
+
+  # A registration failure leaves the device unpaired. The next press
+  # starts a fresh lease and can accept the ordinary confirmation below.
+  expected_errors+=('bluetoothAgent: refused: agent=busy reason=register-failed error=none' 'bluetooth: pair reason=agent-register')
+  device_transcript '[{"out":"Failed to register agent object\n"}]'
+  expect "the keyboard pairing opens with a refused lease" ok ipc shell summon window vgs.system "{\"pane\":\"vgs.bluetooth\",\"pair\":\"$bt_keyboard\"}"
+  expect_poll "the failed registration explains the next step" '"VGS could not register for pairing. Try again."' bt_line
+  expect "no question comes from the refused lease" '""' bt_prompt kind
+  expect "the refused lease never reaches Pair" 0 bt_calls Pair "$(bt_path "$bt_keyboard")"
+  expect_poll "the agent has released the failed lease" off bt_agent_state
+  expect "the failed pairing section closes" ok ipc shell hide window vgs.system
+  expect_poll "the section closes before retry" closed bt_window_closed
 
   # A confirm prompt, answered yes with Return.
   bt_transcript "$bt_confirm_prompt" "{\"in\": \"yes\"}, {\"pair\": \"$bt_keyboard\"}, {\"out\": \"yes\\n\"}"

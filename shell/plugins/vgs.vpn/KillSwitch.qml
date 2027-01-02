@@ -5,8 +5,9 @@ import "VpnLogic.js" as Logic
 
 // The kill switch (D129), in the flyout and in System Settings: block traffic
 // and, while it is on, Local network under
-// it, which the service writes into the state file as kill-switch=block,
-// block-lan or off over IPC. Until the `vpn-kill-switch` system step is
+// it, which the service writes as kill-switch=block or block-lan over IPC.
+// The off press uses the same attended release as the recovery button.
+// Until the `vpn-kill-switch` system step is
 // set up, Set up stands in the switch's place and runs the step through
 // the `killSwitch` status action. The line under the switch says what the
 // root half reads (VpnLogic.killSwitchView), in the danger colour when it
@@ -20,6 +21,7 @@ Section {
     property var profiles: ({})
     readonly property var view: Logic.killSwitchView(shell === null ? null : shell.status.values.killSwitchState, profiles)
     signal replied(string reply, string refusal)
+    signal offRequested(Item source)
 
     objectName: "vpn-kill-switch"
     width: parent.width
@@ -50,6 +52,7 @@ Section {
                 onClicked: root.replied(root.shell.status.act("killSwitch"), "VGS could not open the kill switch setup.")
             }
             Switch {
+                id: toggle
                 objectName: "vpn-kill-switch-toggle"
                 visible: !root.view.setup
                 size: "sm"
@@ -59,7 +62,8 @@ Section {
                 onToggled: {
                     const wanted = checked;
                     checked = Qt.binding(() => root.view.switchOn);
-                    root.setMode(wanted ? "block" : "off");
+                    if (wanted) root.setMode("block");
+                    else root.offRequested(toggle);
                 }
             }
         }

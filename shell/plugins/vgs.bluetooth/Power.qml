@@ -9,6 +9,7 @@ QtObject {
     id: root
 
     property var shell: null
+    property bool inPane: false
     readonly property var power: shell === null ? null : Logic.publishedPower(shell.status.values)
     readonly property bool powerOn: power !== null && power.on
     // The line a refused press left, "" for none.
@@ -18,7 +19,7 @@ QtObject {
     // Ask the service to turn Bluetooth on or off; answers its reply.
     function setPower(on) {
         const reply = shell.ipc.call("power", on ? "on" : "off");
-        problem = reply === "ok" ? "" : "VGS could not turn Bluetooth " + (on ? "on" : "off") + ".";
+        problem = Logic.powerRefusal(reply, on, inPane);
         return reply;
     }
 }

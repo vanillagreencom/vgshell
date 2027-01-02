@@ -96,9 +96,13 @@ Item {
     property bool setupOwnerReady: false
     property bool referenced: false
     property string stateLine: ""
-    property string warning: ""
-    property var warningLink: ""
-    property string warningTone: "warning"
+    // A field that owns a save refusal can use the same message slot.
+    // ValueSourceRow also keeps the source's words and actions there.
+    property var refusal: null
+    readonly property string refusalMessage: refusal === null ? "" : refusal.message + (refusal.action === "" ? "" : " " + refusal.action)
+    property string warning: refusalMessage
+    property var warningLink: refusal === null ? "" : refusal.action
+    property string warningTone: refusal === null ? "warning" : "danger"
     property string info: ""
     property string labelTooltip: ""
     property bool marksHelp: true
@@ -276,6 +280,7 @@ Item {
     }
     readonly property Item messageItem: message
     signal warningLinkActivated(string words)
+    signal refusalActivated()
     signal warningPageActivated(string page, string tab)
     signal infoPageActivated(string page, string tab)
     signal setupActivated(string page, string tab, int reason)
@@ -494,7 +499,10 @@ Item {
         y: root.shift + root.messageTop
         width: Math.max(0, root.textWidth - root.actionRoom)
         wrapMode: Text.Wrap
-        onActivated: words => root.warningLinkActivated(words)
+        onActivated: words => {
+            if (root.refusal !== null && words === root.refusal.action) root.refusalActivated();
+            else root.warningLinkActivated(words);
+        }
         onPageActivated: (page, tab) => root.warningPageActivated(page, tab)
     }
 

@@ -771,7 +771,7 @@ devices_system_tree() {
   mkdir -p -- "$bin" "$devices_system_root/etc/udev/rules.d" "$devices_system_root/var/lib" "$devices_system_root/proc/sys/kernel/random"
   ln -sfn -- "$devices_sysfs_root" "$devices_system_root/sys"
   ln -sfn -- "$devices_dev_root" "$devices_system_root/dev"
-  for tool in awk bash cat chmod env flock id install mkdir mv readlink rm sed sha256sum sleep kill tee touch; do
+  for tool in awk bash cat chmod env flock id install mkdir mv python3 readlink rm sed sha256sum sleep kill tee touch; do
     found="$(command -v "$tool")" || { echo "missing=$tool"; return 1; }
     ln -sfn -- "$found" "$bin/$tool"
   done

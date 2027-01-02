@@ -101,9 +101,11 @@ FormRow {
 
     // An action is only offered beside a message: every kind that offers
     // one names a source.
-    warning: [messageText(messageKind)].concat(actionWords).join(". ")
-    warningTone: messageKind === "config" || messageKind === "overridden" ? "warning" : "muted"
-    warningLink: (messageKind === "config" || messageKind === "overridden" || messageKind === "hyprland" ? [configWords] : []).concat(actionWords)
+    readonly property string sourceMessage: [messageText(messageKind)].concat(actionWords).join(". ")
+    warning: [sourceMessage, refusalMessage].filter(text => text !== "").join("\n")
+    warningTone: refusal !== null ? "danger" : messageKind === "config" || messageKind === "overridden" ? "warning" : "muted"
+    warningLink: (messageKind === "config" || messageKind === "overridden" || messageKind === "hyprland" ? [configWords] : [])
+        .concat(actionWords, refusal !== null && refusal.action !== "" ? [refusal.action] : [])
     onWarningLinkActivated: words => {
         switch (words) {
         case root.configWords:

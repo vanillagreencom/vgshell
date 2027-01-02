@@ -19,7 +19,7 @@ FocusScope {
     id: root
 
     property var shell: null
-    property string problem: ""
+    property var failedSave: null
     readonly property var sounds: shell === null ? null : shell.soundSettings
     readonly property var groups: sounds === null ? [] : groupsOf(sounds.events)
     property Item firstPicker: null
@@ -44,9 +44,16 @@ FocusScope {
 
     function choose(row, offer) {
         const reply = sounds.choose(row.id, row.event, offer.value);
-        problem = Reply.line(reply);
+        failedSave = Reply.saveRefusal(row.id + "/" + row.event, reply);
         if (reply !== "ok") console.warn("sounds: choose " + reply);
         else if (offer.playable) test(offer.value);
+    }
+
+    function openSettingsFile() {
+        const save = failedSave;
+        Reply.openSettingsFile(shell.surfaces, save, result => {
+            if (root.failedSave === save) root.failedSave = result;
+        });
     }
 
     // `busy` is a sound still playing, which the user hears.
@@ -106,8 +113,10 @@ FocusScope {
 
                             width: parent === null ? 0 : parent.width
                             label: modelData.label
-                            warning: modelData.problem !== "" ? modelData.problem : modelData.description
-                            warningTone: modelData.problem !== "" ? "warning" : "muted"
+                            refusal: root.failedSave?.key === modelData.id + "/" + modelData.event ? root.failedSave : null
+                            onRefusalActivated: root.openSettingsFile()
+                            warning: [modelData.problem !== "" ? modelData.problem : modelData.description, refusalMessage].filter(text => text !== "").join("\n")
+                            warningTone: refusal !== null ? "danger" : modelData.problem !== "" ? "warning" : "muted"
                             onWarningPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
 
                             // A value its plugin could not read is no offer:
@@ -141,15 +150,6 @@ FocusScope {
                     }
                 }
             }
-        }
-
-        Label {
-            visible: root.problem !== ""
-            width: parent.width
-            role: "hint"
-            color: Theme.color.danger
-            text: root.problem
-            wrapMode: Text.Wrap
         }
     }
 }

@@ -6,6 +6,7 @@
 #   vgshell-system apply <step> [value] show the step's root commands, ask once, run them through sudo
 #   vgshell-system undo <step>       show the commands that revert what VGS changed for the step,
 #                                 ask once, run them through sudo
+#   vgshell-system vpn-kill-switch-off  confirm and turn off the VPN kill switch
 #
 # The table, and nothing else, names what may change:
 #
@@ -84,7 +85,10 @@
 #                        other-account, while another account owns
 #                        /var/lib/vgshell/vpn; denied, reason systemd-missing or
 #                        nft-missing, without systemctl or nft; and denied,
-#                        reason nixos-unsupported, on NixOS. Its record holds
+#                        reason nixos-unsupported, on NixOS. Status appends
+#                        -never-set-up to these three denials only if the
+#                        inventory proves every setup artifact absent.
+#                        Its record holds
 #                        `script=`, `sync-unit=`, `path-unit=`, `socket-unit=`,
 #                        `status-unit=`, `recover-timer=` and `recover-unit=`
 #                        <sha256> of the files, and `state-dir=1` and
@@ -332,6 +336,10 @@
 # path derives from `prefix`, empty in production, and every command
 # resolves in the system directories alone. Exit 0 on success, 1 on a
 # refusal, 2 on a bad invocation, 130 when the question is cancelled.
+# The VPN recovery terminal returns 0 for verified off, 10 for still on,
+# 11 for unknown, 12 for cleared but unsaved and 13 for cancellation.
+# Exit 14 means another account owns the settings. Exit 15 means the
+# caller or the settings' owner could not be confirmed.
 # docs/architecture/commands-are-data.md § System steps, docs/decisions/D081.
 set -euo pipefail
 
@@ -1256,15 +1264,55 @@ kill_switch_sources() {
   done
 }
 
+# Only ENOENT proves a path absent. A dangling link or an ancestor of
+# the wrong type is evidence of an incomplete setup. Never descend into
+# the private cache or read the user's state to decide this.
+kill_switch_inventory() {
+  local entry key name dest file_mode
+  local paths=("$vpn_state_dir" "$vpn_cache_dir" "$record_dir/vpn-kill-switch" "$record_dir/.vpn-kill-switch")
+  for entry in "${kill_switch_files[@]}"; do
+    IFS='|' read -r key name dest file_mode <<<"$entry"
+    paths+=("$dest")
+  done
+  python3 -I -c '
+import os, stat, sys
+from pathlib import Path
+
+def present(path):
+    for parent in reversed(path.parents):
+        if not stat.S_ISDIR(os.lstat(parent).st_mode):
+            return True
+    os.lstat(path)
+    return True
+
+found = False
+for name in sys.argv[1:]:
+    try:
+        if present(Path(name)):
+            found = True
+    except FileNotFoundError:
+        continue
+    except OSError:
+        sys.exit(1)
+print("present" if found else "absent")
+' "${paths[@]}" 2>/dev/null
+}
+
 # The rule itself needs root to read, so the probe compares bytes and reads
 # the units' enablement; vgs-kill-switch status reads the rule.
 probe_vpn_kill_switch() {
-  local entry key name dest file_mode status unit
+  local entry key name dest file_mode status unit inventory
   detect_system || { set_probe unknown system-undetected; return; }
   [[ $detected_system != nix ]] || { set_probe denied nixos-unsupported; return; }
   command -v systemctl >/dev/null || { set_probe denied systemd-missing; return; }
   command -v nft >/dev/null || { set_probe denied nft-missing; return; }
   kill_switch_sources || { set_probe unknown source-missing; return; }
+  inventory="$(kill_switch_inventory)" || { set_probe unknown setup-unreadable; return; }
+  case "$inventory" in
+    absent) set_probe needed never-set-up; return ;;
+    present) ;;
+    *) set_probe unknown setup-unreadable; return ;;
+  esac
   # A link there is refused by apply, as a link at a file is.
   if [[ -L $vpn_state_dir ]]; then set_probe needed not-set-up; return; fi
   if [[ -e $vpn_state_dir ]]; then
@@ -3279,6 +3327,14 @@ probe_all() {
   for step in "${steps[@]}"; do
     probe "$step"
     state_of[$step]="$probe_state" reason_of[$step]="$probe_reason"
+    # Keep the apply refusal's original cause. A missing tool alone cannot
+    # rule out an existing installation, even on an unsupported system.
+    if [[ $step == vpn-kill-switch && $probe_state == denied ]]; then
+      case "$probe_reason" in
+        nft-missing|systemd-missing|nixos-unsupported)
+          if [[ $(kill_switch_inventory) == absent ]]; then reason_of[$step]+=-never-set-up; fi ;;
+      esac
+    fi
     if [[ -n ${step_values[$step]-} ]]; then value_of[$step]="$probe_value" present_of[$step]="$probe_present"; fi
     if nixos_grants "$step"; then granted+=("$step"); fi
   done
@@ -3419,6 +3475,39 @@ verb_undo() { # STEP
   printf 'ok system=%s state=undone\n' "$step"
 }
 
+# The fixed core terminal runs the current copy, even when the installed
+# service is missing or older. No setup probe or profile can gate recovery.
+verb_vpn-kill-switch-off() {
+  local script="$kill_switch_source/vgs-kill-switch" path answer=0 result=0 reply
+  path="$script"
+  while :; do
+    trusted "${path:-/}" || refuse 11 "untrusted=$path" "VGS could not check the kill switch. Repair the VGS installation and try again."
+    [[ -n $path ]] || break
+    path="${path%/*}"
+  done
+  [[ -f $script && -x $script ]] || refuse 11 "helper=missing" "VGS could not check the kill switch. Repair the VGS installation and try again."
+  source "$lib_dir/tui.sh" || refuse 11 "library=missing path=$lib_dir/tui.sh"
+  vgs_tui_step 'Programs can then use the internet without the VPN.'
+  vgs_tui_commands "sudo$(printf ' %q' -k -- "$script" release)"
+  VGS_TUI_UNATTENDED='' vgs_tui_confirm 'Turn off the VPN kill switch?' --default=false || answer=$?
+  case "$answer" in
+    0) ;;
+    1|130) refuse 13 "declined=vpn-kill-switch-off" "No change made." ;;
+    *) refuse 11 "confirmation=failed" "VGS could not confirm the change." ;;
+  esac
+  reply="$(sudo -k -- "$script" release </dev/null)" || result=$?
+  [[ -n $reply ]] || refuse 13 "sudo=not-authorized" "No change made."
+  case "$result:$reply" in
+    "0:"$'started\nverified') printf 'The VPN kill switch is off.\n' ;;
+    10:started) refuse 10 "state=on" "The VPN kill switch is still on. Try again." ;;
+    "11:"$'started\npython3-missing') refuse 11 "command=missing name=python3" "VGS needs Python 3 to check the firewall. Restore Python 3 and try again." ;;
+    12:started) refuse 12 "state=unsaved" "The block is off now. VGS could not save the change, so the block can return." ;;
+    "14:"$'started\nother-account') refuse 14 "reason=other-account" "Use the account that set up the VPN kill switch to turn it off." ;;
+    "15:"$'started\ncaller-unknown') refuse 15 "reason=caller-unknown" "VGS could not confirm who can turn off the VPN kill switch. See Kill switch in the VPN guide." ;;
+    *) refuse 11 "state=unknown" "VGS could not tell whether the VPN kill switch is off. Try again." ;;
+  esac
+}
+
 main() {
   local verb="${1:-}"
   (($# == 0)) || shift
@@ -3426,6 +3515,7 @@ main() {
     status)
       (($# == 0)) || [[ $# == 1 && $1 == --json ]] || bad_invocation "argument=$(printf '%q' "$1")"
       ;;
+    vpn-kill-switch-off) (($# == 0)) || bad_invocation "count=$# verb=$verb" ;;
     apply|undo)
       (($# > 0)) || bad_invocation "count=$# verb=$verb"
       known_step "$1" || bad_invocation "step=$(printf '%q' "$1")"

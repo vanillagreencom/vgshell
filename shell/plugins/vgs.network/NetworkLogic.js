@@ -181,6 +181,32 @@ function shareable(row) {
     return !!row && !!row.known && (supportsPsk(row.security) || row.security === "Open" || row.security === "Owe" || row.security === "StaticWep");
 }
 
+// share-qr sends one fixed refusal on stderr. A failed start, crash or
+// unexpected reply gives no evidence of a particular cause.
+function shareFailure(code, error) {
+    if (code === 1) {
+        switch (error) {
+        case "network-share: refused: unsupported-security\n":
+            return "This network’s sign-in method cannot be shared by QR code. Choose a saved network that uses a password or no sign-in.";
+        case "network-share: refused: device-unreadable\n":
+            return "VGS could not check the Wi-Fi device. Check that Wi-Fi is on in Network, then try again.";
+        case "network-share: refused: list-unreadable\n":
+            return "VGS could not read your saved networks. Reopen Network and try sharing again.";
+        case "network-share: refused: profile-unreadable\n":
+            return "VGS could not read this saved network. Reopen Network and choose Share QR code again.";
+        case "network-share: refused: profile-missing\n":
+            return "VGS could not find a saved profile for this network. Connect to it again before sharing.";
+        case "network-share: refused: password-unavailable\n":
+            return "VGS could not read the saved password. Connect to this network and enter the password if asked, then try sharing again.";
+        case "network-share: refused: encoder-failed\n":
+            return "The QR encoder could not make a code. Check qrencode under Tools on the Network plugin’s Details tab.";
+        case "network-share: refused: invalid-matrix\n":
+            return "The QR encoder returned an invalid code. Close this view and choose Share QR code again.";
+        }
+    }
+    return "VGS could not tell why sharing failed. Close this view and choose Share QR code again.";
+}
+
 // A saved profile remains known after failed authentication. Retrying that
 // profile repeats the failure. NoSecrets also prompts for a new network.
 function shouldReprompt(reason, security, known) {

@@ -111,6 +111,11 @@ EOF
 cat >"$bin/sudo" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >>"$tmp/sudo.log"
+if [ "\$1 \${2-}" = "-k --" ]; then
+  [ -f "$tmp/release-status" ] || exit 1
+  cat "$tmp/release-reply"
+  exit "\$(cat "$tmp/release-status")"
+fi
 case "\$1" in -k|-n) exit 0 ;; esac
 [ "\$1" = -- ] && shift
 if [ -f "$tmp/sudo-exit" ]; then read -r st <"$tmp/sudo-exit"; exit "\$st"; fi
@@ -600,11 +605,13 @@ tty_env=()
 run_tty() {
   local name="$1" want_exit="$2" status=0 input=/dev/null
   shift 2
+  local command=("$vgs/bin/vgshell" system)
+  if [[ $1 == vpn-kill-switch-off ]]; then command=("$helper"); fi
   if [[ -n ${TTY_INPUT+x} ]]; then
     printf '%s\n' "$TTY_INPUT" >"$tmp/tty-input"
     input="$tmp/tty-input"
   fi
-  "${row_env[@]}" SHELL="$BASH" "${tty_env[@]}" "$script_bin" -qec "$(printf '%q ' "$vgs/bin/vgshell" system "$@")" /dev/null <"$input" >"$tmp/raw" 2>&1 || status=$?
+  "${row_env[@]}" SHELL="$BASH" "${tty_env[@]}" "$script_bin" -qec "$(printf '%q ' "${command[@]}" "$@")" /dev/null <"$input" >"$tmp/raw" 2>&1 || status=$?
   tr -d '\r' <"$tmp/raw" >"$tmp/out"
   if [[ $status == "$want_exit" ]]; then ok "$name"; else fail "$name: exit=$status want=$want_exit output=[$(cat "$tmp/out")]"; fi
 }
@@ -1392,7 +1399,7 @@ fresh
 
 # status: each probe reads real access, in table order.
 run "status reads every step" 0 "" status --json
-check "status names each step's state and reason" out_is "$(state_json needed hidraw-denied needed module-not-loaded needed inactive needed inactive absent unit-missing needed inactive needed inactive needed inactive needed operator-unset needed not-set-up needed not-set-up)"
+check "status names each step's state and reason" out_is "$(state_json needed hidraw-denied needed module-not-loaded needed inactive needed inactive absent unit-missing needed inactive needed inactive needed inactive needed operator-unset needed not-set-up needed never-set-up)"
 # The manifest judge names steps from PluginLogic.SYSTEM_STEPS; the
 # script's own table must be that list, in that order.
 table_keys() { python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["steps"]))' "$tmp/out"; }
@@ -2398,7 +2405,69 @@ ks_record() { # LINE...: the record apply writes for the shipped files, then eac
 }
 ks_enable_calls=("-- $(p systemctl) enable --now vgs-kill-switch.path" "-- $(p systemctl) enable --now vgs-kill-switch-status.socket" "-- $(p systemctl) enable --now vgs-kill-switch.service")
 fresh
-check "a kill switch VGS did not set up reads needed" test "$(step_state vpn-kill-switch)" == "needed not-set-up"
+run_tty "recovery takes no page arguments" 2 vpn-kill-switch-off extra
+check "an extra argument prevents the question" test ! -e "$tmp/gum.log"
+tty_env=(VGS_TUI_UNATTENDED=1)
+printf '1\n' >"$tmp/gum-answer"
+run_tty "recovery requires consent even in unattended mode" 13 vpn-kill-switch-off
+check "a declined recovery runs no sudo" no_sudo
+tty_env=()
+printf '0\n' >"$tmp/gum-answer"
+printf '%s %s\n' "$uid" "$ks_src" >"$tmp/owners"
+run_tty "recovery refuses an untrusted ancestor" 11 vpn-kill-switch-off
+check "an untrusted helper runs no sudo" no_sudo
+rm -- "$tmp/owners"
+while IFS='|' read -r label code reply expected; do
+  rm -f -- "$tmp/sudo.log"
+  printf '%s\n' "$code" >"$tmp/release-status"
+  printf '%b' "$reply" >"$tmp/release-reply"
+  run_tty "recovery without setup reports $label" "$expected" vpn-kill-switch-off
+  check "recovery for $label asks for exactly the fixed command" test "$(sudo_calls)" == "-k -- $ks_src/vgs-kill-switch release"
+  if [[ $label == missing-python ]]; then
+    check "recovery reports the missing interpreter" grep -qxF 'vgs-system: refused: command=missing name=python3' "$tmp/out"
+  elif [[ $label == other-account ]]; then
+    check "recovery reports a different account" grep -qxF 'vgs-system: refused: reason=other-account' "$tmp/out"
+  fi
+done <<'CASES'
+off|0|started\nverified\n|0
+still-on|10|started\n|10
+unknown|11|started\n|11
+unsaved|12|started\n|12
+cancelled|1||13
+password-interrupted|130||13
+command-missing|127||13
+empty-success|0||13
+interrupted|1|started\n|11
+interrupted-after-start|130|started\n|11
+missing-python|11|started\npython3-missing\n|11
+other-account|14|started\nother-account\n|14
+unknown-caller|15|started\ncaller-unknown\n|15
+unverified|0|started\n|11
+CASES
+rm -- "$tmp/release-status" "$tmp/release-reply"
+fresh
+check "a kill switch with no setup artifacts still offers setup" test "$(step_state vpn-kill-switch)" == "needed never-set-up"
+# Each installation artifact alone rules out confirmed absence, even when
+# the executable is missing. A broken link is evidence of an incomplete setup.
+mkdir -p "$records"
+for artifact in "$ks_script" "${ks_names[@]/#/$ks_units/}" "$records/vpn-kill-switch" "$records/.vpn-kill-switch"; do
+  ln -s "$tmp/missing" "$artifact"
+  check "a dangling link at ${artifact##*/} rules out absence" test "$(step_state vpn-kill-switch)" == "needed not-set-up"
+  rm -- "$artifact"
+done
+for directory in "$vpn_dir" "$ks_cache"; do
+  mkdir "$directory"
+  check "a lone ${directory##*/} directory rules out absence" test "$(step_state vpn-kill-switch)" == "needed not-set-up"
+  rmdir "$directory"
+done
+chmod 000 "$ks_units"
+check "an unreadable unit directory leaves setup unknown" test "$(step_state vpn-kill-switch)" == "unknown setup-unreadable"
+chmod 0755 "$ks_units"
+mv -- "$bin/python3" "$tmp/away"
+check "a missing inventory reader leaves setup unknown" test "$(step_state vpn-kill-switch)" == "unknown setup-unreadable"
+mv -- "$tmp/away" "$bin/python3"
+check "inventory never asks for root" no_sudo
+fresh
 run_tty "apply vpn-kill-switch succeeds" 0 apply vpn-kill-switch
 check "the kill switch installs its files, makes its directories, reloads and enables its units in one sudo session" test "$(sudo_calls)" == "$(session \
   "-- $(p install) -d -m 0755 -o root -g root -- $records" \
@@ -2636,7 +2705,17 @@ check "a state directory another account owns reads denied" test "$(step_state v
 run "apply refuses another account's state directory" 1 "vgs-system: refused: state=denied reason=other-account step=vpn-kill-switch" apply vpn-kill-switch
 for tool in nft:nft-missing systemctl:systemd-missing; do
   fresh; mv -- "$bin/${tool%%:*}" "$tmp/away"
-  check "no ${tool%%:*} reads denied" test "$(step_state vpn-kill-switch)" == "denied ${tool##*:}"
+  check "no ${tool%%:*} and no artifacts reads denied with confirmed absence" test "$(step_state vpn-kill-switch)" == "denied ${tool##*:}-never-set-up"
+  mkdir -p "$vpn_dir"
+  touch "$vpn_dir/state"
+  check "no ${tool%%:*} with a state file cannot prove absence" test "$(step_state vpn-kill-switch)" == "denied ${tool##*:}"
+  rm -- "$vpn_dir/state"; rmdir "$vpn_dir"
+  ln -s "$tmp/missing" "$ks_script"
+  check "no ${tool%%:*} with a dangling link cannot prove absence" test "$(step_state vpn-kill-switch)" == "denied ${tool##*:}"
+  rm -- "$ks_script"
+  chmod 000 "$ks_units"
+  check "no ${tool%%:*} with unreadable inventory cannot prove absence" test "$(step_state vpn-kill-switch)" == "denied ${tool##*:}"
+  chmod 0755 "$ks_units"
   mv -- "$tmp/away" "$bin/${tool%%:*}"
 done
 fresh; run_tty "apply before an unreadable unit" 0 apply vpn-kill-switch
@@ -2786,7 +2865,7 @@ check "root is refused" caller_root
 # written and no sudo runs.
 fresh
 run_nixos "nixos status" 0 "" "$nixos_path:$caller:/usr/bin:/bin" status --json
-check "nixos reads each needed step and the missing tailscaled.service as nixos" out_is "$(state_json nixos hidraw-denied nixos module-not-loaded nixos inactive nixos inactive nixos unit-missing nixos inactive nixos inactive nixos inactive nixos operator-unset nixos not-set-up denied nixos-unsupported)"
+check "nixos reads each needed step and the missing tailscaled.service as nixos" out_is "$(state_json nixos hidraw-denied nixos module-not-loaded nixos inactive nixos inactive nixos unit-missing nixos inactive nixos inactive nixos inactive nixos operator-unset nixos not-set-up denied nixos-unsupported-never-set-up)"
 check "nixos status writes nothing" untouched
 run_nixos "nixos apply prints the configuration" 0 "" "$nixos_path:$caller:/usr/bin:/bin" apply apple-displays
 check "nixos apply reports the skip first" test "$(head -n 1 "$tmp/out")" == "ok system=apple-displays skipped=nixos-config"
@@ -3243,10 +3322,19 @@ check "the foreign-blind mutant overwrites the foreign rule" cmp -s -- "$rule_sr
 control symlink-blind 'no_symlink() { [[ ! -L $1 ]] ||' 'no_symlink() { true ||'
 printf 'elsewhere\n' >"$tmp/elsewhere"; ln -s "$tmp/elsewhere" "$rule"
 run "the symlink-blind mutant reaches the foreign check" 1 "vgs-system: refused: destination=foreign path=$rule" apply apple-displays
-control unattended "VGS_TUI_UNATTENDED='' vgs_tui_confirm" 'vgs_tui_confirm'
+control unattended-apply "VGS_TUI_UNATTENDED='' vgs_tui_confirm \"Run these commands as root?\"" 'vgs_tui_confirm "Run these commands as root?"'
 tty_env=(VGS_TUI_UNATTENDED=1); printf '1\n' >"$tmp/gum-answer"
 run_tty "the unattended mutant applies unasked" 0 apply apple-displays
 check "the unattended mutant asks nothing" test ! -e "$tmp/gum.log"
+check "the unattended apply control breaks the no-sudo assertion" test "$(no_sudo && echo green || echo red)" == red
+control unattended-recovery "VGS_TUI_UNATTENDED='' vgs_tui_confirm 'Turn off the VPN kill switch?'" "vgs_tui_confirm 'Turn off the VPN kill switch?'"
+printf '1\n' >"$tmp/gum-answer"
+printf '0\n' >"$tmp/release-status"
+printf 'started\nverified\n' >"$tmp/release-reply"
+run_tty "the unattended mutant releases unasked" 0 vpn-kill-switch-off
+check "the recovery mutant asks nothing" test ! -e "$tmp/gum.log"
+check "the unattended recovery control breaks the no-sudo assertion" test "$(no_sudo && echo green || echo red)" == red
+rm -- "$tmp/release-status" "$tmp/release-reply"
 tty_env=()
 control plan-blind '  [[ $shown == "$planned" ]] ||' '  true ||'
 printf '#!/bin/sh\ntouch %q\n' "$tmp/units/bluetooth.service.enabled" >"$tmp/gum-hook"; chmod +x "$tmp/gum-hook"

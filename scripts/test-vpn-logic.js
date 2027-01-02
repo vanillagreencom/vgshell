@@ -25,6 +25,8 @@ const core = load(path.join(__dirname, "../shell/Core/PluginLogic.js"));
 const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/manifest.json"), "utf8"));
 const serviceSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/Service.qml"), "utf8");
 const bodySource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/VpnBody.qml"), "utf8");
+const automaticSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/AutoConnect.qml"), "utf8");
+const reply = load(path.join(__dirname, "../shell/Commons/Reply.js"));
 const leakSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/LeakCheck.qml"), "utf8");
 const portalSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/PortalSignIn.qml"), "utf8");
 const wiredSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/WiredIdentity.qml"), "utf8");
@@ -178,7 +180,7 @@ function bindProperty(source, owner, name) {
 // Only the sign-in owner can warn while the list and local profile
 // operations have no usable rows. A retry in Settings keeps that warning.
 function noticeSuite(source, profiles, problem) {
-    const root = { localProblem: "local profile error", profiles, prompting: false };
+    const root = { localProblem: "", profiles, prompting: false };
     bindProperty(source, root, "answering");
     bindProperty(source, root, "calloutProblem");
     const callout = /objectName: "vpn-problem"[^}]*\}/.exec(source);
@@ -190,7 +192,7 @@ function noticeSuite(source, profiles, problem) {
     };
     const calls = [];
     root.shell = { ipc: { call: (...args) => { calls.push(args); return "ok"; } } };
-    root.answered = reply => reply;
+    root.profileAnswer = reply => reply;
     for (const expanded of [false, true]) {
         root.expanded = expanded;
         const retry = binding("retry")(root);
@@ -209,6 +211,8 @@ function noticeSuite(source, profiles, problem) {
         }
     }
     assert.deepEqual(calls, [["refresh", ""]]);
+    root.localProblem = "refresh refused";
+    assert.equal(root.calloutProblem, problem === "" ? root.localProblem : problem + "\n" + root.localProblem);
 }
 
 function suite(logic, service = serviceSource) {
@@ -606,10 +610,13 @@ function suite(logic, service = serviceSource) {
         ["profile-up", LAB, 4, text("up-secrets-wireguard.txt"), "sign-in", true],
         ["profile-up", BRANCH, 4, text("up-service-missing.txt"), "plugin-needed", true],
         ["profile-up", OFFICE, 4, text("up-failed.txt"), "failed", true],
+        ["profile-up", OFFICE, 8, "", "failed", true],
+        ["profile-up", OFFICE, -1, text("up-secrets-password.txt"), "failed", true],
         ["profile-up", TRAVEL, 0, "Connection successfully activated", null, false],
         ["profile-down", HOME, 4, text("up-failed.txt"), null, true],
+        ["profile-down", HOME, -1, "", null, true],
         ["profile-remove", OFFICE, 10, text("delete-unknown.txt"), null, false],
-        ["profile-remove", OFFICE, 1, text("up-failed.txt"), null, true]
+        ["profile-remove", TRAVEL, 1, text("up-failed.txt"), null, true]
     ]) {
         const console = logs();
         let reads = 0;
@@ -626,13 +633,27 @@ function suite(logic, service = serviceSource) {
         assert.deepEqual(owner.autoEnds, kind === "profile-up" ? [[uuid, problem, problem ? owner.profileProblem.text : ""]] : [], kind + " " + code);
         assert.deepEqual(owner.profileProblem === null ? null : [owner.profileProblem.uuid, owner.profileProblem.kind],
             problem ? [uuid, kind] : null, kind + " " + code);
-        if (problem) assert.equal(typeof owner.profileProblem.text === "string" && owner.profileProblem.text !== "", true, kind + " " + code);
+        if (problem) {
+            const line = owner.profileProblem.text;
+            assert.ok(line.includes(byUuid(uuid).name), kind + " names the affected VPN");
+            const cause = {
+                "password-tried": /could not tell why.*password/i,
+                "needs-password": /needs a password.*switch/i,
+                "plugin-needed": /plugin.*install/i,
+                "sign-in": /sign-in.*Edit/i,
+                "failed": /could not tell why.*try again/i
+            };
+            const expected = code === -1 ? /could not confirm.*check its state/i : code === 8 ? /NetworkManager.*not running.*start/i
+                : cause[failure] || /could not tell why.*try again/i;
+            assert.match(line, expected, kind + " " + failure);
+        }
         // The change stays in flight until the next list (runEnded, below).
         assert.equal(reads, 1, "the run's end hands over to runEnded");
         // A connect that completed starts one leak check of its profile,
         // as connected; no other end starts one (VGS-2398).
         assert.deepEqual(checks, kind === "profile-up" && code === 0 ? [[uuid, true]] : [], kind + " " + code + " leak check");
-        assert.deepEqual(console.messages, code === 0 ? [] : [["warn", "vpn: operation=" + kind + " completion=failed code=" + code]]);
+        const completion = code === -1 ? "interrupted" : "failed";
+        assert.deepEqual(console.messages, code === 0 ? [] : [["warn", "vpn: operation=" + kind + " completion=" + completion + " code=" + code]]);
         holdsNothingPrivate([owner.failures, owner.profileProblem], kind);
     }
     // A down that finds no active connection, nmcli's exit 10, completed the
@@ -653,8 +674,9 @@ function suite(logic, service = serviceSource) {
             profileAction: { kind: "profile-up", uuid: LAB, name: byUuid(LAB).name, password: false }, profileProblem: null, connectFeed: null,
             runEnded() {}, startCheck() { throw new Error("a check started after a failed write"); }, autoEnded() {},
             launch() { throw new Error("the connect ran after a failed write"); } });
-        completeAction(false, { code: 1, status: 0 }, owner, logic, { text: "" }, { text: "" }, { stop() {} }, console);
+        completeAction(false, { code: 1, status: 0 }, owner, logic, { text: "" }, { text: text("up-secrets-password.txt") }, { stop() {} }, console);
         assert.deepEqual([owner.actionNext, owner.failures[LAB].kind, owner.profileProblem.uuid, owner.profileProblem.kind], [null, "failed", LAB, "profile-up"]);
+        assert.match(owner.profileProblem.text, /could not change.*automatic.*did not connect.*try again/i);
         assert.deepEqual(console.messages, [["warn", "vpn: operation=profile-autoconnect completion=failed code=1"]]);
     }
     // The queued write confirms autoconnect before the activation begins.
@@ -720,7 +742,7 @@ function suite(logic, service = serviceSource) {
         const owner = { profiles, shell: { requirements: { missing: [] } }, profileAction: null, profileProblem: { uuid: OFFICE }, connectFeed: stale ? () => {} : null,
             portalSignIn: { actuating: false, blocksConnect: false },
             profileActor: actor(stale), restarts: 0, profileActionDeadline: { restart() { owner.restarts++; } },
-            stateWrite: null, stage: null, killArm: null, killReady: false, killFile: { kind: "reading" }, killSwitch: null };
+            stateWrite: null, stage: null, killArm: null, killReady: false, killFile: { kind: "reading" }, killSwitch: null, releasing: false };
         for (const name of ["killBusy", "changeBusy"]) bindProperty(service, owner, name);
         method(owner, "connectWithPassword");
         method(owner, "startAction");
@@ -904,10 +926,15 @@ function suite(logic, service = serviceSource) {
     // Execute the production Import callback with private capability doubles.
     const importBody = /function importFile\(\) \{([\s\S]*?)\n    \}/.exec(service);
     assert.ok(importBody);
-    const importRun = new Function("profiles", "shell", "root", importBody[1]);
+    const importRun = new Function("profiles", "shell", "root", "Logic", importBody[1]);
     // A shown notice answers the press and opens the import once it installs.
-    for (const [state, missing, offerAnswer, refusal, offered, launched] of [
+    for (const [state, missing, offerAnswer, refusal, offered, launched, end, expected] of [
         ["available", [], "ok", undefined, [], 1],
+        ["available", [], "ok", undefined, [], 1, { code: null, reason: "launcher-missing" }, /terminal launcher.*connection editor/],
+        ["available", [], "ok", undefined, [], 1, { code: null, reason: "launcher-failed" }, /terminal.*could not tell why.*try again/i],
+        ["available", [], "ok", undefined, [], 1, { code: 8, reason: null }, /import.*could not tell why.*check VPN/i],
+        ["available", [], "ok", undefined, [], 1, { code: 1, reason: null }, /import.*could not tell why.*check VPN/i],
+        ["available", [], "ok", undefined, [], 1, { code: null, reason: "vanished" }, /could not confirm.*check VPN/i],
         ["available", ["gum"], "ok", undefined, [[["gum"], "import"]], 0],
         ["available", ["nmcli", "gum"], "ok", undefined, [[["nmcli", "gum"], "import"]], 0],
         ["available", ["gum"], "refused: notices=full limit=8", "refused: import=missing-tool", [[["gum"], "import"]], 0],
@@ -915,12 +942,17 @@ function suite(logic, service = serviceSource) {
     ]) {
         const offers = [], launches = [];
         let refreshed = 0;
+        let completed;
+        const owner = { importProblem: "", readProfiles() { refreshed++; } };
         const answer = importRun({ state }, { requirements: { missing, offer(commands, tui) { offers.push([plain(commands), tui]); return offerAnswer; } },
-            tui: { run(name, args, done) { launches.push([name, args]); done(); return "ok"; } } }, { readProfiles() { refreshed++; } });
+            tui: { run(name, args, done) { launches.push([name, args]); completed = done; return "ok"; } } }, owner, logic);
         assert.equal(answer, refusal === undefined ? "ok" : refusal);
         assert.deepEqual(offers, offered);
         assert.equal(launches.length, launched);
+        if (completed) completed(end || { code: 0, reason: null });
         assert.equal(refreshed, launched);
+        if (expected) assert.match(owner.importProblem, expected);
+        else assert.equal(owner.importProblem, "");
         if (launched) assert.deepEqual(launches[0], ["import", []]);
     }
     // The import offers every tool its TUI requires.
@@ -930,7 +962,7 @@ function suite(logic, service = serviceSource) {
     assert.equal(logic.line("a<b>\u0007c\n"), "ab>c");
     const publishBody = /function publish\(\) \{([\s\S]*?)\n    \}\n    onConnectionChanged/.exec(service);
     assert.ok(publishBody);
-    const publish = new Function("shell", "connection", "profiles", "Logic", "killSwitch", "killSetup", "portalSignIn", publishBody[1]);
+    const publish = new Function("shell", "connection", "profiles", "Logic", "killSwitch", "killSetup", "portalSignIn", "importProblem = ''", publishBody[1]);
     const idlePortal = { portal: "idle", problem: "" };
     const wide = Array.from({ length: 100 }, (_, i) => "界".repeat(80) + i + ":" + String(i).padStart(8, "0") + "-0000-4000-8000-000000000000:vpn:activated").join("\n");
     const wideListing = logic.list(0, wide);
@@ -964,6 +996,10 @@ function suite(logic, service = serviceSource) {
         const problem = logic.nordPortalProblem(portal);
         publish(shell, logic.connection(unavailable), unavailable, logic, logic.killSwitchState(undefined, { kind: "reading" }, null, false, ""), undefined, { portal, problem });
         noticeSuite(bodySource, values.profiles, problem);
+        const importing = { ...profiles, problem: "A profile change failed." };
+        const importProblem = logic.importFailure({ code: null, reason: "launcher-failed" });
+        publish(shell, logic.connection(importing), importing, logic, logic.killSwitchState(undefined, { kind: "reading" }, null, false, ""), undefined, { portal, problem }, importProblem);
+        assert.equal(values.profiles.problem, [importing.problem, problem, importProblem].filter(Boolean).join("\n"));
     }
     // The kill switch's entries publish through the same callback, the
     // step only once the step's first probe answered.
@@ -990,6 +1026,27 @@ function suite(logic, service = serviceSource) {
 // status read reports the table armed, and a profile the root half cannot
 // use, or a table that does not arm within ARM_WAIT_MS, puts the file's
 // profile back and runs nothing.
+// vgshell-system's attended release confirms both firewall families. A
+// closed presenter or a failed read can leave the change indeterminate.
+for (const [end, tone, words] of [
+    [{ code: 0, reason: null }, "info", /^The VPN kill switch was turned off\.$/],
+    [{ code: 10, reason: null }, "danger", /still on.*Try again/],
+    [{ code: 11, reason: null }, "warning", /could not tell.*Try again/],
+    [{ code: 12, reason: null }, "warning", /could not save.*can return.*Try again/],
+    [{ code: 13, reason: null }, "info", /No change/],
+    [{ code: 14, reason: null }, "warning", /account that set up the VPN kill switch/],
+    [{ code: 15, reason: null }, "warning", /could not confirm.*VPN guide.*Kill switch/],
+    [{ code: null, reason: "vanished" }, "warning", /could not tell.*Try again/],
+    [{ code: 0, reason: "vanished" }, "warning", /could not tell.*Try again/],
+    [{ code: 0, reason: "launcher-failed" }, "warning", /could not tell.*Try again/],
+    [null, "warning", /could not tell.*Try again/],
+    [{ code: 99, reason: null }, "warning", /could not tell.*Try again/]
+]) {
+    const result = reply.killSwitchResult(end);
+    assert.equal(result.tone, tone);
+    assert.match(result.text, words);
+}
+
 function killSwitchSuite(logic, service, profiles) {
     const file = (meantOn, mode, portalUntil = "0") => ({ kind: "valid", meantOn, mode, portalUntil });
     const textOf = (meantOn, mode, portalUntil = "0") => "version=1\nmeant-on=" + meantOn + "\nkill-switch=" + mode + "\nportal-until=" + portalUntil + "\n";
@@ -1075,6 +1132,57 @@ function killSwitchSuite(logic, service, profiles) {
     // The row's states.
     const named = { rows: [{ uuid: HOME, name: "Home tunnel", state: "activated" }, { uuid: OFFICE, name: "Office VPN", state: "" }] };
     const ready = { state: "ready", reason: "granted" };
+    for (const [setting, uuid, expected] of [
+        [file(HOME, "block"), HOME, true],
+        [file(HOME, "block-lan"), HOME, true],
+        [file(HOME, "block"), OFFICE, false],
+        [file(HOME, "off"), HOME, false],
+        [{ kind: "malformed" }, HOME, true],
+        [{ kind: "reading" }, HOME, true],
+        [{ kind: "unreadable" }, HOME, true]
+    ]) {
+        const state = logic.killSwitchState(ready, setting, null, false, "", false);
+        assert.equal(logic.disconnectCanRelease(state, uuid), expected, "disconnect consequence for " + setting.kind);
+    }
+    // The service has no state file to read before the first setup. An
+    // unread file alone cannot establish absence on any other inventory.
+    const never = { state: "needed", reason: "never-set-up" };
+    const reading = { kind: "reading" };
+    const releaseNeeded = (step, setting, status = null, busy = false, settling = false) =>
+        logic.disconnectCanRelease(logic.killSwitchState(step, setting, status, busy, "", settling), HOME);
+    assert.equal(releaseNeeded(never, reading), false, "no release question before first setup");
+    for (const step of [undefined, ready, { state: "unknown", reason: "setup-unreadable" },
+        { state: "needed", reason: "not-set-up" }, { state: "needed", reason: "units-failed" },
+        { state: "denied", reason: "nft-missing" }])
+        assert.equal(releaseNeeded(step, reading), true, "unconfirmed inventory still asks");
+    for (const setting of [{ kind: "unreadable" }, { kind: "malformed" }])
+        assert.equal(releaseNeeded(never, setting), true, "contradictory file still asks");
+    assert.equal(releaseNeeded(never, reading, line("holding", "tunnel-down", HOME)), true);
+    assert.equal(releaseNeeded(never, reading, logic.killStatus(1, "")), true);
+    assert.equal(releaseNeeded(never, reading, null, true), true);
+    assert.equal(releaseNeeded(never, reading, null, false, true), true);
+    for (const cause of ["nft-missing", "systemd-missing", "nixos-unsupported"]) {
+        const denied = { state: "denied", reason: cause };
+        const absent = { state: "denied", reason: cause + "-never-set-up" };
+        assert.equal(releaseNeeded(denied, reading), true, cause + " alone proves nothing");
+        assert.equal(releaseNeeded(denied, file(HOME, "block")), true, cause + " with a prior named profile");
+        assert.equal(releaseNeeded(denied, file(HOME, "block-lan")), true, cause + " with a prior named profile and LAN");
+        assert.equal(releaseNeeded(denied, { kind: "unreadable" }), true, cause + " with an unreadable file");
+        assert.equal(releaseNeeded(absent, reading), false, cause + " with no artifacts");
+        assert.equal(releaseNeeded(absent, file(HOME, "block")), true, cause + " with a named profile");
+        assert.equal(releaseNeeded(absent, { kind: "unreadable" }), true);
+        assert.equal(releaseNeeded(absent, { kind: "malformed" }), true);
+        assert.equal(releaseNeeded(absent, reading, line("holding", "tunnel-down", HOME)), true);
+        assert.equal(releaseNeeded(absent, reading, logic.killStatus(1, "")), true);
+        assert.equal(releaseNeeded(absent, reading, null, true), true);
+        assert.equal(releaseNeeded(absent, reading, null, false, true), true);
+        assert.equal(logic.checkKillPlan(absent), logic.checkKillPlan(denied));
+        assert.deepEqual(logic.killSwitchSetup(absent), logic.killSwitchSetup(denied), "denied setup wording");
+        const view = step => logic.killSwitchView(logic.killSwitchState(step, reading, null, false, "", false), named);
+        assert.deepEqual(view(absent), view(denied), "denied switch wording");
+    }
+    assert.equal(releaseNeeded({ state: "denied", reason: "other-account-never-set-up" }, reading), true);
+    assert.equal(releaseNeeded({ state: "unknown", reason: "nft-missing-never-set-up" }, reading), true);
     const status = (state, reason = "tunnel-up", profile = HOME) => line(state, reason, profile, "wg0");
     const row = (step, kill, read, busy = false, problem = "", settling = false) => plain(logic.killSwitchView(plain(logic.killSwitchState(step, kill, read, busy, problem, settling)), named));
     const pick = view => [view.shown, view.setup, view.switchOn, view.lanShown, view.lanOn, view.reason !== "", view.tone];
@@ -1124,6 +1232,10 @@ function killSwitchSuite(logic, service, profiles) {
     assert.equal(row(ready, file(HOME, "block"), logic.killStatus(1, "")).hint,
         row(ready, file(HOME, "block"), logic.killStatus(1, "", "vgs-kill-switch: refused: status=unreadable path=x")).hint, "unreachable and unreadable read as one");
     assert.notEqual(row(ready, file(HOME, "block"), logic.killStatus(1, "")).hint, "", "a failed status read says so");
+    assert.match(row(ready, file("", "off"), status("holding", "tunnel-down")).hint, /still blocking traffic/,
+        "a saved off setting does not hide the live firewall rule");
+    assert.match(row(ready, file("", "off"), logic.killStatus(1, "")).hint, /cannot check whether/,
+        "a saved off setting does not prove the rule was cleared");
     // The blocked-traffic notice shows only while the status read says
     // holding for the profile the file names with the switch on, and that
     // profile is not connected or connecting: holding is also
@@ -1331,7 +1443,7 @@ function killSwitchSuite(logic, service, profiles) {
                 if (done !== undefined) done();
                 return "ok";
             } } },
-            killStatus: null, stateWrite: null, stage: null, killChanging: false, killProblem: "", killArm: null, killUnarmed: "", registered: true,
+            killStatus: null, stateWrite: null, stage: null, killChanging: false, killProblem: "", killArm: null, killUnarmed: "", registered: true, releasing: false,
             killSettling: false, killSettlePoll: false, stateSerial: 0, killSwitch: null,
             profileActor: { running: false, stdinEnabled: false, command: [], completion: "old" },
             profileActionDeadline: { restart() {} },
@@ -1394,7 +1506,7 @@ function killSwitchSuite(logic, service, profiles) {
         owner.Object = Object;
         owner.console = { warn(message) { events.push(["warn", message]); }, log() {} };
         for (const name of ["killBusy", "changeBusy"]) bindProperty(service, owner, name);
-        for (const name of ["startAction", "launch", "run", "runStaged", "staged", "armRead", "armExpired", "waitEnd", "probed", "rollBack", "stageEnded", "autoEnded", "setKillSwitch", "writeState", "stateRead",
+        for (const name of ["releaseChanged", "startAction", "launch", "run", "runStaged", "staged", "armRead", "armExpired", "waitEnd", "probed", "rollBack", "stageEnded", "autoEnded", "setKillSwitch", "writeState", "stateRead",
             "writeEnded", "readKillStatus", "tempSaved", "tempSaveFailed", "moded", "renamed", "makePending", "removeTemp", "pendingMade", "stateExpired", "stateInterrupted",
             "probeSystem", "armSwitch", "switchArmRead", "switchArmExpired", "switchWaitEnd", "switchProbed", "switchArmEnded"]) bind(owner, name);
         // Each status read ends at once with the next line of `lines`; a
@@ -1419,6 +1531,30 @@ function killSwitchSuite(logic, service, profiles) {
     // Each write as the root script's header has it: a dot-prefixed file
     // in the state directory, its mode, the rename, then pending.
     const writeSteps = owner => owner.events.filter(event => Array.isArray(event) && ["temp", "chmod", "mv", "touch"].includes(event[0]));
+    // A release from either view overtakes an arm wait or an unfinished
+    // write. The old operation must not put a profile back or launch it.
+    const waitingForRelease = serviceOwner({ disk: textOf(OFFICE, "block"), lines: [null] });
+    waitingForRelease.startAction("profile-up", HOME, UP, null);
+    waitingForRelease.releasing = true;
+    waitingForRelease.releaseChanged();
+    assert.equal(waitingForRelease.stage, null);
+    assert.equal(waitingForRelease.killReader.stale, true);
+    assert.deepEqual(launched(waitingForRelease), []);
+    assert.deepEqual(writes(waitingForRelease), [textOf(HOME, "block")]);
+    assert.equal(waitingForRelease.startAction("profile-up", HOME, UP, null), "busy");
+    assert.equal(waitingForRelease.writeState(() => ({ mode: "block" }), () => {}), "busy");
+    waitingForRelease.releasing = false;
+    waitingForRelease.releaseChanged();
+    assert.equal(waitingForRelease.events.at(-1), "read-kill-switch");
+    const late = serviceOwner({ stall: "chmod" });
+    late.writeState(() => ({ mode: "block-lan" }), () => {});
+    const serial = late.stateWrite.serial;
+    late.releasing = true;
+    late.releaseChanged();
+    assert.equal(late.stateWrite, null);
+    late.releasing = false;
+    late.renamed(0, serial);
+    assert.equal(late.events.at(-1), "read-kill-switch", "the delayed rename forces a fresh read");
     const ended = (owner, kind, name, cause, reason, unrestored) => {
         assert.deepEqual([owner.stage, owner.profileAction, owner.stateWrite], [null, null, null], cause);
         assert.deepEqual(plain(owner.profileProblem), { uuid: kind, kind: "kill-switch", text: logic.stageProblem("profile-up", name, cause, reason, unrestored) }, cause);
@@ -1786,6 +1922,48 @@ function killSwitchSuite(logic, service, profiles) {
 // callback. No editor, profile or stored key is reached by these doubles.
 function editorSuite(logic, body = bodySource) {
     const profiles = { state: "available", rows: [{ uuid: HOME, name: "Home tunnel" }] };
+    const response = /function profileAnswer\(reply, kind, uuid\) \{([\s\S]*?)\n    \}/.exec(body);
+    assert.ok(response);
+    const warnings = [];
+    const owner = { profiles, shell: { requirements: { missing: [] } }, localProblem: "", expanded: true };
+    const answer = new Function("Logic", "owner", "console", "reply", "kind", "uuid", "with (owner) {" + response[1] + "}")
+        .bind(null, logic, owner, { warn: line => warnings.push(line) });
+    for (const [reply, kind, cause] of [
+        ["refused: profile=absent", "edit", /no longer available.*list/],
+        ["refused: profile=state", "profile-check", /connected.*switch/i],
+        ["refused: profile=state", "profile-down", /already off/],
+        ["refused: profile=state", "profile-up", /already on/],
+        ["refused: profile=state", "password", /no longer.*password.*switch/i],
+        ["refused: profile=type", "profile-check", /only.*WireGuard/],
+        ["refused: profile=network-sign-in", "profile-up", /signing in.*try again/i],
+        ["refused: password=value", "password", /empty.*null character.*enter it again/i],
+        ["unavailable", "password", /service.*open it again/],
+        ["refused: import=missing-tool", "import", /missing.*Import a VPN file/],
+        ["refused: tui=import reason=launcher-missing", "import", /terminal launcher.*connection editor/],
+        ["refused: notices=full limit=8", "install", /close.*notice.*try again/i],
+        ["refused: run=PRIVATE-FIXTURE", "edit", /editor.*could not tell why.*try again/i],
+        ["unknown PRIVATE-FIXTURE", "refresh", /refresh.*could not tell why.*try again/i],
+        ["busy", "profile-up", /wait.*change/i]
+    ]) {
+        assert.equal(answer(reply, kind, HOME), reply);
+        assert.match(owner.localProblem, cause, kind + " " + reply);
+        assert.doesNotMatch(owner.localProblem, /PRIVATE-FIXTURE|refused:/);
+    }
+    assert.doesNotMatch(JSON.stringify(warnings), /PRIVATE-FIXTURE/);
+    owner.profiles = { state: "no-answer", rows: [] };
+    answer("refused: profile=unavailable", "profile-up", HOME);
+    assert.match(owner.localProblem, /Try again/);
+    owner.expanded = false;
+    answer("refused: profile=unavailable", "profile-up", HOME);
+    assert.match(owner.localProblem, /open it again/);
+    owner.profiles = profiles;
+    owner.shell.requirements.missing = ["nm-connection-editor"];
+    answer("refused: requirements=editor reason=busy", "edit", HOME);
+    assert.match(owner.localProblem, /editor.*missing.*install offer/);
+    for (const reply of ["ok", "satisfied"]) {
+        assert.equal(answer(reply, "refresh"), reply);
+        assert.equal(owner.localProblem, "");
+    }
     for (const [kind, uuid, payload, expected] of [
         ["create", "", profiles, { argv: ["nm-connection-editor", "--create", "--type=vpn"] }],
         ["edit", HOME, profiles, { argv: ["nm-connection-editor", "--edit=" + HOME] }],
@@ -1814,7 +1992,7 @@ function editorSuite(logic, body = bodySource) {
                 requirements: { missing, offer(commands) { offers.push(plain(commands)); return "ok"; } },
                 run: { detached(argv) { launches.push(plain(argv)); return launchReply; } },
                 ipc: { call(verb, arg) { refreshes.push([verb, arg]); return "ok"; } }
-            }, answered(reply) { answers.push(reply); return reply; } };
+            }, profileAnswer(reply) { answers.push(reply); return reply; } };
         invoke(logic, profiles, owner, kind, uuid);
         assert.deepEqual(offers, expectedOffers);
         assert.deepEqual(launches, expectedLaunches);
@@ -1845,7 +2023,7 @@ function editorSuite(logic, body = bodySource) {
         let metadata = "connection.uuid:" + OFFICE + "\nvpn.service-type:org.freedesktop.NetworkManager.openvpn\nvpn.data:remote = before.example\n";
         const recreated = { leaseId: "replacement", leased: false, expanded, refreshOnReturn: false, Window: { active }, dialogTarget: null,
             shell: { ipc: { call(verb, arg) { calls.push([verb, arg]); recreated.server = savedServer(); return "ok"; } } },
-            answered(reply) { return reply; } };
+            profileAnswer(reply) { return reply; } };
         reopen(recreated);
         assert.deepEqual(calls, [["lease", JSON.stringify({ id: "replacement", open: true })]]);
         assert.equal(recreated.server, "before.example");
@@ -2191,7 +2369,7 @@ function leakCheckSuite(logic, service = serviceSource, leak = leakSource) {
         const handedReads = [];
         const owner = { killReady: ready, killStatus: null, killSettling: false, stage: null, killArm: null, killUnarmed: "", readKillStatus() {}, armRead() {}, switchArmRead() {},
             codeOf: done => done === null || done.status !== 0 ? -1 : done.code };
-        const reader = { running: false, completion, forCheck: true, settles: false, again: false };
+        const reader = { running: false, completion, forCheck: true, settles: false, again: false, stale: false };
         finishStatus(owner, logic, { text: completion === null ? "" : line }, { text: "" }, { stop() {} }, { warn() {} },
             { statusRead(read) { handedReads.push(read); } }, reader);
         assert.deepEqual(plain([owner.killStatus, handedReads]), plain([killStatus, [handed]]), name);
@@ -2206,7 +2384,7 @@ function leakCheckSuite(logic, service = serviceSource, leak = leakSource) {
         ["a switch wait in its probe", { killArm: { uuid: HOME, held: false, phase: "probe", expired: true, answered: true } }, false, []]
     ]) {
         const decided = [];
-        const reader = { running: false, completion: { code: 0, status: 0 }, forCheck: false, settles: false, again: true };
+        const reader = { running: false, completion: { code: 0, status: 0 }, forCheck: false, settles: false, again: true, stale: false };
         const owner = Object.assign({ killReady: false, killStatus: null, killSettling: false, stage: null, killArm: null, killUnarmed: "",
             readKillStatus() { if (starts) reader.running = true; }, armRead() { decided.push("stage"); }, switchArmRead() { decided.push("switch"); },
             codeOf: done => done === null || done.status !== 0 ? -1 : done.code }, wait);
@@ -2456,6 +2634,22 @@ function autoConnectSuite(logic, service = serviceSource, wired = wiredSource) {
     // capture's line over a read's.
     const unreadLine = logic.wiredCapture([null]).problem;
     const oneCable = logic.wiredCapture([]).problem;
+    assert.match(unreadLine, /router.*switch.*again/i);
+    assert.match(logic.autoConnectText({ kind: "unread" }), /network.*open it again/i);
+    assert.match(logic.autoConnectText({ kind: "unread", state: "no-answer" }), /VPN list.*Try again/);
+    assert.match(logic.autoConnectText({ kind: "unread", state: "not-running" }), /NetworkManager.*not running.*start/i);
+    const longName = "x".repeat(64);
+    for (const [kind, reason, step] of [
+        ["refused", logic.SIGN_IN_REASON, /sign-in.*Edit/],
+        ["failed", logic.problem("profile-up", longName, 4, { kind: "sign-in" }), /sign-in.*Edit/],
+        ["failed", logic.problem("profile-up", longName, 4, { kind: "password-tried" }), /could not tell why.*password/],
+        ["failed", logic.stageProblem("profile-up", longName, "timeout", "", false), /kill switch.*turn off/i],
+        ["failed", logic.problem("profile-up", longName.repeat(3), 4, { kind: "sign-in" }), /sign-in.*Edit/]
+    ]) {
+        const text = logic.autoConnectText({ kind, name: reason.includes(longName.repeat(3)) ? longName.repeat(3) : longName, reason });
+        assert.match(text, step, "a long name cannot displace the explanation or step");
+        assert.ok(core.statusValueFits("text", text), "the automatic connection status fits the published text slot");
+    }
     assert.ok(unreadLine !== "" && oneCable !== unreadLine, "an unread capture has its own line");
     for (const [name, identities, problem, line] of [
         ["no read yet publishes no line", null, "", ""],
@@ -2623,7 +2817,7 @@ function autoConnectSuite(logic, service = serviceSource, wired = wiredSource) {
     // its reason, one a passing state gives shows none.
     const officeRow = hotelRead.profiles.rows.find(row => row.uuid === OFFICE);
     for (const [reply, pending, problem] of [["ok", false, null], ["busy", true, null], ["refused: profile=reading", true, null],
-        ["refused: profile=no-answer", true, null], ["refused: profile=connecting", true, null], ["refused: profile=state", true, null],
+        ["refused: profile=no-answer", true, "refused"], ["refused: profile=connecting", true, null], ["refused: profile=state", true, null],
         ["refused: profile=unavailable", true, null], ["refused: profile=kill-switch", true, "refused"], ["refused: profile=plugin-needed", true, "refused"],
         ["refused: profile=sign-in", true, "refused"], ["refused: profile=unsupported", true, "refused"]]) {
         const got = plain(logic.autoConnectReply({ seen: HOTEL, pending: false, problem: null }, reply, officeRow, "a reason"));
@@ -2641,13 +2835,42 @@ function autoConnectSuite(logic, service = serviceSource, wired = wiredSource) {
         const found = new RegExp("function " + name + "\\(([^)]*)\\) \\{([\\s\\S]*?)\\n    \\}").exec(source);
         assert.ok(found, name);
         const params = found[1].split(",").map(param => param.trim()).filter(param => param !== "");
-        owner[name] = new Function("Logic", "owner", "console", ...params, "with (owner) {" + found[2] + "}").bind(null, logic, owner, { log() {}, warn() {} });
+        owner[name] = new Function("Logic", "Reply", "owner", "console", ...params, "with (owner) {" + found[2] + "}").bind(null, logic, reply, owner, { log() {}, warn() {} });
     };
+    const damaged = "refused: user-config=malformed path=/fixture/not-the-settings-file";
+    let opened;
+    const automatic = { shell: { configure: { set: () => damaged }, settings: { trustedNetworks: [] },
+        surfaces: { openPage(page, tab, done) { opened = { page, tab, done }; return "ok"; } } },
+        replied() {}, failedSave: null };
+    automatic.root = automatic;
+    for (const name of ["save", "saveProblem", "openSettingsFile"]) serviceFunction(automatic, name, automaticSource);
+    const file = reply.settingsFileReference();
+    for (const key of ["autoConnect", "trustedNetworks"]) {
+        automatic.save(key, []);
+        assert.equal(automatic.saveProblem(key), reply.settingsFile.message + " " + file.reference);
+        assert.equal(automatic.saveProblem(key === "autoConnect" ? "trustedNetworks" : "autoConnect"), "");
+        opened = null;
+        automatic.openSettingsFile("file:unrelated");
+        assert.equal(opened, null);
+        automatic.openSettingsFile(file.page);
+        assert.deepEqual([opened.page, opened.tab], [file.page, ""]);
+        opened.done("refused: tui=core/edit reason=busy-other");
+        assert.match(automatic.saveProblem(key), /Close the other editor window/);
+        assert.doesNotMatch(automatic.saveProblem(key), /fixture/);
+    }
+    const capture = { wiredIdentity: { value: [{ subnet: "192.0.2.0/24", router: "02:00:5e:00:53:01" }] },
+        shell: automatic.shell, wiredProblem: "", wiredFileError: false };
+    serviceFunction(capture, "captured");
+    capture.captured();
+    assert.deepEqual([capture.wiredFileError, capture.wiredProblem], [true, reply.settingsFile.message]);
+    capture.shell.configure.set = () => "ok";
+    capture.captured();
+    assert.deepEqual([capture.wiredFileError, capture.wiredProblem], [false, ""]);
     const autoOwner = (reply, fields = {}) => {
         const owner = Object.assign({ registered: true, autoMemory: logic.autoConnectStart(), autoChoice: LAB, autoAction: "", autoProbe: "", trusted: { wifi: [WIFI], wired: [] },
             wiredCapturing: false, wiredProblem: "", launched: [],
             networks: hotelRead.networks, profiles: hotelRead.profiles, profileAction: null, stateWrite: null, stage: null, killArm: null, killStep: { state: "absent", reason: "" },
-            killSwitch: null, portalSignIn: { actuating: false, blocksConnect: false }, asked: [], probes: [], reply, probeReply: "ok",
+            killSwitch: null, portalSignIn: { actuating: false, blocksConnect: false }, asked: [], probes: [], reply, probeReply: "ok", releasing: false,
             shell: { requirements: { missing: [] }, system: { refresh(done) { owner.probes.push(done); return owner.probeReply; } } },
             actProfile(request) { owner.asked.push(plain(request)); return owner.reply; } }, fields);
         owner.root = owner;
@@ -3175,7 +3398,7 @@ for (const [before, after] of [
     ['text: retry && root.calloutProblem === "" ? "NetworkManager did not answer." : root.calloutProblem', 'text: retry ? "NetworkManager did not answer." : root.calloutProblem'],
     ['title: retry && root.calloutProblem !== "" ? "NetworkManager did not answer." : ""', 'title: ""'],
     ['linkText: retry ? "Try again" : ""', 'linkText: ""'],
-    ['onActivated: root.answered(root.shell.ipc.call("refresh", ""), "VGS could not refresh VPNs.")', 'onActivated: root.answered("ok")'],
+    ['onActivated: root.profileAnswer(root.shell.ipc.call("refresh", ""), "refresh")', 'onActivated: root.profileAnswer("ok", "refresh")'],
     ['readonly property bool retry: root.expanded && root.profiles.state === "no-answer"', 'readonly property bool retry: false']
 ]) {
     assert.ok(bodySource.includes(before), before);
@@ -3375,7 +3598,7 @@ try {
         ["a failed action records its profile", "root.profileProblem = { uuid: action.uuid,", "root.profileProblem = { uuid: \"\","],
         ["missing import tools offer setup", "if (needed.length > 0)", "if (false)"],
         ["import availability", 'if (profiles.state !== "available")', 'if (false)'],
-        ["import completion refreshes", '() => root.readProfiles()', '() => {}'],
+        ["import completion refreshes", 'root.importProblem = Logic.importFailure(end);\n            root.readProfiles();', 'root.importProblem = Logic.importFailure(end);'],
         ["an unchanged uuid set reads no details", "if (Logic.detailsKey(next) !== detailsRead) readDetails();", "readDetails();"],
         ["an activated profile drops its failure", 'failures = kept(failures, row => row.state !== "activated");', "failures = kept(failures, row => true);"],
         ["a profile no longer activated drops its address", 'addresses = kept(addresses, row => row.state === "activated");', "addresses = kept(addresses, row => true);"],
@@ -3384,7 +3607,7 @@ try {
         ["a password connect is marked", "password: feed !== null }", "password: false }"],
         ["a password connect holds its feed", "connectFeed = feed;", ""],
         ["one change at a time", 'if (changeBusy) return "busy";', ""],
-        ["a switch arm wait holds every change", 'readonly property bool killBusy: stateWrite !== null || stage !== null || killArm !== null', 'readonly property bool killBusy: stateWrite !== null || stage !== null'],
+        ["a switch arm wait holds every change", 'readonly property bool killBusy: stateWrite !== null || stage !== null || killArm !== null || releasing', 'readonly property bool killBusy: stateWrite !== null || stage !== null || releasing'],
         ["a profile change in flight holds every change", 'readonly property bool changeBusy: profileAction !== null || killBusy', 'readonly property bool changeBusy: killBusy'],
         ["a switch change that leaves the switch on waits for its table", '            if (wait !== null) {\n                root.armSwitch(wait);', '            if (false) {\n                root.armSwitch(wait);'],
         ["a held switch wait decides only at the deadline", ' && (!killArm.held || killArm.expired)) {', ') {'],
@@ -3422,7 +3645,7 @@ try {
         ["a read-back after the rename does not fail the write", '            if (stateFile.text() !== stateWrite.text) console.warn("vpn: operation=kill-switch-write completion=read-back-differs");\n            writeEnded(true);', '            writeEnded(stateFile.text() === stateWrite.text);'],
         ["a failed touch does not fail the write", 'if (code !== 0) console.warn("vpn: operation=kill-switch-pending completion=failed code=" + code);', 'if (code !== 0) { writeEnded(false); return; }'],
         ["one writer", 'if (stateWrite !== null || stateModer.running', 'if (stateModer.running'],
-        ["the write's deadline ends the write", '        writeEnded(stateWrite.committed === true);\n    }\n    function writeEnded', '    }\n    function writeEnded'],
+        ["the write's deadline ends the write", '        writeEnded(cause !== "release" && stateWrite.committed === true);\n    }\n    function writeEnded', '    }\n    function writeEnded'],
         ["the deadline signals a running step", "if (step.running) step.signal(9);", "if (false) step.signal(9);"],
         ["a late step of an ended write does nothing", '        if (stateWrite === null || stateWrite.phase !== "mode" || stateWrite.serial !== serial) return;\n', ''],
         ["a failed save removes its file", '        if (stateWrite !== null && stateWrite.phase === "save") removeTemp();', '        if (stateWrite !== null && stateWrite.phase === "save") writeEnded(false);'],
@@ -3589,8 +3812,8 @@ try {
         ["a connect's check starts for WireGuard alone", "if (!Logic.checkReads(profiles.rows.find", "if (false && !Logic.checkReads(profiles.rows.find"],
         ["the check's status read runs while the step is not set up", 'if (!registered || !(killReady || killStep?.reason === "units-failed" || checkWantsStatus)) return;', 'if (!registered || !(killReady || killStep?.reason === "units-failed")) return;'],
         ["a step that rules out a table hands none", 'if (Logic.checkKillPlan(killStep) === "none") {', "if (!killReady) {"],
-        ["the check's own read leaves the switch's reading", '            if (root.killReady || root.killStep?.reason === "units-failed") {\n                const failed', "            if (true) {\n                const failed"],
-        ["the status read hands the check its reading", "leakCheck.statusRead(Logic.checkKillStatus(root.killReady, next, completion !== null));", "leakCheck.statusRead(next);"],
+        ["the check's own read leaves the switch's reading", '            if (!stale && !root.releasing && (root.killReady || root.killStep?.reason === "units-failed")) {\n                const failed', "            if (true) {\n                const failed"],
+        ["the status read hands the check its reading", "leakCheck.statusRead(stale || root.releasing ? null : Logic.checkKillStatus(root.killReady, next, completion !== null));", "leakCheck.statusRead(next);"],
         ["a wait whose again starts no read decides at this end", '            if (!running) {\n                if (root.stage', '            if (false) {\n                if (root.stage']
     ]) {
         assert.equal(serviceSource.split(needle).length - 1, 1, name);

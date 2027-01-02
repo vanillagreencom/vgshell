@@ -65,6 +65,7 @@ vpn_private='office-ca\.pem|/home/fixture|fixture-user|xTIBA5rboUvnH4htodjb6e697
 
 vpn_refresh() { ipc vgs.vpn invoke refresh ""; }
 vpn_act() { ipc vgs.vpn invoke action "{\"kind\":\"$1\",\"id\":\"$2\"}"; }
+vpn_kill_read() { ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; v=json.load(sys.stdin).get("killSwitchState"); print("unpublished" if v is None else json.dumps(v.get(sys.argv[1])))' "$1"; }
 vpn_profiles() { ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; v=json.load(sys.stdin).get("profiles"); k=sys.argv[1]; print("unpublished" if v is None else json.dumps(v[k]) if k in v else "absent")' "$1"; }
 # The published rows as [uuid, name, type, state, service, server, address, failure].
 vpn_rows() { ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; v=json.load(sys.stdin).get("profiles"); print("unpublished" if v is None else json.dumps([[r[k] for k in ("uuid","name","type","state","service","server","address","failure")] for r in v["rows"]]))'; }
@@ -565,10 +566,10 @@ vpn_restore_nmcli() {
   return "$status"
 }
 
-vpn_kill_fixture() { # ready|remove
-  if [[ $1 == ready ]]; then
+vpn_kill_fixture() { # needed|ready|remove
+  if [[ $1 == ready || $1 == needed ]]; then
     vpn_kill_fixture_active=true
-    devices_vpn_kill_tree ready
+    devices_vpn_kill_tree "$1"
   else
     devices_vpn_kill_tree remove || return
     vpn_kill_fixture_active=false
@@ -735,11 +736,16 @@ expect "the bar tooltip counts the connected profiles" true vpn_tooltip_names 2
 device_reply nmcli 0 "" connection down uuid "$vpn_home"
 device_reply nmcli 0 "" connection modify uuid "$vpn_home" connection.autoconnect no
 device_reply nmcli 0 "" connection modify uuid "$vpn_lab" connection.autoconnect no
+vpn_kill_fixture needed || return 1
+rescan "the private inventory can check for a kill switch"
+expect_poll "the inventory confirms no kill switch has been set up" '"never-set-up"' vpn_kill_read reason
 read_count vpn_before "disconnect: nmcli calls are unreadable" vpn_call_count
 vpn_press "Home tunnel" Switch "" || fail "the switch of Home tunnel could not be pressed"
 expect_poll "the on switch writes autoconnect no, with no kill switch, then hands NetworkManager down with the uuid" \
   "[[\"connection\", \"modify\", \"uuid\", \"$vpn_home\", \"connection.autoconnect\", \"no\"], [\"connection\", \"down\", \"uuid\", \"$vpn_home\"]]" vpn_reconnect_calls "$vpn_before"
 expect_poll "the disconnect ends" null vpn_profiles action
+vpn_kill_fixture remove || return 1
+rescan "the private inventory returns to its initial tools"
 vpn_plant "$vpn_home=" "$vpn_lab=activated"
 expect "a refresh reads Home tunnel off" ok vpn_refresh
 expect_poll "Home tunnel: Off" 'off|false|free|false|' vpn_row "$vpn_home" "Home tunnel"
@@ -802,6 +808,8 @@ read_count vpn_before "retry: nmcli calls are unreadable" vpn_call_count
 expect "an IPC retry after the editor runs a plain up" ok vpn_act profile-up "$vpn_travel"
 expect_poll "the IPC connect runs up again" "[[\"connection\", \"up\", \"uuid\", \"$vpn_travel\"]]" vpn_changes "$vpn_before"
 expect_poll "Travel L2TP: Could not connect in the danger tone" 'failed|false|free|false|danger' vpn_row "$vpn_travel" "Travel L2TP"
+expect_poll "the plain connect names Travel L2TP, why the cause is uncertain and what to do" \
+  '"VGS could not connect Travel L2TP. VGS could not tell why. Try again."' vpn_named window Callout vpn-problem text
 expect_poll "the failed connect keeps shield-alert in the warning tone" 'shield-alert|false|warning' vpn_bar
 rescan "a requirements rescan starts"
 expect_poll "the rescan clears Branch IPsec's sign-in failure" 'off|false|free|false|' vpn_row "$vpn_branch" "Branch IPsec"
@@ -898,6 +906,8 @@ vpn_connect_world failed run
 expect_poll "the failed password connect leaves Travel L2TP asking again" '"password-tried"' vpn_failure "$vpn_travel"
 expect_poll "the failed password connect opens the prompt again" true vpn_prompt panel
 expect "the reopened prompt shows its retry line" true vpn_named panel DisplayedText vpn-password-retry visible
+expect "a failed connect does not identify a wrong password" \
+  '"VGS could not connect this VPN. It could not tell why. Check the password and try again."' vpn_named panel DisplayedText vpn-password-retry text
 expect_poll "the reopened prompt's field holds the keys" true vpn_named panel TextField vpn-password activeFocus
 expect "the reopened field is empty" 0 vpn_named panel TextField vpn-password length
 expect "Travel L2TP still reads Needs password" needs-password vpn_key panel "$vpn_travel"
@@ -1034,8 +1044,33 @@ expect "auto: System Settings opens on VPN" ok ipc shell summon window vgs.syste
 expect_poll "auto: Connect automatically shows Lab tunnel" '"Lab tunnel"' vpn_named window Select vpn-auto-connect currentText
 expect_poll "auto: Trusted networks draws Fixture Wi-Fi untrusted" false vpn_named window Switch "vpn-trusted:$vpn_wifi" checked
 expect "auto: Trusted networks draws Hotel Wi-Fi untrusted" false vpn_named window Switch "vpn-trusted:$vpn_hotel" checked
+vpn_before_error="$sandbox/vpn-before-error.json"
+cp -- "$home/.config/vgshell/shell.json" "$vpn_before_error"
+expected_errors+=('config: .*shell[.]json malformed:')
+user_config_write python3 - "$vpn_before_error" <<'PY_VPN_FILE'
+import json, sys
+with open(sys.argv[1]) as source:
+    config = json.load(source)
+config["plugins"] = 42
+print(json.dumps(config))
+PY_VPN_FILE
+expect_poll "auto: the malformed file takes the notice keyboard" true ipc smoke noticeFocused
+type_keys -k Escape || fail "auto: the settings notice did not dismiss"
+expect_poll "auto: the notice releases the keyboard" absent ipc smoke noticeKeyboardMode
+vpn_scoped_press ContentRow "Fixture Wi-Fi" Switch "" || fail "auto: the switch did not try the refused change"
+vpn_error_words='Not saved. Your settings file has an error, so VGS keeps the last working settings. [Open settings file](file:vgshell%2Fshell.json)'
+expect_poll "auto: the trusted list explains the refused change" "\"$vpn_error_words\"" vpn_named window LinkText vpn-trusted-save text
+expect "auto: the refused change leaves Fixture Wi-Fi untrusted" false vpn_named window Switch "vpn-trusted:$vpn_wifi" checked
+forget_record
+click_link "System Settings" vgs.vpn "$vpn_error_words" "Open settings file" || fail "auto: the settings link did not take the click"
+expect_poll "auto: the trusted list opens the user's settings file" "$(words core/edit "$core_vgshell" edit vgshell/shell.json)" recorded_tail
+expect_run_end "auto: the settings editor ends" core/edit
+user_config_restore "$vpn_before_error"
+vpn_file_state() { ipc shell listPlugins | py_reply 'import json,sys; print(json.load(sys.stdin)["config"]["user"])'; }
+expect_poll "auto: the settings file is readable again" loaded vpn_file_state
 vpn_scoped_press ContentRow "Fixture Wi-Fi" Switch "" || fail "auto: the Trusted networks switch of Fixture Wi-Fi could not be pressed"
 expect_poll "auto: the switch saves Fixture Wi-Fi by its profile" "[\"$vpn_wifi\"]" vpn_trusted_saved
+expect_poll "auto: the successful retry clears the refusal" '""' vpn_named window LinkText vpn-trusted-save text
 expect_poll "auto: Fixture Wi-Fi reads trusted" true vpn_named window Switch "vpn-trusted:$vpn_wifi" checked
 expect "auto: System Settings closes" ok ipc shell hide window vgs.system
 read_count vpn_before "auto: nmcli calls are unreadable" vpn_call_count
@@ -1121,7 +1156,6 @@ vpn_kill_file() { if [[ -f $vpn_kill_state ]]; then python3 -c 'import json,sys;
 # vpn_kill_write MEANT MODE PORTAL: the state file holding those keys.
 vpn_kill_write() { printf 'version=1\nmeant-on=%s\nkill-switch=%s\nportal-until=%s\n' "$1" "$2" "$3" >"$vpn_kill_state"; } # MEANT MODE PORTAL
 vpn_kill_text() { python3 -c 'import json,sys; print(json.dumps("version=1\nmeant-on=%s\nkill-switch=%s\nportal-until=%s\n" % tuple(sys.argv[1:])))' "$@"; } # MEANT MODE PORTAL
-vpn_kill_read() { ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; v=json.load(sys.stdin).get("killSwitchState"); print("unpublished" if v is None else json.dumps(v.get(sys.argv[1])))' "$1"; }
 vpn_kill_pending() { [[ -e $devices_vpn_kill_root/vpn/pending ]] && echo present || echo absent; }
 vpn_kill_problem() { ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; v=json.load(sys.stdin).get("profiles") or {}; print(json.dumps(v.get("problem") != ""))'; }
 # Whether the kill switch's own row carries a problem line.
@@ -1193,6 +1227,15 @@ if [[ $vpn_kill_declared == true ]]; then
   expect_poll "the refused press reads the kill switch step set up, with no rescan" '"ready"' vpn_kill_read step
   expect_poll "no state file reads off" '"off"' vpn_kill_read mode
   expect_poll "profiles publish behind the kill switch" '"available"' vpn_profiles state
+  expect "VPN opens for recovery" ok ipc shell summon window vgs.system '{"pane":"vgs.vpn"}'
+  expect_poll "VPN offers recovery" true vpn_named window Button vpn-kill-switch-off visible
+  vpn_pane_action_press 'Turn off the VPN kill switch' || fail "the release button could not be pressed"
+  expect_poll "VPN asks before releasing protection" true vpn_named window Dialog vpn-kill-switch-confirm visible
+  expect_poll "the question starts on Cancel" '["Button","Cancel"]' vpn_focus
+  type_keys -k Escape || fail "the release question could not be canceled"
+  expect_poll "the question closes" false vpn_named window Dialog vpn-kill-switch-confirm visible
+  expect "Cancel preserves the state file" absent vpn_kill_pending
+  expect "VPN closes after the question" ok ipc shell hide window vgs.system
   expect "the switch's IPC turns the kill switch on" ok ipc vgs.vpn invoke kill-switch block
   expect_poll "the service writes kill-switch=block" "$(vpn_kill_text "" block 0)" vpn_kill_file
   expect "the write leaves the pending file" present vpn_kill_pending

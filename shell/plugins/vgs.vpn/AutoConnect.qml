@@ -31,6 +31,12 @@ Column {
     readonly property var networks: values.networks !== undefined && values.networks !== null ? values.networks : Logic.emptyNetworks("reading")
     readonly property var trusted: Logic.trustedRead(shell === null ? [] : shell.settings.trustedNetworks)
     readonly property var wired: values.wired !== undefined && values.wired !== null ? values.wired : ({ value: "", problem: "" })
+    property var failedSave: null
+    readonly property bool wiredFileError: wired.fileError === true
+    onWiredFileErrorChanged: {
+        if (wiredFileError) failedSave = { key: "wired", message: wired.problem, action: Reply.settingsFile.action };
+        else if (failedSave?.key === "wired") failedSave = null;
+    }
 
     // Saved entries can outlive the connection that supplied them.
     readonly property var saved: shell === null ? [] : shell.settings.trustedNetworks
@@ -50,7 +56,21 @@ Column {
 
     function save(key, value) {
         const reply = shell.configure.set(key, value);
+        failedSave = Reply.saveRefusal(key, reply);
         replied(reply, Reply.line(reply));
+    }
+
+    function saveProblem(key) {
+        if (failedSave?.key !== key) return "";
+        return failedSave.message + (failedSave.action === "" ? "" : " " + Reply.settingsFileReference().reference);
+    }
+
+    function openSettingsFile(page) {
+        const save = failedSave;
+        if (save === null || save.action === "" || page !== Reply.settingsFileReference().page) return;
+        Reply.openSettingsFile(shell.surfaces, save, result => {
+            if (root.failedSave === save) root.failedSave = result;
+        });
     }
 
     ModalDialog {
@@ -74,7 +94,8 @@ Column {
                 inline: true
                 label: root.schema.autoConnect === undefined ? "" : root.schema.autoConnect.label
                 info: root.schema.autoConnect === undefined ? "" : root.schema.autoConnect.info
-                error: typeof root.values.autoConnectProblem === "string" ? root.values.autoConnectProblem : ""
+                error: [root.values.autoConnectProblem, root.saveProblem("autoConnect")].filter(text => typeof text === "string" && text !== "").join("\n")
+                onHintPageActivated: (page, tab) => root.openSettingsFile(page)
 
                 Select {
                     objectName: "vpn-auto-connect"
@@ -103,9 +124,19 @@ Column {
             width: root.width
             visible: text !== ""
             role: "hint"
-            text: root.networks.state === "unreadable" ? "VGS could not read your saved networks"
+            text: root.networks.state === "unreadable" ? "VGS could not read your saved networks. Close this window and open it again to retry."
                 : ""
             wrapMode: Text.Wrap
+        }
+        LinkText {
+            objectName: "vpn-trusted-save"
+            width: root.width
+            visible: text !== ""
+            role: "hint"
+            color: Theme.color.danger
+            text: root.saveProblem("trustedNetworks")
+            wrapMode: Text.Wrap
+            onPageActivated: (page, tab) => root.openSettingsFile(page)
         }
         EntryList {
             width: root.width
@@ -127,11 +158,11 @@ Column {
             visible: root.networks.activeWired.length > 0
             iconName: "ethernet-port"
             text: root.networks.wiredName
-            secondary: root.wired.problem !== "" ? root.wired.problem : "Wired · Connected"
-            secondaryTone: root.wired.problem !== "" ? "danger" : ""
+            secondary: root.wired.problem !== "" && root.failedSave?.key !== "wired" ? root.wired.problem : "Wired · Connected"
+            secondaryTone: root.wired.problem !== "" && root.failedSave?.key !== "wired" ? "danger" : ""
             // A problem line wraps rather than elides: the two-cables line is
             // longer than a narrow row.
-            secondaryWraps: root.wired.problem !== ""
+            secondaryWraps: root.wired.problem !== "" && root.failedSave?.key !== "wired"
             trailing: [
                 Switch {
                     objectName: "vpn-trusted-wired"
@@ -142,11 +173,25 @@ Column {
                     onToggled: {
                         const wanted = checked;
                         checked = Qt.binding(() => root.wired.value !== "" && root.trusted.wired.indexOf(root.wired.value) !== -1);
-                        if (wanted) root.replied(root.shell.ipc.call("trust-wired", ""), "VGS could not read this network.");
-                        else root.save("trustedNetworks", Logic.trustedChange(root.shell.settings.trustedNetworks, root.wired.value, false));
+                        if (wanted) {
+                            root.failedSave = null;
+                            const reply = root.shell.ipc.call("trust-wired", "");
+                            root.replied(reply, reply === "refused: wired=inactive" ? "No wired network is active. Connect a cable and try again."
+                                : "VGS could not read this network. It could not tell why. Try again.");
+                        } else root.save("trustedNetworks", Logic.trustedChange(root.shell.settings.trustedNetworks, root.wired.value, false));
                     }
                 }
             ]
+        }
+        LinkText {
+            objectName: "vpn-wired-save"
+            width: root.width
+            visible: text !== ""
+            role: "hint"
+            color: Theme.color.danger
+            text: root.saveProblem("wired")
+            wrapMode: Text.Wrap
+            onPageActivated: (page, tab) => root.openSettingsFile(page)
         }
         Repeater {
             // Keyed rows keep a switch's focus while the list is read again:

@@ -13,7 +13,7 @@ FocusScope {
     id: root
 
     property var shell: null
-    property string problem: ""
+    property var failedSave: null
     readonly property var appearance: shell === null ? null : shell.appearance
     readonly property var styles: appearance === null ? [] : appearance.keys.motionStyle.options
     readonly property var styleNames: ({ smooth: "Smooth", snappy: "Snappy", none: "None" })
@@ -22,9 +22,15 @@ FocusScope {
     function open(payloadJson) {}
     function close() {}
 
-    function answer(reply) {
-        problem = Reply.line(reply);
+    function answer(key, reply) {
+        failedSave = Reply.saveRefusal(key, reply);
         if (reply !== "ok") console.warn("motion: appearance " + reply);
+    }
+    function openSettingsFile() {
+        const save = failedSave;
+        Reply.openSettingsFile(shell.surfaces, save, result => {
+            if (root.failedSave === save) root.failedSave = result;
+        });
     }
 
     function openHyprlandConfig() {
@@ -59,11 +65,13 @@ FocusScope {
                 id: motionRow
                 width: parent.width
                 label: "Animations"
+                refusal: root.failedSave?.key === "motion" ? root.failedSave : null
+                onRefusalActivated: root.openSettingsFile()
                 themeOffered: true
                 source: root.sourceOf("motion")
                 themeValue: root.themeOf("motion")
                 userValue: root.valueOf("motion")
-                onUseThemeValue: root.answer(root.shell.appearance.unset("motion"))
+                onUseThemeValue: root.answer("motion", root.shell.appearance.unset("motion"))
                 formatValue: value => value === true ? "on" : "off"
                 Switch {
                     id: motionSwitch
@@ -73,7 +81,7 @@ FocusScope {
                     onToggled: {
                         const wanted = checked;
                         checked = Qt.binding(() => motionRow.shownValue === true);
-                        root.answer(root.shell.appearance.set("motion", wanted));
+                        root.answer("motion", root.shell.appearance.set("motion", wanted));
                     }
                 }
             }
@@ -82,16 +90,18 @@ FocusScope {
                 id: styleRow
                 width: parent.width
                 label: "Style"
+                refusal: root.failedSave?.key === "motionStyle" ? root.failedSave : null
+                onRefusalActivated: root.openSettingsFile()
                 themeOffered: true
                 source: root.sourceOf("motionStyle")
                 themeValue: root.themeOf("motionStyle")
                 userValue: root.valueOf("motionStyle")
-                onUseThemeValue: root.answer(root.shell.appearance.unset("motionStyle"))
+                onUseThemeValue: root.answer("motionStyle", root.shell.appearance.unset("motionStyle"))
                 formatValue: value => root.styleNames[value] || String(value)
                 Select {
                     model: root.styles.map(style => root.styleNames[style] || style)
                     currentIndex: root.styles.indexOf(styleRow.shownValue)
-                    onActivated: index => root.answer(root.shell.appearance.set("motionStyle", root.styles[index]))
+                    onActivated: index => root.answer("motionStyle", root.shell.appearance.set("motionStyle", root.styles[index]))
                 }
             }
 
@@ -99,11 +109,13 @@ FocusScope {
                 id: speedRow
                 width: parent.width
                 label: "Speed"
+                refusal: root.failedSave?.key === "motionSpeed" ? root.failedSave : null
+                onRefusalActivated: root.openSettingsFile()
                 themeOffered: true
                 source: root.sourceOf("motionSpeed")
                 themeValue: root.themeOf("motionSpeed")
                 userValue: root.valueOf("motionSpeed")
-                onUseThemeValue: root.answer(root.shell.appearance.unset("motionSpeed"))
+                onUseThemeValue: root.answer("motionSpeed", root.shell.appearance.unset("motionSpeed"))
                 formatValue: value => root.speedText(value)
                 SavedSlider {
                     from: root.appearance === null ? 1 : root.appearance.keys.motionSpeed.min
@@ -111,7 +123,7 @@ FocusScope {
                     stepSize: 0.25
                     formatValue: value => root.speedText(value)
                     shown: speedRow.shownValue === undefined ? 1 : speedRow.shownValue
-                    onSaved: value => root.answer(root.shell.appearance.set("motionSpeed", value))
+                    onSaved: value => root.answer("motionSpeed", root.shell.appearance.set("motionSpeed", value))
                 }
             }
 
@@ -119,13 +131,16 @@ FocusScope {
                 id: windowsRow
                 width: parent.width
                 label: "Window animations"
-                info: "Windows open, close and move in the style and at the speed set here."
+                refusal: root.failedSave?.key === "windowAnimations" ? root.failedSave : null
+                onRefusalActivated: root.openSettingsFile()
+                info: "Windows open, close and move in the style and at the speed set here. Turn this off to use the animations in " + PageReference.fileReference("your own Hyprland config", "hypr/hyprland.lua") + "."
+                onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                 source: root.appearance === null ? "hyprland" : root.sourceOf("windowAnimations")
                 userValue: true
                 hyprland: root.shell === null ? null : root.shell.hyprland
                 path: root.appearance === null ? "" : root.appearance.keys.windowAnimations.hyprland
                 formatValue: value => value === true ? "on" : "off"
-                onUseHyprlandValue: root.answer(root.shell.appearance.unset("windowAnimations"))
+                onUseHyprlandValue: root.answer("windowAnimations", root.shell.appearance.unset("windowAnimations"))
                 onOpenHyprlandConfig: root.openHyprlandConfig()
                 Switch {
                     size: "sm"
@@ -134,19 +149,10 @@ FocusScope {
                     onToggled: {
                         const wanted = checked;
                         checked = Qt.binding(() => windowsRow.source === "user");
-                        root.answer(wanted ? root.shell.appearance.set("windowAnimations", true) : root.shell.appearance.unset("windowAnimations"));
+                        root.answer("windowAnimations", wanted ? root.shell.appearance.set("windowAnimations", true) : root.shell.appearance.unset("windowAnimations"));
                     }
                 }
             }
-        }
-
-        Label {
-            visible: root.problem !== ""
-            width: parent.width
-            role: "hint"
-            color: Theme.color.danger
-            text: root.problem
-            wrapMode: Text.Wrap
         }
     }
 }

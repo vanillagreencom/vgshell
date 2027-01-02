@@ -46,7 +46,7 @@ Item {
     function start(address) {
         const device = Logic.deviceAt(Bluetooth.devices.values, address);
         if (device === null) {
-            console.warn("bluetooth: pair " + address + " reason=unknown");
+            run(Logic.pairStep(current, { type: "start", absent: true }));
             return;
         }
         run(Logic.pairStep(current, { type: "start", address: address, name: Logic.deviceName(device) }));
@@ -55,17 +55,19 @@ Item {
     // The dialog's accept answer to the open prompt; answers the agent's
     // reply.
     function answer(value) {
+        if (request === null) return null;
         const reply = shell.bluetoothAgent.answer(request.id, value);
-        if (reply !== "ok") console.warn("bluetooth: answer " + reply);
+        if (reply !== "ok") console.warn("bluetooth: answer refused");
         return reply;
     }
 
     // The dialog's Cancel, Decline or Escape on the open prompt.
     function dismiss() {
         const entry = request;
+        if (entry === null) return;
         const effect = Logic.promptDismiss(entry.kind);
         const reply = shell.bluetoothAgent.answer(entry.id, effect.answer);
-        if (reply !== "ok") console.warn("bluetooth: dismiss " + reply);
+        if (reply !== "ok") console.warn("bluetooth: dismiss refused");
         if (effect.cancels) run(Logic.pairStep(current, { type: "cancel" }));
     }
 
@@ -104,7 +106,7 @@ Item {
                 throw new Error("bluetooth: pair effect " + JSON.stringify(effect) + " is not one of begin-lease, pair, cancel-pair, release-lease, trust-connect, arm-clock, disarm-clock");
             }
         }
-        if (current.phase === "failed" && step.effects.length > 0) console.warn("bluetooth: pair " + current.address + " reason=" + current.reason);
+        if (current.phase === "failed" && step.effects.length > 0) console.warn("bluetooth: pair reason=" + current.reason);
     }
 
     // A code to type on the other device stays listed until it is
@@ -117,7 +119,15 @@ Item {
     // The prompts that keep a pairing running.
     function openPrompts() { return requests.filter(entry => entry.kind !== "cancel").length; }
 
-    onLeaseStateChanged: if (leaseState !== "") run(Logic.pairStep(current, { type: "lease", state: leaseState }))
+    // Releasing a refused lease writes the very model leaseState reads.
+    // Wait until the binding has settled, then use the latest state of
+    // this lease only. A ready lease can already be refused by then.
+    function readLease(held) {
+        if (held === null || held !== lease) return;
+        run(Logic.pairStep(current, { type: "lease", state: held.state, refusal: held.refusal }));
+    }
+
+    onLeaseStateChanged: if (leaseState !== "") Qt.callLater(root.readLease, lease)
     onTargetPairedChanged: if (targetPaired) run(Logic.pairStep(current, { type: "paired" }))
     onTargetPairingChanged: if (!targetPairing) run(Logic.pairStep(current, { type: "pair-ended", open: openPrompts() }))
     onTargetGoneChanged: if (targetGone) run(Logic.pairStep(current, { type: "gone" }))

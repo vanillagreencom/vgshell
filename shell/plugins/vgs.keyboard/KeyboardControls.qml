@@ -6,7 +6,10 @@ import "KeyboardLogic.js" as Logic
 Column {
     id: root
     property var shell: null
-    property string problem: ""
+    property bool layoutLimit: false
+    property string shortcutProblem: ""
+    readonly property string problem: layoutLimit ? "You can use up to four layouts." : shortcutProblem
+    property var failedSave: null
     property int layoutChoice: 0
     property int variantChoice: 0
     readonly property int statusRevision: shell === null ? 0 : shell.status.revision
@@ -56,9 +59,10 @@ Column {
 
     function addSource() {
         const result = Logic.addSource(sources, catalog[layoutChoice].code, variants[variantChoice].code);
-        if (!result.ok) { problem = "You can use up to four layouts."; return; }
+        layoutLimit = !result.ok;
+        if (layoutLimit) return;
         saveSources(result.rows);
-        if (problem === "") {
+        if (failedSave === null) {
             addRow.expanded = false;
             addRow.focusItem.forceActiveFocus(Qt.TabFocusReason);
         }
@@ -68,11 +72,16 @@ Column {
         if (useHyprlandValue("variants") === "ok") useHyprlandValue("layouts");
     }
 
-    function setValue(key, value) {
-        const reply = shell.configure.set(key, value);
-        problem = Reply.line(reply);
+    function saved(key, reply) {
+        // The list owns both writes, even if the variants row is hidden.
+        if (key === "layouts" || key === "variants") layoutLimit = false;
+        failedSave = Reply.saveRefusal(key === "variants" ? "layouts" : key, reply);
         if (reply !== "ok") console.warn("keyboard: configure " + reply);
         return reply;
+    }
+
+    function setValue(key, value) {
+        return saved(key, shell.configure.set(key, value));
     }
 
     function saveSources(rows) {
@@ -92,10 +101,14 @@ Column {
     function useHyprlandValue(key) {
         // Variants share the source-list editor, outside this read-only row.
         if (key === "variants") firstFocus.forceActiveFocus(Qt.TabFocusReason);
-        const reply = shell.configure.unset(key);
-        problem = Reply.line(reply);
-        if (reply !== "ok") console.warn("keyboard: configure " + reply);
-        return reply;
+        return saved(key, shell.configure.unset(key));
+    }
+
+    function openSettingsFile() {
+        const save = failedSave;
+        Reply.openSettingsFile(shell.surfaces, save, result => {
+            if (root.failedSave === save) root.failedSave = result;
+        });
     }
 
     function openHyprlandConfig() {
@@ -111,6 +124,8 @@ Column {
         path: root.shell === null ? "" : root.shell.manifest.hyprland.options[setting] || ""
         source: hyprlandValue !== undefined ? "hyprland" : "user"
         userValue: root.shell === null ? undefined : root.shell.settings[setting]
+        refusal: root.failedSave?.key === setting ? root.failedSave : null
+        onRefusalActivated: root.openSettingsFile()
         onUseHyprlandValue: root.useHyprlandValue(setting)
         onOpenHyprlandConfig: root.openHyprlandConfig()
     }
@@ -288,7 +303,7 @@ Column {
                 text: "Keyboard shortcuts…"
                 onClicked: {
                     const reply = root.shell.run.detached(["vgshell", "ipc", "call", "shell", "summon", "window", "vgs.keyhints", "{}"]);
-                    if (reply !== "ok") root.problem = "VGS could not open Keyboard shortcuts.";
+                    if (reply !== "ok") root.shortcutProblem = "VGS could not open Keyboard shortcuts.";
                 }
             }
         }

@@ -31,7 +31,7 @@
   ],
   "capabilityKinds": {
     "run": ["pane"],
-    "system": ["service"]
+    "system": ["service", "pane", "panel"]
   },
   "systemSteps": ["vpn-kill-switch"],
   "defaultSection": "right",

@@ -29,6 +29,98 @@ function activateSuite(source) {
     }
 }
 const body = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.network/NetworkBody.qml"), "utf8");
+const release = fs.readFileSync(path.join(__dirname, "../shell/Ui/KillSwitchOff.qml"), "utf8");
+const replies = load(path.join(__dirname, "../shell/Commons/Reply.js"));
+
+// Network reaches the shared control with no VPN, profile list or setup
+// reading. Run the actual button and dialog actions over a terminal double.
+function releaseSuite(source) {
+    const fallback = body.match(/readonly property var network: ([^\n]+)/);
+    assert.ok(fallback);
+    const unavailable = vm.runInNewContext(fallback[1], { values: {} });
+    assert.equal(unavailable.state, "unavailable");
+    assert.equal(unavailable.text, "");
+    assert.equal(unavailable.wifiInterface, "");
+    const binding = body.match(/KillSwitchOff \{[^}]*system: ([^\n]+)/);
+    assert.ok(binding);
+    const calls = [];
+    let done;
+    const system = { state: {}, turnOffKillSwitch(callback) { calls.push("release"); done = callback; return "ok"; } };
+    const context = vm.createContext({
+        Reply: replies, visible: true, pending: false, releasing: false, observedBlock: false, question: null, result: null,
+        host: {}, release: { height: 40, mapToItem() { return { y: 20 }; }, forceActiveFocus() {} },
+        Qt: { callLater() {} }, system: vm.runInNewContext(binding[1], { root: { shell: { system } } })
+    });
+    context.root = context;
+    for (const name of ["ask", "askOff", "answer", "turnOff", "clear"]) {
+        const method = source.match(new RegExp("    function " + name + "\\([^\\n]*\\) \\{[\\s\\S]*?\\n    \\}"));
+        assert.ok(method, name);
+        vm.runInContext(method[0], context);
+    }
+    for (const name of ["step", "setup", "available"]) {
+        const binding = source.match(new RegExp("readonly property \\w+ " + name + ": ([^\\n]+)"));
+        assert.ok(binding, "the recovery view binds " + name);
+        Object.defineProperty(context, name, { get: () => vm.runInContext(binding[1], context) });
+    }
+    Object.defineProperties(context, {
+        asking: { get: () => context.question !== null },
+        showButton: { get: () => true }
+    });
+    const button = source.match(/objectName: "vpn-kill-switch-off"\s+visible: ([^\n]+)/);
+    assert.ok(button);
+    const shown = () => vm.runInContext(button[1], context);
+    for (const [step, expected] of [
+        [{ state: "needed", reason: "never-set-up" }, false],
+        [{ state: "needed", reason: "not-set-up" }, true],
+        [{ state: "ready", reason: "granted" }, true],
+        [{ state: "unknown", reason: "setup-unreadable" }, true],
+        [undefined, true]
+    ]) {
+        system.state["vpn-kill-switch"] = step;
+        assert.equal(shown(), expected, JSON.stringify(step));
+    }
+    system.state["vpn-kill-switch"] = { state: "needed", reason: "never-set-up" };
+    context.observedBlock = true;
+    assert.equal(shown(), true, "a holding rule takes precedence over a setup report");
+    context.observedBlock = false;
+    system.state["vpn-kill-switch"] = { state: "unknown", reason: "setup-unreadable" };
+    const click = source.match(/objectName: "vpn-kill-switch-off"[\s\S]*?onClicked: ([^\n]+)/);
+    assert.ok(click);
+    context.host = null;
+    vm.runInContext(click[1], context);
+    assert.equal(context.asking, false, "a control without a host cannot open a question");
+    context.host = {};
+    vm.runInContext(click[1], context);
+    assert.equal(context.asking, true);
+    assert.deepEqual(calls, []);
+    context.answer(false);
+    assert.deepEqual(calls, []);
+    vm.runInContext(click[1], context);
+    context.answer(true);
+    context.answer(true);
+    assert.deepEqual(calls, ["release"]);
+    assert.equal(context.pending, true);
+    assert.equal(context.result, null);
+    system.state["vpn-kill-switch"] = { state: "ready", reason: "granted" };
+    done({ code: 0, reason: null });
+    assert.equal(context.pending, false);
+    assert.equal(shown(), true, "a later block must remain recoverable after verified off");
+    assert.equal(context.result.text, "The VPN kill switch was turned off.");
+    vm.runInContext(click[1], context);
+    assert.equal(context.asking, true, "the same button can ask again without reopening the pane");
+    context.answer(false);
+    context.clear();
+    assert.equal(context.result, null);
+    assert.equal(shown(), true, "reopening restores recovery");
+    vm.runInContext(click[1], context);
+    context.answer(true);
+    context.clear();
+    done({ code: 0, reason: null });
+    assert.equal(context.result, null, "a closed view discards a late result");
+}
+releaseSuite(release);
+assert.throws(() => releaseSuite(release.replace("if (accepted && !releasing)", "if (!releasing)")), "Cancel must never release");
+
 const service = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.network/Service.qml"), "utf8");
 function portalSuite(source) {
     const open = source.match(/function openPortal\(\) \{[\s\S]*?\n    \}/);
@@ -387,7 +479,7 @@ for (const [before, after] of [
     assert.throws(() => promptReasonSuite(service, body.replace(before, after)), { code: "ERR_ASSERTION" }, before);
 }
 assert.throws(() => promptReasonSuite(service, body.replace('visible: text !== "" && !root.prompting', 'visible: text !== ""')));
-assert.throws(() => promptReasonSuite(service, body.replace('text: root.network.problem || ""', 'text: ""')));
+assert.throws(() => promptReasonSuite(service, body.replace('text: root.localProblem || root.network.problem || ""', 'text: ""')));
 const firstTimeReason = service.replace(/(problem = pending\.known \? [^\n]* : )"";/, '$1"unexpected-reason";');
 assert.notEqual(firstTimeReason, service);
 assert.throws(() => promptReasonSuite(firstTimeReason, body));
@@ -435,20 +527,21 @@ console.log("network-logic: control=adapter binding delivered before close red")
 function initialFocusSuite(source) {
     const binding = source.match(/readonly property Item initialFocus: ([^]*?)\n    readonly property string promptName:/);
     assert.ok(binding);
-    const initialFocus = new Function("prompting", "showHotspot", "expanded", "password", "hotspotSwitch", "radio", "list", "root", "unavailable", "unavailableNotice",
+    const initialFocus = new Function("prompting", "showHotspot", "expanded", "password", "hotspotSwitch", "radio", "list", "root", "unavailable", "unavailableNotice", "release",
         "return " + binding[1]);
     const password = {}, hotspotSwitch = { visible: true, enabled: true }, radio = { visible: true, enabled: true };
-    const list = { visible: true, enabled: true }, root = {}, unavailableNotice = { firstStop: {} };
+    const list = { visible: true, enabled: true }, root = {}, unavailableNotice = { firstStop: {} }, off = { visible: true };
+    const release = { focusItem: off };
     for (const [name, expanded, prompting, showHotspot, wifi, networks, expected] of [
         ["Settings starts on Wi-Fi", true, false, false, radio, list, radio],
         ["the flyout starts on its list", false, false, false, radio, list, list],
         ["hidden Wi-Fi switch", true, false, false, { visible: false, enabled: true }, list, list],
         ["disabled Wi-Fi switch", true, false, false, { visible: true, enabled: false }, list, list],
-        ["no switch or list", true, false, false, { visible: false, enabled: false }, { visible: false, enabled: true }, root],
+        ["no switch or list", true, false, false, { visible: false, enabled: false }, { visible: false, enabled: true }, off],
         ["hotspot setup", true, false, true, radio, list, hotspotSwitch],
         ["the password prompt takes priority", true, true, true, radio, list, password]
-    ]) assert.equal(initialFocus(prompting, showHotspot, expanded, password, hotspotSwitch, wifi, networks, root, false, unavailableNotice), expected, name);
-    assert.equal(initialFocus(false, false, true, password, hotspotSwitch, radio, list, root, true, unavailableNotice), unavailableNotice.firstStop);
+    ]) assert.equal(initialFocus(prompting, showHotspot, expanded, password, hotspotSwitch, wifi, networks, root, false, unavailableNotice, release), expected, name);
+    assert.equal(initialFocus(false, false, true, password, hotspotSwitch, radio, list, root, true, unavailableNotice, release), unavailableNotice.firstStop);
 }
 initialFocusSuite(body);
 assert.throws(() => initialFocusSuite(body.replace("expanded && radio.visible && radio.enabled", "false")));
@@ -689,6 +782,25 @@ function suite(logic) {
     for (const [security, supported] of [["WpaEap", true], ["Wpa2Eap", true], ["Wpa3SuiteB192", false], ["Wpa2Psk", false], ["Unknown", false]]) assert.equal(logic.supportsEnterprise(security), supported);
     assert.equal(logic.enumName(7, { NoSecrets: 7, WifiAuthTimeout: 8 }), "NoSecrets");
     assert.equal(logic.enumName(99, { NoSecrets: 7 }), "Unknown");
+    // Share accepts just the helper's one complete refusal record. A
+    // malformed record or a crash must never echo data onto the page.
+    const unknown = logic.shareFailure(-1, "");
+    assert.match(unknown, /could not tell why/);
+    const messages = new Set();
+    for (const reason of ["device-unreadable", "list-unreadable", "profile-unreadable", "profile-missing",
+        "password-unavailable", "encoder-failed", "invalid-matrix", "unsupported-security"]) {
+        const record = "network-share: refused: " + reason + "\n";
+        const message = logic.shareFailure(1, record);
+        assert.notEqual(message, unknown, reason);
+        messages.add(message);
+        assert.equal(logic.shareFailure(0, record), unknown);
+        assert.equal(logic.shareFailure(1, record + "private-data"), unknown);
+        assert.equal(logic.shareFailure(1, record + record), unknown);
+    }
+    assert.equal(messages.size, 8);
+    for (const text of ["", "private-data", "network-share: refused: unknown\n", "network-share: refused: __proto__\n"]) {
+        assert.equal(logic.shareFailure(1, text), unknown);
+    }
     for (const [row, want] of [[null, false], [{ known: false, security: "Wpa2Psk" }, false], [{ known: true, security: "Wpa2Eap" }, false], [{ known: true, security: "Unknown" }, false], ...["Open", "Owe", "StaticWep", "WpaPsk", "Wpa2Psk", "Sae"].map(security => [{ known: true, security }, true])]) assert.equal(logic.shareable(row), want);
     for (const [kind, connected, known, changing, observed, want] of [
         ["connect", true, true, false, true, "complete"], ["psk", true, true, false, true, "complete"],

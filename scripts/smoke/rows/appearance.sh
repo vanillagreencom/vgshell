@@ -341,6 +341,26 @@ expect "the Windows section summons" ok ipc shell summon window vgs.system '{"pa
 expect_poll "the Windows section is mounted" '["vgs.windows"]' window_panes
 expect_poll "the corner radius row names no source for the theme's value" '""' app_row vgs.windows "Corner radius" messageKind
 expect "the border width row names no source for the theme's value" '""' app_row vgs.windows "Border width" messageKind
+app_before_error="$sandbox/appearance-before-error.json"
+cp -- "$app_file" "$app_before_error"
+expected_errors+=('config: .*shell[.]json malformed:' 'windows: appearance refused: user-config=malformed path=')
+user_config_write python3 - "$app_before_error" <<'PY_APP_FILE'
+import json, sys
+with open(sys.argv[1]) as source:
+    config = json.load(source)
+config["plugins"] = 42
+print(json.dumps(config))
+PY_APP_FILE
+expect_poll "the malformed file takes the notice keyboard" true ipc smoke noticeFocused
+type_keys -k Escape || fail "the settings notice did not dismiss"
+expect_poll "the notice releases the keyboard" absent ipc smoke noticeKeyboardMode
+read -r sx sy < <(app_slider_point vgs.windows 0.75) || fail "the corner radius slider has no box"
+hover "$sx" "$sy" && click "$sx" "$sy" || fail "the corner radius slider did not try the change"
+expect_poll "the refusal belongs to the corner radius" '"Not saved. Your settings file has an error, so VGS keeps the last working settings. Open settings file"' app_row vgs.windows "Corner radius" warning
+expect "border width stays clear" '""' app_row vgs.windows "Border width" warning
+user_config_restore "$app_before_error"
+app_file_state() { ipc shell listPlugins | py_reply 'import json,sys; print(json.load(sys.stdin)["config"]["user"])'; }
+expect_poll "the settings file is readable again" loaded app_file_state
 read -r sx sy < <(app_slider_point vgs.windows 0.75) || fail "the corner radius slider has no box"
 hover "$sx" "$sy" || fail "hovering the corner radius slider failed"
 click "$sx" "$sy" || fail "clicking the corner radius slider failed"
@@ -348,6 +368,7 @@ click "$sx" "$sy" || fail "clicking the corner radius slider failed"
 expect_poll "the slider writes a corner radius of about 24" near app_saved_radius 24
 app_radius="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["appearance"]["windowRadius"])' "$app_file")" || app_radius=unread
 expect_poll "the row reads the user's value" '"user"' app_row vgs.windows "Corner radius" messageKind
+expect_poll "the retry clears only the refusal" '""' app_row vgs.windows "Corner radius" refusalMessage
 expect_poll "Hyprland's rounding is the section's $app_radius" "$app_radius" hypr_int decoration:rounding
 printf '%s\n' 'hl.config({ decoration = { rounding = 10 } })' >>"$home/.config/hypr/hyprland.lua"
 expect "the nested instance reloads with the user's rounding" ok hypr reload config-only

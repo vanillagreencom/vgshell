@@ -783,6 +783,79 @@ const CONTROLS = [
 // report, { id, tab }, or the detection's end. The result is the packages of
 // each read that started, one list per read, and how often a detection ran.
 const NOTICES = fs.readFileSync(path.join(CORE, "Notices.qml"), "utf8");
+const HOST = fs.readFileSync(path.join(CORE, "../Hosts/NoticeHost.qml"), "utf8");
+
+// The actual notice selection and editor handoff over the file owner's
+// state. No fixture pathname can become an argument to the editor.
+function settingsNotice() {
+    const opens = [];
+    let finish;
+    const world = vm.createContext({
+        Reply: load(path.join(CORE, "../Commons/Reply.js")),
+        Config: { userState: "loaded", userPath: "/fixture/other.json" },
+        console: { warn() {} },
+        current: null, settingsDismissed: false, restartCheckNeeded: false,
+        restartCompatible: false, restartHasPriority: false, resetAsked: false,
+        resetBackup: "", consent: null, reference: null, loader: { item: null },
+        editorLive: true, PageReference: load(path.join(CORE, "../Commons/PageReference.js")),
+        Plugins: { openReference(page, tab, done) {
+            opens.push([world.PageReference.file(page), tab]);
+            finish = done;
+            done("ok");
+            return "ok";
+        } }
+    });
+    world.root = world.host = world.Notices = world;
+    for (const name of ["showingSettingsError", "showingNewer", "showingSettingsNotice", "showingRestart",
+        "showingResetAsk", "showingResetDone", "showingConsent", "shownId"]) {
+        const expression = NOTICES.match(new RegExp("readonly property \\w+ " + name + ": ([^\\n]+)"))[1];
+        Object.defineProperty(world, name, { get: () => vm.runInContext(expression, world) });
+    }
+    world.settingsErrorView = vm.runInContext(NOTICES.match(/readonly property var settingsErrorView: (\(\{[\s\S]*?\}\))/)[1], world);
+    for (const [source, names] of [[NOTICES, ["dismiss"]], [HOST, ["activateReference", "referenceLive", "openReference", "openSettingsFile"]]]) {
+        for (const name of names) {
+            const method = source.match(new RegExp("    function " + name + "\\([^\\n]*\\) \\{[\\s\\S]*?\\n    \\}"));
+            vm.runInContext(method[0], world);
+        }
+    }
+    const accept = HOST.match(/else if \(Notices.showingSettingsError\) (host\.openSettingsFile\(\));/)[1];
+    for (const state of ["malformed", "unparseable"]) {
+        world.Config.userState = state;
+        world.settingsDismissed = false;
+        world.current = { id: "fixture" };
+        report(state + " follows a requirement notice", world.shownId, "fixture");
+        world.current = null;
+        report(state + " shows the settings notice", world.shownId, "core-config-error");
+        report(state + " uses the shared refusal", world.settingsErrorView.message, world.Reply.line("refused: user-config=" + state));
+        report(state + " offers just the file and dismissal", world.settingsErrorView.actions.map(a => a.label), ["Open settings file", "Close"]);
+        vm.runInContext(accept, world);
+        report(state + " opens only the fixed settings file", opens.at(-1), ["vgshell/shell.json", ""]);
+        report(state + " yields to the editor", world.reference.kind, "editor");
+        world.reference = null;
+        world.Plugins.openReference = () => "refused: tui=core/edit reason=busy-other";
+        vm.runInContext(accept, world);
+        report(state + " displays an immediate editor refusal", world.settingsOpenError, "Close the other editor window and try again.");
+        report(state + " shows the notice again after refusal", world.reference, null);
+        world.Plugins.openReference = (page, tab, done) => {
+            finish = done;
+            return "ok";
+        };
+        vm.runInContext(accept, world);
+        finish("refused: file=\"/fixture/other.json\" reason=missing");
+        report(state + " displays a late editor refusal", world.settingsOpenError, "VGS could not find the settings file. Try saving the setting again.");
+        report(state + " does not hold a refused editor", world.reference, null);
+        world.dismiss();
+        report(state + " dismissal clears the notice", world.shownId, "");
+    }
+    world.settingsDismissed = false;
+    for (const state of ["unreadable", "pending", "loaded", "newer"]) {
+        world.Config.userState = state;
+        report(state + " does not offer the invalid file action", world.showingSettingsError, false);
+    }
+    report("newer settings retain their own notice", world.shownId, "core-config-newer");
+}
+settingsNotice();
+
 function detailReads(source, opened) {
     const cut = (head, end) => {
         const parts = source.split(head);

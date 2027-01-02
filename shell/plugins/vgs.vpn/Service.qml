@@ -54,6 +54,8 @@ Item {
     property var addressQueue: []
     property var profileAction: null
     property var profileProblem: null
+    property string importProblem: ""
+    onImportProblemChanged: publish()
     // The password connect's stdin closure until its run starts or ends.
     property var connectFeed: null
     // While a profile's autoconnect write runs before its change (launch),
@@ -77,6 +79,8 @@ Item {
     // poll; only a connect's wait for the table reads it faster, for at
     // most Logic.ARM_WAIT_MS.
     readonly property var killStep: shell === null ? undefined : shell.system.state["vpn-kill-switch"]
+    readonly property bool releasing: killStep?.releasing === true
+    onReleasingChanged: releaseChanged()
     readonly property bool killReady: killStep !== undefined && killStep.state === "ready"
     // The state file can still be read and written while the step reads
     // needed, as after its path unit failed, so a connect's rollback can
@@ -99,7 +103,7 @@ Item {
     property string killUnarmed: ""
     // A kill switch change in flight: a state write, a profile change
     // waiting on its write or table, or the switch waiting for its table.
-    readonly property bool killBusy: stateWrite !== null || stage !== null || killArm !== null
+    readonly property bool killBusy: stateWrite !== null || stage !== null || killArm !== null || releasing
     // Only one profile, kill switch or network sign-in change runs at a time.
     readonly property bool changeBusy: profileAction !== null || killBusy || portalSignIn.actuating
     PortalSignIn {
@@ -157,7 +161,8 @@ Item {
     // an unread identity's line otherwise.
     property bool wiredCapturing: false
     property string wiredProblem: ""
-    readonly property var wiredStatus: Logic.wiredStatus(wiredIdentity.value, wiredProblem)
+    property bool wiredFileError: false
+    readonly property var wiredStatus: Object.assign(Logic.wiredStatus(wiredIdentity.value, wiredProblem), { fileError: wiredFileError })
     onWiredStatusChanged: publishAuto()
     WiredIdentity {
         id: wiredIdentity
@@ -166,7 +171,7 @@ Item {
         onSettled: root.wiredSettled()
     }
 
-    readonly property var killSwitch: Logic.killSwitchState(killStep, killFile, killStatus, killChanging || stage !== null, killProblem, killSettling)
+    readonly property var killSwitch: Logic.killSwitchState(killStep, killFile, killStatus, killChanging || stage !== null || releasing, killProblem, killSettling)
     readonly property var killSetup: Logic.killSwitchSetup(killStep)
     onKillSwitchChanged: publish()
     onKillSetupChanged: publish()
@@ -175,6 +180,21 @@ Item {
     onKillStepChanged: {
         autoRetry();
         if (killStep?.reason === "units-failed") readKillStatus();
+    }
+    // The attended terminal owns the change even when Network opened it.
+    // A prior arm wait must not restore an intent after the release.
+    function releaseChanged() {
+        killStatus = null;
+        if (!releasing) {
+            readKillSwitch();
+            return;
+        }
+        armDeadline.stop();
+        armRetry.stop();
+        if (stateWrite !== null) stateInterrupted("release");
+        if (stage !== null) stageEnded("unchecked", "", false);
+        if (killArm !== null) switchArmEnded("unchecked");
+        if (killReader.running) killReader.stale = true;
     }
     onKillReadyChanged: {
         if (!killReady) killStatus = null;
@@ -190,7 +210,7 @@ Item {
     function publish() {
         if (shell === null) return;
         const value = Object.assign({}, profiles, { portal: portalSignIn.portal,
-            problem: [profiles.state === "available" ? profiles.problem : "", portalSignIn.problem].filter(text => text !== "").join("\n") });
+            problem: [profiles.state === "available" ? profiles.problem : "", portalSignIn.problem, importProblem].filter(text => text !== "").join("\n") });
         const writes = Logic.statusWrites(connection, value, killSwitch, killSetup);
         for (const write of writes) {
             const reply = shell.status.set(write[0], write[1]);
@@ -552,6 +572,7 @@ Item {
 
     // A network change: the identity read for the last one no longer holds.
     function forgetWired() {
+        wiredFileError = false;
         wiredProblem = "";
         wiredIdentity.forget();
     }
@@ -569,6 +590,7 @@ Item {
     // the line its row shows (VpnLogic.wiredCapture).
     function trustWired() {
         if (networks.state !== "available" || networks.activeWired.length === 0) return "refused: wired=inactive";
+        wiredFileError = false;
         wiredProblem = "";
         wiredCapturing = true;
         if (!wiredIdentity.reading) {
@@ -587,7 +609,8 @@ Item {
         }
         const reply = shell.configure.set("trustedNetworks", Logic.trustedChange(shell.settings.trustedNetworks, capture.value, true));
         wiredProblem = Reply.line(reply);
-        if (reply !== "ok") console.warn("vpn: operation=trust-wired completion=" + reply);
+        wiredFileError = Reply.settingsFileRefusal(reply);
+        if (reply !== "ok") console.warn("vpn: operation=trust-wired completion=refused");
     }
     // The connect Connect automatically started ended, FAILED with the
     // problem line TEXT or not.
@@ -850,7 +873,7 @@ Item {
     // The state file and the status line, on the profile poll. A read
     // waits while a write is in flight.
     function readKillSwitch() {
-        if (!registered) return;
+        if (!registered || releasing) return;
         if (killReady && stateWrite === null) stateFile.reload();
         readKillStatus();
     }
@@ -885,6 +908,7 @@ Item {
     // as read.
     function writeState(patchOf, done, nudge) {
         // A step an interrupted write left running still holds its Process.
+        if (releasing) return "busy";
         if (stateWrite !== null || stateModer.running || stateMover.running || pendingMaker.running) return "busy";
         stateSerial += 1;
         stateWrite = { serial: stateSerial, phase: "read", patchOf: patchOf, done: done, text: "", before: { kind: "reading" }, committed: false,
@@ -956,7 +980,11 @@ Item {
     // The rename ended with CODE: the write is committed, so create the
     // pending file; or remove the temporary file and fail.
     function renamed(code, serial) {
-        if (stateWrite === null || stateWrite.phase !== "rename" || stateWrite.serial !== serial) return;
+        if (stateWrite === null || stateWrite.phase !== "rename" || stateWrite.serial !== serial) {
+            // An interrupted rename can still have committed on disk.
+            if (code === 0) readKillSwitch();
+            return;
+        }
         if (code !== 0) {
             removeTemp();
             return;
@@ -998,7 +1026,7 @@ Item {
     function stateInterrupted(cause) {
         for (const step of [stateModer, stateMover, pendingMaker]) if (step.running) step.signal(9);
         console.warn("vpn: operation=kill-switch-write completion=" + cause + " phase=" + stateWrite.phase);
-        writeEnded(stateWrite.committed === true);
+        writeEnded(cause !== "release" && stateWrite.committed === true);
     }
     function writeEnded(ok) {
         const write = stateWrite;
@@ -1064,11 +1092,13 @@ Item {
                 if (code === 0) delete next[action.uuid];
                 else {
                     const row = root.profiles.rows.find(candidate => candidate.uuid === action.uuid);
-                    next[action.uuid] = Logic.upFailure(code, output, row === undefined ? { type: "", service: "" } : row, action.password === true);
+                    next[action.uuid] = queued !== null ? { kind: "failed", service: "" }
+                        : Logic.upFailure(code, output, row === undefined ? { type: "", service: "" } : row, action.password === true);
                 }
                 root.failures = next;
             }
-            if (failed) root.profileProblem = { uuid: action.uuid, kind: action.kind, text: Logic.problem(action.kind, action.name, code) };
+            if (failed) root.profileProblem = { uuid: action.uuid, kind: action.kind,
+                text: Logic.problem(action.kind, action.name, code, action.kind === "profile-up" ? root.failures[action.uuid] : null, queued !== null) };
             if (action.kind === "profile-up") root.autoEnded(action.uuid, failed, failed ? root.profileProblem.text : "");
             root.runEnded();
             // nmcli's `up` ends once the profile is activated.
@@ -1190,6 +1220,7 @@ Item {
         id: killReader
         property var completion: null
         property bool again: false
+        property bool stale: false
         // Started after a poll ticked in the grace (readKillStatus).
         property bool settles: false
         // Started after the leak check asked for a status (checkStatus).
@@ -1207,7 +1238,7 @@ Item {
             const next = Logic.killStatus(code, killText.text, killErrors.text);
             // Reads requested by the leak check alone do not
             // publish the rule unless the installed step owns this read.
-            if (root.killReady || root.killStep?.reason === "units-failed") {
+            if (!stale && !root.releasing && (root.killReady || root.killStep?.reason === "units-failed")) {
                 const failed = next.state === "unreachable" || next.state === "unreadable";
                 if (failed && (root.killStatus === null || root.killStatus.state !== next.state))
                     console.warn("vpn: operation=kill-switch-status completion=" + next.state + " code=" + code);
@@ -1219,8 +1250,9 @@ Item {
             }
             if (forCheck) {
                 forCheck = false;
-                leakCheck.statusRead(Logic.checkKillStatus(root.killReady, next, completion !== null));
+                leakCheck.statusRead(stale || root.releasing ? null : Logic.checkKillStatus(root.killReady, next, completion !== null));
             }
+            stale = false;
             if (settles) {
                 settles = false;
                 root.killSettling = false;
@@ -1281,13 +1313,17 @@ Item {
     }
 
     function importFile() {
+        root.importProblem = "";
         if (profiles.state !== "available") return "refused: import=unavailable";
         const needed = ["nmcli", "gum"].filter(command => shell.requirements.missing.indexOf(command) !== -1);
         // The notice opens the import once it installs what is missing, so
         // a notice that shows is the press's answer.
         if (needed.length > 0)
             return shell.requirements.offer(needed, "import") === "ok" ? "ok" : "refused: import=missing-tool";
-        return shell.tui.run("import", [], () => root.readProfiles());
+        return shell.tui.run("import", [], end => {
+            root.importProblem = Logic.importFailure(end);
+            root.readProfiles();
+        });
     }
 
 }

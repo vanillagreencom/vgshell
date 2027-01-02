@@ -82,7 +82,9 @@ FocusScope {
     // Whether the details tool is installed; its install is the plugin's
     // own offer, as a join's and a share's are.
     readonly property bool detailsReady: shell !== null && !shell.requirements.missing.includes("nmcli")
-    readonly property var network: values.network || ({ wifi: [], ethernet: [], state: "unavailable", action: { kind: "idle" }, prompt: null, details: ({}) })
+    readonly property var network: values.network || ({ wifi: [], ethernet: [], state: "unavailable", text: "", wifiInterface: "", action: { kind: "idle" }, prompt: null, details: ({}) })
+    readonly property string connectionState: network.state
+    onConnectionStateChanged: release.result = null
     readonly property var rows: network.wifi || []
     readonly property var hotspot: network.hotspot || ({
         state: "unknown", name: "", saved: false, pending: "", warning: "", problem: "", disabledReason: "Checking the Wi-Fi card.", tools: []
@@ -121,7 +123,7 @@ FocusScope {
         : unavailable ? unavailableNotice.firstStop
         : showHotspot && hotspotSwitch.visible && hotspotSwitch.enabled ? hotspotSwitch
         : expanded && radio.visible && radio.enabled ? radio
-        : list.visible && list.enabled ? list : root
+        : list.visible && list.enabled ? list : release.focusItem.visible ? release.focusItem : root
     readonly property string promptName: network.prompt === null || !network.prompt ? "" : network.prompt.name
     property Pane promptPane: null
     readonly property Item promptHost: promptPane === null ? root : promptPane
@@ -145,7 +147,7 @@ FocusScope {
     readonly property real shownBottom: promptPane !== null ? promptPane.height : promptView === null ? height : Math.max(shownTop, Math.min(height, promptView.contentY - promptOrigin + promptView.height))
     // The body keeps the prompt's height, so the Pane that hosts it is
     // never shorter than the dialog either.
-    implicitHeight: joinTarget !== undefined ? (joinLoader.item === null ? 0 : joinLoader.item.implicitHeight) : shareTarget === null ? Math.max(page.implicitHeight, prompting ? prompt.implicitHeight + 2 * Theme.dialog.margin : 0) : shareLoader.item === null ? 0 : shareLoader.item.implicitHeight
+    implicitHeight: joinTarget !== undefined ? (joinLoader.item === null ? 0 : joinLoader.item.implicitHeight) : shareTarget === null ? Math.max(page.implicitHeight, prompting ? prompt.implicitHeight + 2 * Theme.dialog.margin : 0, release.asking ? release.dialogHeight : 0) : shareLoader.item === null ? 0 : shareLoader.item.implicitHeight
 
     function open() {
         if (leaseId === "") leaseId = String(root);
@@ -155,6 +157,7 @@ FocusScope {
         if (currentKey === "" && rows.length) currentKey = rows[0].key;
     }
     function close() {
+        release.clear();
         closeJoin();
         closeShare();
         openNetwork = "";
@@ -183,6 +186,7 @@ FocusScope {
         if (unavailable || !network.wifiEnabled) closeShare();
         const next = network.prompt ? network.prompt.key : "";
         if (next === promptKey) return;
+        if (next !== "") release.clear();
         const held = prompt.activeFocus;
         password.clear();
         promptKey = next;
@@ -548,6 +552,8 @@ FocusScope {
     Column {
         id: page
         width: root.width
+        visible: root.shareTarget === null && root.joinTarget === undefined
+        enabled: !root.prompting && !release.asking
         spacing: Theme.stack.group
 
         Callout {
@@ -560,6 +566,14 @@ FocusScope {
             title: root.localProblem
             linkText: "Try again"
             onActivated: root.answered(root.shell.ipc.call("refresh", ""))
+        }
+        KillSwitchOff {
+            id: release
+            width: parent.width
+            host: root.promptHost
+            corner: root.promptCorner
+            system: root.shell?.system
+            hint: "If the VPN kill switch blocks your internet, turn it off here."
         }
         Column {
             id: content

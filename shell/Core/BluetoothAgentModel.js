@@ -419,16 +419,15 @@ function output(s, chunk) {
     return { model: t, effects: effects };
 }
 
-// CODE is the exit code, null for a child that never started; STDERR its
-// first stderr line, logged with an unexpected end.
-function exited(s, code, stderr) {
+// CODE is the exit code, null for a child that never started. The child's
+// diagnostics can contain an answer and never enter the model or its log.
+function exited(s, code) {
     var t = clone(s), effects = [];
     switch (t.phase) {
     case "starting":
     case "defaulting":
     case "ready":
         refuse(t, effects, "refused: agent=busy reason=ended code=" + (code === null ? "none" : code));
-        if (stderr !== "") effects.push({ kind: "log", line: "bluetoothAgent: stderr=" + JSON.stringify(stderr.slice(0, LOG_TEXT_MAX)) });
         break;
     case "releasing":
     case "closing":

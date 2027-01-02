@@ -1,10 +1,72 @@
 .pragma library
 .import "SettingValues.js" as SettingValues
+.import "PageReference.js" as PageReference
 
 // The one judge of a manager or surface reply: `ok`, or `ok <detail>` such
 // as `ok hidden=<ids>`, is success; every other reply is a refusal to show.
 function isOk(reply) {
     return reply === "ok" || reply.indexOf("ok ") === 0;
+}
+
+// The attended release in vgshell-system checks both firewall tables.
+// A lost presenter carries no evidence of the final state.
+function killSwitchResult(end) {
+    switch (end && end.reason === null ? end.code : null) {
+    case 0: return { tone: "info", text: "The VPN kill switch was turned off." };
+    case 10: return { tone: "danger", text: "The VPN kill switch is still on. Try again." };
+    case 12: return { tone: "warning", text: "The block is off now. VGS could not save the change, so the block can return. Try again to save it." };
+    case 13: return { tone: "info", text: "No change was made." };
+    case 14: return { tone: "warning", text: "Use the account that set up the VPN kill switch to turn it off." };
+    case 15: return { tone: "warning", text: "VGS could not confirm who can turn off the VPN kill switch. See the VPN guide under Kill switch." };
+    default: return { tone: "warning", text: "VGS could not tell whether the VPN kill switch is off. Try again." };
+    }
+}
+
+// The editor resolves paths under the configuration home. The path in a
+// refusal is diagnostic only, including when it names a different file.
+var settingsFile = Object.freeze({
+    message: "Not saved. Your settings file has an error, so VGS keeps the last working settings.",
+    action: "Open settings file",
+    path: "vgshell/shell.json"
+});
+
+function settingsFileError(state) {
+    return state === "malformed" || state === "unparseable";
+}
+
+function settingsFileRefusal(reply) {
+    const match = /^refused: user-config=([^ ]+)(?: |$)/.exec(reply);
+    return match !== null && settingsFileError(match[1]);
+}
+
+function settingsFileReference() {
+    return PageReference.parse(PageReference.fileReference(settingsFile.action, settingsFile.path));
+}
+
+function settingsFileOpenProblem(reply) {
+    if (isOk(reply)) return "";
+    if (/^refused: tui=core\/edit reason=busy-other$/.test(reply)) return "Close the other editor window and try again.";
+    if (/^refused: file=.* reason=missing$/.test(reply)) return "VGS could not find the settings file. Try saving the setting again.";
+    if (/^refused: file=.* reason=unreadable$/.test(reply)) return "VGS could not read the settings file. Try again.";
+    return "VGS could not open the settings file. It could not tell why. Try again.";
+}
+
+// Keep a rejected edit with its field. Only the two damaged-file replies
+// offer the editor, and its path comes from the shared reference above.
+function saveRefusal(key, reply) {
+    return isOk(reply) ? null : {
+        key: key, message: line(reply), action: settingsFileRefusal(reply) ? settingsFile.action : ""
+    };
+}
+
+function openSettingsFile(surfaces, save, done) {
+    const file = settingsFileReference();
+    const finish = answer => {
+        const error = settingsFileOpenProblem(answer);
+        done({ key: save.key, message: settingsFile.message + (error === "" ? "" : "\n" + error), action: save.action });
+    };
+    const answer = surfaces.openPage(file.page, file.tab, finish);
+    if (!isOk(answer)) finish(answer);
 }
 
 // Display only. Plugins, Config and PluginLogic keep their reply contracts;
@@ -13,7 +75,6 @@ function isOk(reply) {
 var MESSAGES = [
     [/^unknown: /, "This plugin is no longer available. Close Plugins and open it again."],
     [/^refused: user-config=pending(?: |$)/, "VGS is loading your settings. Try again shortly."],
-    [/^refused: user-config=(?:unparseable|malformed)(?: |$)/, "Your settings file, shell.json, is invalid. VGS kept the last working settings."],
     [/^refused: user-config=unreadable(?: |$)/, "VGS could not read your settings file, shell.json. Try again."],
     [/^refused: user-config=newer(?: |$)/, "Your settings need a newer version of VGS. Update VGS and try again."],
     [/^refused: user-config=migration-blocked(?: |$)/, "VGS could not save a backup before updating your settings. Try again."],
@@ -133,6 +194,7 @@ function pageOpenProblem(match, plugins, shortcutText, destination) {
 function line(reply, plugins, shortcutText, destination) {
     if (isOk(reply)) return "";
     const text = String(reply);
+    if (settingsFileRefusal(text)) return settingsFile.message;
     for (const row of MESSAGES) {
         const match = row[0].exec(text);
         if (match !== null) return typeof row[1] === "function" ? row[1](match, plugins, shortcutText, destination) : row[1];

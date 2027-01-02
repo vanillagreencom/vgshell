@@ -399,7 +399,7 @@ Singleton {
         theme: themes.provider,
         tui: tuis.provider,
         autoUpdate: ctx => tuis.autoUpdateProvider(ctx, root.retryAutoAccess),
-        system: systemSteps.provider,
+        system: ctx => systemSteps.provider(ctx, tuis),
         sudo: sudoGrant.provider,
         bluetoothAgent: bluetoothAgent.provider,
         dictation: dictation.provider,

@@ -154,6 +154,55 @@ Item {
             return message.mapToItem(item, 0, message.height).y;
         }
 
+        function test_a_save_refusal_leaves_no_room_after_success() {
+            const sourced = createTemporaryQmlObject(
+                "import QtQuick; import qs.Ui; ValueSourceRow { width: 420; label: 'Speed'; source: 'user'; themeOffered: true; themeValue: 3; userValue: 4; Switch { size: 'sm' } }", root);
+            const hinted = createTemporaryQmlObject(
+                "import QtQuick; import qs.Ui; FormRow { width: 420; label: 'Speed'; warning: 'The theme sets 3. Use theme value'; warningLink: ['Use theme value']; Switch { size: 'sm' } }", root);
+            const geometry = row => {
+                const label = labelOf(row).labelItem;
+                const message = row.messageItem;
+                return [row.height, row.boxHeight, label.mapToItem(row, 0, label.baselineOffset).y,
+                    message.visible ? message.labelItem.mapToItem(row, 0, message.labelItem.baselineOffset).y : null];
+            };
+            for (const row of [plain, sourced]) {
+                verify(renderedFrame(row));
+                const before = geometry(row);
+                const original = row.warning;
+                compare(original, row === plain ? "" : "The theme sets 3. Use theme value");
+                if (row === plain) {
+                    compare(row.height, Theme.row.height);
+                    compare(labelOf(row).y, labelOf(row).topForCapCenter(Theme.row.height));
+                    verify(!row.messageItem.visible);
+                } else {
+                    verify(renderedFrame(hinted));
+                    verify(row.messageItem.visible);
+                    compare(before, geometry(hinted), "the source hint fits the original message slot");
+                }
+                let opened = 0;
+                row.refusalActivated.connect(() => opened++);
+                row.refusal = Reply.saveRefusal("fixture", "refused: user-config=malformed path=/fixture");
+                verify(renderedFrame(row));
+                verify(row.height > before[0], "the refusal takes room while it is visible");
+                verify(row.warning.includes(Reply.settingsFile.message));
+                verify(row.messageItem.links.some(link => link.words === "Open settings file"));
+                row.messageItem.activated("Open settings file");
+                compare(opened, 1);
+                if (row === sourced) {
+                    verify(row.warning.includes(original));
+                    verify(row.messageItem.links.some(link => link.words === "Use theme value"));
+                    let usedTheme = 0;
+                    row.useThemeValue.connect(() => usedTheme++);
+                    row.messageItem.activated("Use theme value");
+                    compare(usedTheme, 1);
+                }
+                row.refusal = null;
+                verify(renderedFrame(row));
+                compare(row.warning, original);
+                compare(geometry(row), before, "clearing a refusal restores the row's height and baselines");
+            }
+        }
+
         function test_label_help_is_one_independent_target() {
             const help = labelOf(explainedLabel);
             verify(help instanceof InfoButton);

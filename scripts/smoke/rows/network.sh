@@ -660,6 +660,26 @@ expect_poll "Network's widget is placed" True net_placed
 expect "System enables for the network pane" ok ipc shell setPluginEnabled vgs.system true
 expect "the network pane opens in System" ok ipc shell summon window vgs.system '{"pane":"vgs.network","source":"smoke"}'
 expect_poll "Network's pane is mounted" shown net_shown window
+net_recovery_read() {
+  ipc smoke readInstance service vgs.network dnsSteps | py_reply 'import json,sys; step=json.load(sys.stdin).get("vpn-kill-switch", {}); print(step.get("reason","unread"))'
+}
+net_recovery_step() { # STATE REASON VISIBLE
+  system_status_fixture_set "{\"vpn-kill-switch\":{\"state\":\"$1\",\"reason\":\"$2\"}}" || return 1
+  expect "Network refreshes $2" ok net_refresh
+  expect_poll "Network reads $2" "$2" net_recovery_read
+  expect_poll "recovery visibility for $2" "$3" ipc smoke readMatchingDescendant window vgs.network Button objectName vpn-kill-switch-off visible
+}
+expect "the VPN service is absent" False record_exists vgs.vpn
+net_recovery_step needed never-set-up false
+net_recovery_step unknown setup-unreadable true
+net_recovery_step needed not-set-up true
+net_recovery_step ready granted true
+click_item 'window:System Settings' window vgs.network Button 'Turn off the VPN kill switch' || fail "the recovery button could not be pressed"
+expect_poll "Network asks before releasing protection" true ipc smoke readMatchingDescendant window vgs.network Dialog objectName vpn-kill-switch-confirm visible
+expect_poll "Cancel takes focus first" '["Button","Cancel"]' ipc smoke activeFocusItem window vgs.network
+type_keys -k Escape || fail "the release question could not be canceled"
+expect_poll "Network closes the question" false ipc smoke readMatchingDescendant window vgs.network Dialog objectName vpn-kill-switch-confirm visible
+network_dns_refresh default
 expect "the pane receives its payload" '{"source":"smoke"}' ipc smoke readInstance window vgs.network payload
 expect_poll "the pane owns one scan lease" '{"leases":1,"device":"wlan0","scanning":true}' ipc smoke networkScan
 
@@ -1159,6 +1179,45 @@ type_keys -k Return
 expect_poll "Close QR code removes the matrix owner" closed ipc smoke networkShare panel
 expect_poll "closing Share destroys its collector and view" false ipc smoke networkRememberedShareAlive
 net_qr_released finished
+# Read only the visible reason and the matrix's public geometry. Never send
+# the matrix or the command collectors to the smoke reader.
+net_qr_failure() {
+  ipc smoke readMatchingDescendant panel vgs.network Label objectName network-share-message text | py_reply 'import json,sys
+message=json.load(sys.stdin)
+print("matched" if message.startswith(sys.argv[1]) else "waiting")' "$1"
+}
+net_qr_empty() {
+  ipc smoke networkShare panel | py_reply 'import json,sys
+result=json.load(sys.stdin)
+print("yes" if result["state"]=="failed" and result["side"]==0 and not result["visible"] else "no")'
+}
+for net_qr_case in no-password missing bad-list invalid; do
+  case "$net_qr_case" in
+    no-password) net_qr_prefix="VGS could not read the saved password" ;;
+    missing) net_qr_prefix="VGS could not find a saved profile" ;;
+    bad-list) net_qr_prefix="VGS could not read your saved networks" ;;
+    invalid) net_qr_prefix="The QR encoder returned an invalid code" ;;
+  esac
+  net_qr_world ready
+  python3 - "$net_qr_dir/world.json" "$net_qr_case" <<'PYQRFAILURE'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+world = json.loads(path.read_text())
+if sys.argv[2] == "missing":
+    world["profiles"] = []
+else:
+    world[sys.argv[2]] = True
+path.write_text(json.dumps(world))
+PYQRFAILURE
+  type_keys -k Menu
+  expect_poll "$net_qr_case: the sharing menu opens" true ipc smoke readDescendant panel vgs.network Menu opened
+  expect_poll "$net_qr_case: the sharing menu selects Share QR code" '["Share QR code"]' net_menu_end
+  type_keys -k Return
+  expect_poll "$net_qr_case: Share explains the failure" matched net_qr_failure "$net_qr_prefix"
+  expect "$net_qr_case: the failed view holds no QR code" yes net_qr_empty
+  type_keys -k Return
+  expect_poll "$net_qr_case: Close QR code releases the view" closed ipc smoke networkShare panel
+done
 # Stop a real shipped helper while the private encoder holds its output.
 net_qr_world hold
 rm -f -- "$net_qr_dir/ready"

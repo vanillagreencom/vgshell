@@ -8,6 +8,7 @@
 #                            file; needs CAP_NET_ADMIN
 #   vgs-kill-switch status   print the one status line
 #   vgs-kill-switch off      turn the VPN off on purpose
+#   vgs-kill-switch release  root transaction for the confirmed VGS terminal
 #
 # The state file, /var/lib/vgshell/vpn/state, belongs to the user who applied
 # the step. It holds at most 4096 bytes, one key=value per line, each of
@@ -151,13 +152,19 @@
 # status=unreachable or status=unreadable when that was its last read, and
 # names that root form.
 #
-# Every refusal prints one keyed line on stderr,
+# For sync, status and off, every refusal prints one keyed line on stderr,
 # `vgs-kill-switch: refused: <key>=<value>`, and after it only English. A
 # command it ran before refusing, such as nft list, ip or a coreutils tool,
 # may have printed its own message before that line; nft's message for a
 # transaction or for status's counter read prints after it. No output
 # carries the state file's bytes.
 # Exit 0 on success, 1 on a refusal, 2 on a bad invocation.
+# release reports the fresh firewall reading to bin/vgshell-system.
+# It writes started before any change and verified only on success.
+# A missing interpreter for the table list gives python3-missing.
+# Exit 0 for saved off, 10 for a remaining table, 11 for an unknown
+# reading, 12 for cleared rules with an unconfirmed save or 14 for
+# another account's settings. Exit 15 means the caller or owner is unknown.
 # docs/decisions/D129-vpn-kill-switch.md.
 set -euo pipefail
 
@@ -282,7 +289,8 @@ state_access() {
   root_dir "$state_parent" || { state_error="untrusted=$state_parent"; return 2; }
   info="$(stat -c '%u %g' -- "$state_dir")" || { state_error="state-dir=unreadable path=$state_dir"; return 2; }
   [[ $info =~ ^($digit+)\ ($digit+)$ ]] || { state_error="state-dir=unreadable path=$state_dir"; return 2; }
-  as_owner=(timeout 5 setpriv "--reuid=${BASH_REMATCH[1]}" "--regid=${BASH_REMATCH[2]}" --clear-groups --inh-caps=-all --)
+  state_uid="${BASH_REMATCH[1]}"
+  as_owner=(timeout 5 setpriv "--reuid=$state_uid" "--regid=${BASH_REMATCH[2]}" --clear-groups --inh-caps=-all --)
 }
 
 # Sets state_text to the state file's bytes and state_present to 1, or both
@@ -349,14 +357,19 @@ clear_pending() {
 # directory, renamed into place, then the pending mark, all as its owner.
 # A file already off, or no file, is left as it is.
 write_off() {
-  local temp text kill=block portal=0
+  local kill=block portal=0
   read_state || refuse "$state_error"
   [[ -n $state_present ]] || return 0
   if parse_state; then
     [[ -n $meant_on ]] || return 0
     kill="$kill_switch" portal="$portal_until"
   fi
-  text=$'version=1\nmeant-on=\nkill-switch='"$kill"$'\nportal-until='"$portal"$'\n'
+  publish_off "$kill" "$portal"
+}
+
+publish_off() { # MODE PORTAL
+  local temp text
+  text=$'version=1\nmeant-on=\nkill-switch='"$1"$'\nportal-until='"$2"$'\n'
   temp="$("${as_owner[@]}" mktemp -- "$state_dir/.state.XXXXXXXXXX")" || refuse "state=write-failed path=$state_dir"
   [[ $temp =~ ^/var/lib/vgshell/vpn/\.state\.($word_char){10}$ ]] || refuse "state=write-failed path=$state_dir"
   printf '%s' "$text" | "${as_owner[@]}" tee -- "$temp" >/dev/null || refuse "state=write-failed path=$temp"
@@ -934,6 +947,76 @@ verb_status() {
   refuse "$socket_error"
 }
 
+# libnftables-json(5), Global structure, Metainfo object and Table.
+# A successful empty table list still has metainfo. Reject partial
+# readings and match the family as well as the name.
+release_reading() {
+  nft -j list tables | python3 -I -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    entries = data["nftables"]
+    if not isinstance(entries, list) or entries[0]["metainfo"]["json_schema_version"] != 1:
+        sys.exit(1)
+    present = set()
+    for entry in entries[1:]:
+        table = entry["table"]
+        family, name = table["family"], table["name"]
+        if not isinstance(family, str) or not isinstance(name, str) or not family or not name:
+            sys.exit(1)
+        present.add((family, name))
+except (ValueError, TypeError, KeyError, IndexError):
+    sys.exit(1)
+print("on" if any((family, sys.argv[1]) in present for family in ("inet", "netdev")) else "off")
+' "$table"
+}
+
+verb_release() {
+  local saved=0 reading access=0
+  ((EUID == 0)) && net_admin || return 11
+  printf 'started\n'
+  try_lock || return 11
+  # sudo(8) sets SUDO_UID to the invoking user's ID. Use the same owner
+  # reading for authorization and the credential drop, under sync's lock.
+  state_access || access=$?
+  if [[ ! ${SUDO_UID:-} =~ ^$digit+$ || $access == 2 ]]; then
+    printf 'caller-unknown\n'
+    return 15
+  fi
+  # A missing directory already reads off to sync. A damaged state file
+  # can be replaced without reading its bytes. A failed save must still
+  # let the rules go, so contain publish_off's refusal in a subshell.
+  if ((access == 0)); then
+    if [[ $state_uid != "$SUDO_UID" ]]; then
+      printf 'other-account\n'
+      return 14
+    fi
+    (publish_off off 0) || saved=1
+  fi
+  if root_dir "$state_parent" && root_dir "$cache_dir"; then
+    rm -f -- "$cache_file" || printf 'vgs-kill-switch: cache=remove-failed\n' >&2
+  fi
+  nft_apply "$delete_tables" || printf 'vgs-kill-switch: nft=failed verb=release\n' >&2
+  if ! command -v python3 >/dev/null; then
+    printf 'python3-missing\n'
+    return 11
+  fi
+  reading="$(release_reading)" || return 11
+  case "$reading" in
+    on) return 10 ;;
+    off) ;;
+    *) return 11 ;;
+  esac
+  # A writer outside sync can replace state during the transaction.
+  # Only the fixed off record or a genuinely missing directory
+  # can establish that the block will stay off.
+  ((saved == 0)) || return 12
+  read_state || return 12
+  [[ $state_text == $'version=1\nmeant-on=\nkill-switch=off\nportal-until=0' ||
+     ( -z $state_present && ! -e $state_dir && ! -L $state_dir ) ]] || return 12
+  printf 'verified\n'
+}
+
 # The root form clears first, so neither a busy lock, a state file it
 # cannot write nor a cache it cannot remove keeps the rule in place; the
 # second clear, under the lock, undoes a sync that armed in between, and
@@ -989,7 +1072,7 @@ verb_off() {
 }
 
 case "${1-}" in
-  sync|status|off) (($# == 1)) || bad_invocation "count=$#" ;;
+  sync|status|off|release) (($# == 1)) || bad_invocation "count=$#" ;;
   *) bad_invocation "verb=$(printf '%q' "${1-}")" ;;
 esac
 "verb_$1"

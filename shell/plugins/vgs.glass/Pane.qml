@@ -15,7 +15,7 @@ FocusScope {
     id: root
 
     property var shell: null
-    property string problem: ""
+    property var failedSave: null
     readonly property var appearance: shell === null ? null : shell.appearance
     readonly property var values: appearance === null ? ({}) : appearance.values
     readonly property bool glassOn: values.glassEnabled !== false
@@ -75,9 +75,15 @@ FocusScope {
     function close() {}
     onShellChanged: if (shell !== null) shell.hyprland.refreshLayerGlass()
 
-    function answer(reply) {
-        problem = Reply.line(reply);
+    function answer(key, reply) {
+        failedSave = Reply.saveRefusal(key, reply);
         if (reply !== "ok") console.warn("glass: appearance " + reply);
+    }
+    function openSettingsFile() {
+        const save = failedSave;
+        Reply.openSettingsFile(shell.surfaces, save, result => {
+            if (root.failedSave === save) root.failedSave = result;
+        });
     }
 
     function write(key, value) {
@@ -102,7 +108,7 @@ FocusScope {
             delete kept[row.id];
             reply = write("glassRememberedChoices", Object.keys(kept).length > 0 ? kept : undefined);
         }
-        answer(reply);
+        answer(row.id, reply);
     }
 
     function restore() {
@@ -111,7 +117,7 @@ FocusScope {
             if (remembered[row.id] !== undefined) setSurface(next, row, remembered[row.id] === "on");
         let reply = writeSurfaces(next);
         if (reply === "ok") reply = write("glassRememberedChoices", undefined);
-        answer(reply);
+        answer("restore", reply);
     }
 
     function chooseLayerGlass(enabled, rebuild) {
@@ -137,6 +143,8 @@ FocusScope {
             FormRow {
                 width: parent.width
                 label: "Glass"
+                refusal: root.failedSave?.key === "glassEnabled" ? root.failedSave : null
+                onRefusalActivated: root.openSettingsFile()
                 Switch {
                     id: mainSwitch
                     objectName: "glassMain"
@@ -146,7 +154,7 @@ FocusScope {
                     onToggled: {
                         const wanted = checked;
                         checked = Qt.binding(() => root.glassOn);
-                        root.answer(root.write("glassEnabled", wanted ? undefined : false));
+                        root.answer("glassEnabled", root.write("glassEnabled", wanted ? undefined : false));
                     }
                 }
             }
@@ -154,6 +162,8 @@ FocusScope {
             FormRow {
                 width: parent.width
                 label: "Style"
+                refusal: root.failedSave?.key === "glassStyle" ? root.failedSave : null
+                onRefusalActivated: root.openSettingsFile()
                 info: "For the launcher, notifications and Jarvis. Everything else follows your theme.\nClear is see-through, and needs Lens effect."
                 Select {
                     objectName: "glassStyle"
@@ -164,7 +174,7 @@ FocusScope {
                     currentIndex: root.styles.findIndex(style => style.value === root.styleShown)
                     onActivated: index => {
                         const wanted = root.styles[index].value;
-                        root.answer(root.write("glassStyle", wanted === "auto" ? undefined : wanted));
+                        root.answer("glassStyle", root.write("glassStyle", wanted === "auto" ? undefined : wanted));
                     }
                 }
             }
@@ -195,6 +205,8 @@ FocusScope {
                                 ? root.rowCopy[modelData.id] : null
                             width: parent === null ? 0 : parent.width
                             label: presentation === null ? modelData.id : presentation.label
+                            refusal: root.failedSave?.key === modelData.id ? root.failedSave : null
+                            onRefusalActivated: root.openSettingsFile()
                             info: presentation === null ? "" : presentation.info || ""
                             onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                             Checkbox {
@@ -217,6 +229,8 @@ FocusScope {
                 width: parent.width
                 visible: Theme.glassFor("windows").on
                 label: "Window glow"
+                refusal: root.failedSave?.key === "windowGlow" ? root.failedSave : null
+                onRefusalActivated: root.openSettingsFile()
                 Switch {
                     size: "sm"
                     Accessible.name: "Window glow"
@@ -224,7 +238,7 @@ FocusScope {
                     onToggled: {
                         const wanted = checked;
                         checked = Qt.binding(() => root.values.windowGlow === true);
-                        root.answer(root.write("windowGlow", wanted ? true : undefined));
+                        root.answer("windowGlow", root.write("windowGlow", wanted ? true : undefined));
                     }
                 }
             }
@@ -233,6 +247,8 @@ FocusScope {
                 visible: Object.keys(root.remembered).length > 0
                 width: parent.width
                 label: ""
+                refusal: root.failedSave?.key === "restore" ? root.failedSave : null
+                onRefusalActivated: root.openSettingsFile()
                 RowAction {
                     text: "Restore earlier choices"
                     onClicked: root.restore()
@@ -308,15 +324,6 @@ FocusScope {
                 text: root.layerGlassIssue
                 plain: true
             }
-        }
-
-        Label {
-            visible: root.problem !== ""
-            width: parent.width
-            role: "hint"
-            color: Theme.color.danger
-            text: root.problem
-            wrapMode: Text.Wrap
         }
     }
 }

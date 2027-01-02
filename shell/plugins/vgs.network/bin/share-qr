@@ -25,17 +25,23 @@ class Commands:
     def __init__(self):
         self.child = None
 
-    def read(self, argv, feed=None):
+    def read(self, argv, reason, feed=None):
         env = dict(os.environ, LC_ALL="C")
         try:
             self.child = subprocess.Popen(argv, stdin=subprocess.PIPE if feed is not None else subprocess.DEVNULL,
                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
             out, _ = self.child.communicate(feed, timeout=10)
             if self.child.returncode != 0:
-                raise ShareError("The saved network could not be read or encoded.")
+                # nmcli(1) exit 10 means the requested connection is gone.
+                # https://networkmanager.dev/docs/api/latest/nmcli.html#exit_status
+                if self.child.returncode == 10 and reason in ("profile-unreadable", "password-unavailable"):
+                    raise ShareError("profile-missing")
+                raise ShareError(reason)
             return out.decode("utf-8", errors="strict")
         except (OSError, UnicodeError, subprocess.TimeoutExpired) as error:
-            raise ShareError("The saved network could not be read or encoded.") from error
+            if self.child is None:
+                raise ShareError("unknown") from error
+            raise ShareError(reason) from error
         finally:
             self.stop()
 
@@ -61,7 +67,8 @@ def nm(commands, fields, uuid, secrets=False):
     argv = ["nmcli", "--escape", "no", "--get-values", fields]
     if secrets:
         argv.append("--show-secrets")
-    return commands.read(argv + ["connection", "show", "uuid", uuid])
+    return commands.read(argv + ["connection", "show", "uuid", uuid],
+                         "password-unavailable" if secrets else "profile-unreadable")
 
 
 def escape(value):
@@ -76,14 +83,16 @@ def share(commands, interface, ssid, security):
     supported = {"Open": "nopass", "Owe": "nopass", "StaticWep": "WEP",
                  "WpaPsk": "WPA", "Wpa2Psk": "WPA", "Sae": "WPA"}
     if security not in supported:
-        raise ShareError("This network cannot be shared with a password QR code.")
-    active = value(commands.read(["nmcli", "--get-values", "GENERAL.CON-UUID", "device", "show", interface]))
-    profiles = commands.read(["nmcli", "--get-values", "UUID,TYPE", "connection", "show"]).splitlines()
+        raise ShareError("unsupported-security")
+    active = value(commands.read(["nmcli", "--get-values", "GENERAL.CON-UUID", "device", "show", interface],
+                                 "device-unreadable"))
+    profiles = commands.read(["nmcli", "--get-values", "UUID,TYPE", "connection", "show"],
+                             "list-unreadable").splitlines()
     uuids = []
     for row in profiles:
         uuid, separator, kind = row.partition(":")
         if not separator or not uuid:
-            raise ShareError("The saved network list could not be read.")
+            raise ShareError("list-unreadable")
         if kind in ("802-11-wireless", "wifi"):
             uuids.append(uuid)
     uuids.sort(key=lambda uuid: uuid != active)
@@ -91,14 +100,14 @@ def share(commands, interface, ssid, security):
     for uuid in uuids:
         fields = value(nm(commands, "802-11-wireless.ssid,802-11-wireless-security.key-mgmt,802-11-wireless.hidden", uuid)).split("\n")
         if len(fields) != 3:
-            raise ShareError("The saved network could not be read.")
+            raise ShareError("profile-unreadable")
         name, key_management, hidden = fields
         match = {"nopass": ("", "--", "owe"), "WEP": ("none",), "WPA": ("wpa-psk", "sae", "wpa-none")}
         if name == ssid and key_management in match[supported[security]]:
             chosen = (uuid, hidden)
             break
     if chosen is None:
-        raise ShareError("This saved network is no longer available.")
+        raise ShareError("profile-missing")
     secret = ""
     payload = ""
     try:
@@ -107,19 +116,20 @@ def share(commands, interface, ssid, security):
             field = "802-11-wireless-security.wep-key0" if qr_type == "WEP" else "802-11-wireless-security.psk"
             secret = value(nm(commands, field, chosen[0], secrets=True))
             if not secret or secret == "--" or "\n" in secret or "\r" in secret:
-                raise ShareError("The saved password is unavailable. NetworkManager may require access.")
+                raise ShareError("password-unavailable")
         payload = "WIFI:T:" + qr_type + ";S:" + escape(ssid) + ";P:" + escape(secret) + ";"
         if chosen[1] == "yes":
             payload += "H:true;"
         payload += ";"
-        ascii_matrix = commands.read(["qrencode", "--type", "ASCII", "--margin", "4", "--output", "-"], feed=payload.encode("utf-8"))
+        ascii_matrix = commands.read(["qrencode", "--type", "ASCII", "--margin", "4", "--output", "-"],
+                                     "encoder-failed", feed=payload.encode("utf-8"))
         rows = []
         for line in ascii_matrix.splitlines():
             if len(line) % 2 or any(c not in " #" for c in line):
-                raise ShareError("The QR encoder returned an invalid matrix.")
+                raise ShareError("invalid-matrix")
             rows.append("".join("1" if "#" in line[i:i + 2] else "0" for i in range(0, len(line), 2)))
         if not rows or len(rows) > 185 or any(len(row) != len(rows) for row in rows):
-            raise ShareError("The QR encoder returned an invalid matrix.")
+            raise ShareError("invalid-matrix")
         return "\n".join(rows) + "\n"
     finally:
         secret = ""

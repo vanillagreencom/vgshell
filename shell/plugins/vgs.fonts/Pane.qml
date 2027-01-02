@@ -20,7 +20,7 @@ FocusScope {
     id: root
 
     property var shell: null
-    property string problem: ""
+    property var failedSave: null
     readonly property var appearance: shell === null ? null : shell.appearance
     // Qt.fontFamilies() answers a string list that is no Array to
     // Array.isArray, which Select counts its model with (a run under
@@ -36,9 +36,15 @@ FocusScope {
     function open(payloadJson) {}
     function close() {}
 
-    function answer(reply) {
-        problem = Reply.line(reply);
+    function answer(key, reply) {
+        failedSave = Reply.saveRefusal(key, reply);
         if (reply !== "ok") console.warn("fonts: appearance " + reply);
+    }
+    function openSettingsFile() {
+        const save = failedSave;
+        Reply.openSettingsFile(shell.surfaces, save, result => {
+            if (root.failedSave === save) root.failedSave = result;
+        });
     }
 
     // One read a pane, in a process of its own, so the UI thread never
@@ -94,12 +100,14 @@ FocusScope {
                 id: interfaceRow
                 width: parent.width
                 label: "Interface"
+                refusal: root.failedSave?.key === "interfaceFont" ? root.failedSave : null
+                onRefusalActivated: root.openSettingsFile()
                 info: "The launcher and notifications keep their own fonts."
                 themeOffered: true
                 source: root.sourceOf("interfaceFont")
                 themeValue: root.themeOf("interfaceFont")
                 userValue: root.valueOf("interfaceFont")
-                onUseThemeValue: root.answer(root.shell.appearance.unset("interfaceFont"))
+                onUseThemeValue: root.answer("interfaceFont", root.shell.appearance.unset("interfaceFont"))
 
                 Select {
                     id: interfaceSelect
@@ -108,7 +116,7 @@ FocusScope {
                     currentIndex: model.indexOf(interfaceRow.shownValue)
                     onActivated: index => {
                         const wanted = model[index];
-                        root.answer(root.shell.appearance.set("interfaceFont", wanted));
+                        root.answer("interfaceFont", root.shell.appearance.set("interfaceFont", wanted));
                     }
                 }
             }
@@ -117,12 +125,14 @@ FocusScope {
                 id: terminalRow
                 width: parent.width
                 label: "Terminal"
+                refusal: root.failedSave?.key === "terminalFont" ? root.failedSave : null
+                onRefusalActivated: root.openSettingsFile()
                 info: "Works in Kitty and Ghostty. If Ghostty does not change, open a new window."
                 themeOffered: true
                 source: root.sourceOf("terminalFont")
                 userValue: root.valueOf("terminalFont")
                 formatValue: value => value === undefined ? "no terminal font" : String(value)
-                onUseThemeValue: root.answer(root.shell.appearance.unset("terminalFont"))
+                onUseThemeValue: root.answer("terminalFont", root.shell.appearance.unset("terminalFont"))
 
                 Select {
                     Accessible.name: "Terminal font"
@@ -132,7 +142,7 @@ FocusScope {
                     currentIndex: model.indexOf(terminalRow.shownValue)
                     onActivated: index => {
                         const wanted = model[index];
-                        root.answer(root.shell.appearance.set("terminalFont", wanted));
+                        root.answer("terminalFont", root.shell.appearance.set("terminalFont", wanted));
                     }
                 }
             }
@@ -154,15 +164,6 @@ FocusScope {
             role: "hint"
             color: Theme.color.danger
             text: "VGS could not read the system's fonts."
-            wrapMode: Text.Wrap
-        }
-
-        Label {
-            visible: root.problem !== ""
-            width: parent.width
-            role: "hint"
-            color: Theme.color.danger
-            text: root.problem
             wrapMode: Text.Wrap
         }
     }

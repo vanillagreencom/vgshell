@@ -1277,6 +1277,13 @@ function systemStateOf(steps, declared) {
     return out;
 }
 
+// A bundled view of this step can ask to turn off protection. The live
+// instance and its source are checked by SystemSteps at the press.
+function killSwitchViewOwner(manifest, kind) {
+    return (kind === "pane" || kind === "panel") && manifest.systemSteps.indexOf("vpn-kill-switch") !== -1
+        && instanceCapabilities(manifest, kind).indexOf("system") !== -1;
+}
+
 // The latest root-table report alone admits a value. Even a plugin whose
 // published action is syntactically valid cannot add argv to a plain step
 // or omit, invent or pass extra values to a value step.
@@ -3947,6 +3954,13 @@ var CORE_TUIS = coreTuiTable({
         presentation: "full",
         entry: null
     },
+    "vpn-kill-switch-off": {
+        argv: ["vgshell-system", "vpn-kill-switch-off"],
+        title: "Turn off the VPN kill switch",
+        size: "default",
+        presentation: "full",
+        entry: null
+    },
     "sudo-revoke": {
         argv: ["vgshell", "sudo", "revoke"],
         title: "Passwordless sudo",
@@ -4538,6 +4552,10 @@ function tuiCore(core, coreBin, runner, name, args, owner) {
     if (typeof name !== "string" || !hasOwn(core, name))
         return tuiRefusal(label, "undeclared");
     if (!tuiArgsValid(args))
+        return tuiRefusal(label, "args");
+    // Both views share one attended run. Neither extra arguments nor a
+    // plugin-owned key may change the fixed release or its busy check.
+    if (name === "vpn-kill-switch-off" && (owner !== undefined || (args !== undefined && args.length !== 0)))
         return tuiRefusal(label, "args");
     var refusal = tuiRunnerRefusal(runner, label, key);
     if (refusal !== null)

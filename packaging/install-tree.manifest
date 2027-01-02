@@ -179,6 +179,7 @@ f share/vgshell/shell/Hosts/SummonLayer.qml
 f share/vgshell/shell/Hosts/SummonPopup.qml
 f share/vgshell/shell/Hosts/qmldir
 f share/vgshell/shell/Ui/BarWidget.qml
+f share/vgshell/shell/Ui/KillSwitchOff.qml
 f share/vgshell/shell/Ui/controls/BarItem.qml
 f share/vgshell/shell/Ui/controls/BindField.qml
 f share/vgshell/shell/Ui/controls/Button.qml

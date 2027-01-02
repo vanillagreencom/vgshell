@@ -74,6 +74,8 @@ Block traffic if the VPN drops, in the flyout and in the VPN section, turns the 
 
 The first time, Set up in the kill switch row opens a terminal that shows the setup and asks for your password once. The setup installs a firewall service that holds the block.
 
+To end the block, turn off the switch in VPN or use **Turn off the VPN kill switch** in Network. Network offers this even when VPN is off, the service fails or there are no saved VPNs. VGS hides the action when it finds no trace of a setup and sees no block. Programs can then use the internet without the VPN. Confirm the change in VGS and again in the terminal. The terminal asks for your password and checks the firewall. The result describes that check. You can use the action again if the block returns. If the block clears but VGS cannot save the change, the block can return. Try again to save it. The setup stays installed.
+
 With the kill switch on, VGS connects a profile only after the block is in place. When the block does not start within two seconds, VGS does not connect the profile and says why. VGS also does not connect a profile the kill switch cannot use, such as one that is not WireGuard.
 
 Local network keeps printers, shared folders and other devices on your network reachable while the block holds. Name lookups still go through the VPN only.
@@ -88,7 +90,7 @@ The kill switch does not cover a network card that a container moves into its ow
 
 While the block holds after a drop, the flyout and the VPN section show a red notice at their top, and the profile reads Dropped with its switch on. The notice's Turn VPN off button, or that switch, turns the VPN off on purpose and ends the block. The kill switch row then shows how many times the kill switch refused traffic since it last started.
 
-Reconnect, in the dropped profile's opened row, connects the profile again and keeps the block in place while it retries. Turn VPN off or the profile's switch ends the block.
+Reconnect, in the dropped profile's opened row, connects the profile again and keeps the block in place while it retries. Turn VPN off or the profile's switch asks before ending the block for that VPN. The kill switch stays set for the next connection.
 
 When your network asks you to sign in, the VPN pauses. Use **Sign in** in Network to open the network's page. The kill switch allows DNS, HTTP and HTTPS outside the VPN for up to five minutes. The VPN reconnects when NetworkManager confirms internet access or the five minutes end, whichever comes first. On a network that asks you to sign in and then reports Limited, the VPN does not pause: turn the VPN off with its switch, sign in, then turn it back on.
 

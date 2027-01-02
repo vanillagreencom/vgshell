@@ -305,6 +305,51 @@ type_keys -k Home || fail "Home on the Mouse pointer-speed slider failed"
 expect_poll "Home on the slider writes -1" '[-1.0, true]' mouse_option input:sensitivity float
 type_keys -k End || fail "End on the Mouse pointer-speed slider failed"
 expect_poll "End on the slider writes 1" '[1.0, true]' mouse_option input:sensitivity float
+
+# Keep the pane open while the malformed file takes the keyboard. Dismiss
+# its notice before changing the slider, then follow the row's own link.
+mouse_before_error="$sandbox/mouse-before-error.json"
+cp -- "$mouse_file" "$mouse_before_error"
+expected_errors+=('config: .*shell[.]json malformed:' 'mouse: configure refused: user-config=malformed path=')
+mouse_file_state() { ipc shell listPlugins | py_reply 'import json,sys; print(json.load(sys.stdin)["config"]["user"])'; }
+mouse_refusal() { ipc smoke readMatchingDescendant window vgs.mouse MouseRow label "Pointer speed" warning; }
+mouse_error_words="Not saved. Your settings file has an error, so VGS keeps the last working settings. Open settings file"
+user_config_write python3 - "$mouse_before_error" <<'PY_MOUSE_FILE'
+import json, sys
+with open(sys.argv[1]) as source:
+    config = json.load(source)
+config["plugins"] = 42
+print(json.dumps(config))
+PY_MOUSE_FILE
+expect_poll "the malformed file takes the notice keyboard" true ipc smoke noticeFocused
+type_keys -k Escape || fail "the settings notice did not dismiss"
+expect_poll "the notice releases the keyboard" absent ipc smoke noticeKeyboardMode
+expect_poll "the pointer speed slider has the keys again" '["Slider",null]' mouse_focus
+type_keys -k Home || fail "the slider did not try the refused change"
+expect_poll "the pointer speed row explains the refusal" "\"$mouse_error_words\"" mouse_refusal
+expect_poll "only the pointer speed row shows a refusal" '[["Slider"]]' mouse_messages
+expect "the refused change keeps the slider width" "$mouse_width" mouse_slider_width
+expect "the refused write leaves sensitivity in place" '[1.0, true]' mouse_option input:sensitivity float
+terminal_stand_in
+terminal_ready "the Mouse settings file editor"
+forget_record
+click_link "System Settings" vgs.mouse "$mouse_error_words" "Open settings file" || fail "the Mouse settings link did not take the click"
+expect_poll "the Mouse link opens the user's settings file" "$(words core/edit "$core_vgshell" edit vgshell/shell.json)" recorded_tail
+expect_run_end "the Mouse settings editor ends" core/edit
+user_config_restore "$mouse_before_error"
+expect_poll "the settings file is readable again" loaded mouse_file_state
+read -r sx sy < <(mouse_slider_point 0.75) || fail "the pointer speed slider has no box after the editor"
+hover "$sx" "$sy" && click "$sx" "$sy" || fail "the slider could not retry"
+expect_poll "the retry saves the new speed" "$mouse_click_option" mouse_option input:sensitivity float
+expect_poll "the retry clears the refusal" '""' mouse_refusal
+expect_poll "the normal row has no added message" '[]' mouse_messages
+expect "the normal row keeps its width" "$mouse_width" mouse_slider_width
+
+# Start the control at a different speed from its own three-quarter click.
+expect_poll "the retry leaves the keys on the pointer speed slider" '["Slider",null]' mouse_focus
+type_keys -k End || fail "End on the pointer speed slider after the retry failed"
+expect_poll "End restores sensitivity before the direct-hyprctl control" '[1.0, true]' mouse_option input:sensitivity float
+
 expect "disabling Mouse before the direct-hyprctl control is allowed" ok ipc shell setPluginEnabled vgs.mouse false
 expect_poll "the Mouse layer option leaves before the direct-hyprctl control" no mouse_layer_mentions 'vgs.mouse 0.1.0: input options its settings set'
 

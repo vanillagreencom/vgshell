@@ -43,7 +43,8 @@ Column {
     property real lastPublication: 0
     readonly property var failures: root.lists.mine.filter(r => r.failed).map(r => Logic.failureText(r.text))
     readonly property var search: shell === null ? null : shell.status.values.bluetooth
-    readonly property bool searchFailed: !!search && search.searchFailed === true
+    property string discoveryProblem: ""
+    readonly property bool searchFailed: discoveryProblem !== "" || !!search && search.searchFailed === true
     readonly property bool searching: !searchFailed && root.opened && root.powerOn
     readonly property var airpods: search ? search.airpods : null
     // A string, so a new report of the same AirPods rebuilds no choice.
@@ -280,12 +281,15 @@ Column {
             }
             Label {
                 id: hint
+                objectName: "bluetooth-search-note"
                 visible: root.searchFailed || !root.lists.nearby.some(row => row.pairable)
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - (root.searching ? searchLine.spacing + spinner.width : 0)
                 wrapMode: Text.Wrap
                 role: "hint"
-                text: root.searchFailed ? "VGS could not search for nearby devices." : "Still looking for devices you can pair."
+                text: root.discoveryProblem !== "" ? root.discoveryProblem
+                    : root.searchFailed ? "The search for nearby devices stopped. VGS could not tell why. Close the Bluetooth panel and section, then reopen either one."
+                    : "Still looking for devices you can pair."
             }
         }
     }

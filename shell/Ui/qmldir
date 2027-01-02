@@ -86,6 +86,7 @@ AngledCard 1.0 layout/AngledCard.qml
 CardCarousel 1.0 layout/CardCarousel.qml
 Select 1.0 controls/Select.qml
 Dialog 1.0 feedback/Dialog.qml
+KillSwitchOff 1.0 KillSwitchOff.qml
 SaveBar 1.0 feedback/SaveBar.qml
 Popover 1.0 overlay/Popover.qml
 PassivePopup 1.0 overlay/PassivePopup.qml

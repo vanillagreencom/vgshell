@@ -28,8 +28,8 @@
     "requirements",
     "system"
   ],
-  "capabilityKinds": { "system": ["service"] },
-  "systemSteps": ["dns-cloudflare", "dns-google", "dns-custom", "wifi-hotspot"],
+  "capabilityKinds": { "system": ["service", "pane", "panel"] },
+  "systemSteps": ["dns-cloudflare", "dns-google", "dns-custom", "wifi-hotspot", "vpn-kill-switch"],
   "defaultSection": "right",
   "pane": {
     "group": "Connectivity",

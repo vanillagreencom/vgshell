@@ -20,6 +20,7 @@ Field {
     Power {
         id: powerState
         shell: root.shell
+        inPane: true
     }
 
     label: "Bluetooth"

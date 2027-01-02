@@ -9,6 +9,7 @@ Column {
     property var shell: null
     property bool compact: false
     property string problem: ""
+    property var failedSave: null
     readonly property var devices: shell === null ? null : shell.hyprland.devices
     readonly property var optionPaths: shell === null ? ({}) : shell.manifest.hyprland.options
     readonly property bool hasTouchpad: Logic.hasTouchpad(devices)
@@ -18,18 +19,26 @@ Column {
     width: parent ? parent.width : implicitWidth
     spacing: Theme.stack.group
 
-    function setValue(key, value) {
-        const reply = shell.configure.set(key, value);
-        problem = Reply.line(reply);
+    function saveReply(key, reply) {
+        failedSave = Reply.saveRefusal(key, reply);
         if (reply !== "ok") console.warn("mouse: configure " + reply);
         return reply;
     }
 
+    function setValue(key, value) {
+        return saveReply(key, shell.configure.set(key, value));
+    }
+
     // Stop setting KEY, so the user's own Hyprland value applies again.
     function useHyprlandValue(key) {
-        const reply = shell.configure.unset(key);
-        problem = Reply.line(reply);
-        if (reply !== "ok") console.warn("mouse: configure " + reply);
+        saveReply(key, shell.configure.unset(key));
+    }
+
+    function openSettingsFile() {
+        const save = failedSave;
+        Reply.openSettingsFile(shell.surfaces, save, result => {
+            if (root.failedSave === save) root.failedSave = result;
+        });
     }
 
     function openHyprlandConfig() {
@@ -49,6 +58,8 @@ Column {
         source: hyprlandValue !== undefined ? "hyprland" : "user"
         userValue: root.shell === null ? undefined : root.shell.settings[setting]
         formatValue: value => Logic.valueText(setting, value)
+        refusal: root.failedSave?.key === setting ? root.failedSave : null
+        onRefusalActivated: root.openSettingsFile()
         onUseHyprlandValue: root.useHyprlandValue(setting)
         onOpenHyprlandConfig: root.openHyprlandConfig()
     }

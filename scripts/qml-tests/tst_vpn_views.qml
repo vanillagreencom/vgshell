@@ -5,6 +5,7 @@ import qs.Commons
 import qs.Ui
 import "../../shell/Ui/overlay" as Overlay
 import "../../shell/plugins/vgs.vpn" as Vpn
+import "../../shell/plugins/vgs.network" as Network
 import "../../shell/plugins/vgs.vpn/VpnLogic.js" as Logic
 
 // The VPN flyout and System Settings section over a stub shell whose
@@ -29,6 +30,7 @@ Item {
     property var calls: []
     property var missing: []
     property var values: ({})
+    property var releaseDone: null
 
     function record(call) {
         root.calls = root.calls.concat([call]);
@@ -68,7 +70,11 @@ Item {
     function shell() {
         return {
             status: { values: root.values, act: key => root.record(["act", key]) },
-            settings: { pollSeconds: 30, autoConnect: "", trustedNetworks: [] },
+            system: { state: {}, turnOffKillSwitch: done => {
+                root.releaseDone = done;
+                return root.record(["release"]);
+            } },
+            settings: { pollSeconds: 30, autoConnect: "", trustedNetworks: [], showDisconnected: true },
             manifest: { schema: {} },
             configure: { set: (key, value) => root.record(["configure", key, value]) },
             requirements: { missing: root.missing, offer: commands => root.record(["offer", commands]) },
@@ -82,6 +88,10 @@ Item {
     Component {
         id: paneComponent
         Vpn.Pane { y: outside.height; width: 720 }
+    }
+    Component {
+        id: networkComponent
+        Network.Pane { y: outside.height; width: 720 }
     }
     Component {
         id: panelComponent
@@ -146,6 +156,7 @@ Item {
         // the hide. Destroyed mid-load, a control inside is left with a part
         // Qt began and never completes, which the engine reports at its end.
         function cleanup() {
+            root.releaseDone = null;
             if (view !== null) view.visible = false;
             view = null;
         }
@@ -390,6 +401,91 @@ Item {
             item.forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Space);
         }
+        function confirmRelease() {
+            const confirm = named("vpn-kill-switch-confirm");
+            verify(confirm !== null, "the release asks before changing the firewall");
+            verify(confirm.message.includes("Programs can then use the internet without the VPN."));
+            tryVerify(() => find(confirm, item => item.activeFocus && item.text === "Cancel") !== null);
+            confirm.trigger(1);
+            tryVerify(() => named("vpn-kill-switch-confirm") === null);
+        }
+        function test_recovery_without_a_service() {
+            open(paneComponent, root.payload([], { state: "not-running" }));
+            const off = named("vpn-kill-switch-off");
+            verify(off !== null);
+            root.calls = [];
+            press(off);
+            const confirm = named("vpn-kill-switch-confirm");
+            verify(confirm !== null);
+            tryVerify(() => find(confirm, item => item.activeFocus && item.text === "Cancel") !== null);
+            keyClick(Qt.Key_Return);
+            tryVerify(() => off.activeFocus);
+            compare(root.calls, []);
+            press(off);
+            confirmRelease();
+            compare(root.calls, [["release"]]);
+            verify(off.disabledReason !== "");
+            root.releaseDone({ code: null, reason: "vanished" });
+            verify(named("vpn-kill-switch-result").text.includes("could not tell"));
+            press(off);
+            confirmRelease();
+            root.releaseDone({ code: 0, reason: null });
+            compare(named("vpn-kill-switch-result").text, "The VPN kill switch was turned off.");
+            verify(named("vpn-kill-switch-off") !== null, "a verified result leaves recovery available");
+            const armed = killState({ state: "ready", reason: "granted" }, { kind: "valid", mode: "block", meantOn: root.home, portalUntil: "0" },
+                "state=holding reason=tunnel-down blocked=3 tunnel= profile=" + root.home);
+            publish(root.payload([]), armed);
+            verify(named("vpn-kill-switch-result") === null, "a new block clears a prior result");
+            const conflicting = root.shell();
+            conflicting.system.state["vpn-kill-switch"] = { state: "needed", reason: "never-set-up" };
+            view.shell = conflicting;
+            renderedFrame(view);
+            const toggle = named("vpn-kill-switch-toggle");
+            verify(toggle !== null && toggle.checked, "the observed holding rule keeps the on switch reachable");
+            press(toggle);
+            verify(named("vpn-kill-switch-confirm") !== null);
+            keyClick(Qt.Key_Escape);
+        }
+        function test_network_recovery_without_a_vpn() {
+            root.calls = [];
+            root.values = {};
+            view = createTemporaryObject(networkComponent, root);
+            const reading = (state, reason) => {
+                const shell = root.shell();
+                shell.system.state["vpn-kill-switch"] = { state: state, reason: reason };
+                view.shell = shell;
+                renderedFrame(view);
+            };
+            reading("needed", "never-set-up");
+            verify(named("vpn-kill-switch-off") === null, "plain absence hides recovery");
+            reading("needed", "not-set-up");
+            verify(named("vpn-kill-switch-off") !== null, "a partial setup offers recovery");
+            reading("ready", "granted");
+            verify(named("vpn-kill-switch-off") !== null, "an installed switch offers recovery");
+            reading("unknown", "setup-unreadable");
+            verify(named("vpn-kill-switch-off") !== null, "an unreadable setup offers recovery");
+            view.shell = root.shell();
+            renderedFrame(view);
+            const off = named("vpn-kill-switch-off");
+            verify(off !== null, "Network offers recovery with no service reading");
+            press(off);
+            compare(root.calls, []);
+            confirmRelease();
+            compare(root.calls, [["release"]]);
+            root.releaseDone({ code: 12, reason: null });
+            verify(named("vpn-kill-switch-result").text.includes("can return"));
+            verify(named("vpn-kill-switch-off") !== null, "a failed save can be retried");
+            press(off);
+            confirmRelease();
+            root.releaseDone({ code: 0, reason: null });
+            compare(named("vpn-kill-switch-result").text, "The VPN kill switch was turned off.");
+            verify(named("vpn-kill-switch-off") !== null, "Network can recover again without reopening");
+            reading("ready", "granted");
+            verify(named("vpn-kill-switch-result") === null, "a changed probe clears the result");
+            verify(named("vpn-kill-switch-off") !== null);
+            view.close();
+            verify(named("vpn-kill-switch-result") === null, "closing clears the result");
+        }
         function test_kill_switch_row(data) {
             const ready = { state: "ready", reason: "granted" };
             const valid = (meantOn, mode) => ({ kind: "valid", meantOn: meantOn, mode: mode, portalUntil: "0" });
@@ -428,7 +524,10 @@ Item {
             verify(lan.checked);
             press(lan);
             press(toggle);
-            compare(killCalls(), [["mode", "block-lan"], ["mode", "block"], ["mode", "off"]]);
+            compare(killCalls(), [["mode", "block-lan"], ["mode", "block"]]);
+            confirmRelease();
+            compare(root.calls.filter(call => call[0] === "release"), [["release"]]);
+            root.releaseDone({ code: 13, reason: null });
             compare(named("vpn-kill-switch-field").error, "");
 
             root.calls = [];
@@ -494,8 +593,10 @@ Item {
             root.calls = [];
             notice.firstStop.forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
+            compare(lastIpc(), null);
+            confirmRelease();
             compare(lastIpc(), { kind: "profile-down", id: root.home });
-            verify(named("vpn-profile-toggle:" + root.home).activeFocus, "the focus waits on the profile's switch");
+            tryVerify(() => named("vpn-profile-toggle:" + root.home).activeFocus, 1000, "the focus waits on the profile's switch");
 
             // The row and the header read the drop; the switch is the
             // second off switch.
@@ -510,6 +611,8 @@ Item {
             }
             root.calls = [];
             press(homeToggle);
+            compare(lastIpc(), null);
+            confirmRelease();
             compare(lastIpc(), { kind: "profile-down", id: root.home });
 
             // Expanded, the held profile offers Reconnect, a connect that
@@ -585,8 +688,12 @@ Item {
             verify(notice !== null && notice.firstStop !== null, "the notice offers Turn VPN off");
             notice.firstStop.forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
+            compare(lastIpc(), null);
+            confirmRelease();
             compare(lastIpc(), { kind: "profile-down", id: held });
-            verify(named("vpn-profile-toggle:" + held).activeFocus, "the focus waits on the held profile's switch");
+            // The confirmation restores focus on the next turn, when
+            // FirstView.ensure builds the rows through the held VPN.
+            tryVerify(() => named("vpn-profile-toggle:" + held)?.activeFocus === true, 1000, "the focus waits on the held profile's switch");
         }
 
         function test_a_load_stopped_before_the_list_has_its_view_logs_nothing() {

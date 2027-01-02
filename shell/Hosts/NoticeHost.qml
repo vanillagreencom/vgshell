@@ -25,6 +25,7 @@ Scope {
     // focus-mode change: Exclusive locks out every other window (0.3.1):
     // https://quickshell.org/docs/v0.3.1/types/Quickshell.Wayland/WlrKeyboardFocus/
     property var reference: null
+    property string settingsOpenError: ""
     // Unrelated windows and runs must not prolong this continuation.
     // Keep these bindings independent of the reference they settle:
     // https://doc.qt.io/qt-6/qtqml-syntax-propertybinding.html
@@ -57,6 +58,7 @@ Scope {
         const done = answer => {
             continuation.opening = false;
             if (answer !== "ok") {
+                if (Notices.shownId === id && Notices.showingSettingsError) host.settingsOpenError = Reply.settingsFileOpenProblem(answer);
                 if (host.reference === continuation) host.reference = null;
                 console.warn("notices: reference " + answer);
             }
@@ -78,9 +80,15 @@ Scope {
         activateReference(done => Capabilities.tuis.edit(consent.link.path, consent.link.line, done), { kind: "editor" });
     }
 
+    function openSettingsFile() {
+        settingsOpenError = "";
+        const file = Reply.settingsFileReference();
+        openReference(file.page, file.tab);
+    }
+
     Connections {
         target: Notices
-        function onShownIdChanged() { host.reference = null; }
+        function onShownIdChanged() { host.reference = null; host.settingsOpenError = ""; }
     }
 
     function step(shown) {
@@ -136,6 +144,7 @@ Scope {
     }
 
     function consent() {
+        if (Notices.showingSettingsError) return Notices.settingsErrorView;
         if (Notices.showingNewer) return Notices.newerView;
         if (Notices.showingRestart) return Notices.restartView;
         if (Notices.showingResetAsk) return Notices.resetView;
@@ -185,6 +194,7 @@ Scope {
                 tabItems: card.tabStops()
                 onAccepted: {
                     if (!win.consentMode) Notices.accept();
+                    else if (Notices.showingSettingsError) host.openSettingsFile();
                     else if (Notices.showingRestart) Notices.restartShell();
                     else if (Notices.showingResetAsk) Notices.resetVgs();
                     else if (Notices.showingResetDone) Notices.restoreReset();
@@ -302,8 +312,8 @@ Scope {
                     role: Theme.dialog.bodyRole
                     width: parent.width
                     wrapMode: Text.Wrap
-                    visible: win.consentMode ? win.consent.failure !== "" : Notices.failure !== null
-                    text: win.consentMode ? "The last connection did not finish: " + win.consent.failure : win.shown !== null && Notices.failure !== null ? host.failureLine(win.shown, Notices.failure) : ""
+                    visible: Notices.showingSettingsError ? host.settingsOpenError !== "" : win.consentMode ? win.consent.failure !== "" : Notices.failure !== null
+                    text: Notices.showingSettingsError ? host.settingsOpenError : win.consentMode ? "The last connection did not finish: " + win.consent.failure : win.shown !== null && Notices.failure !== null ? host.failureLine(win.shown, Notices.failure) : ""
                 }
             }
 

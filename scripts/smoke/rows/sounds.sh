@@ -326,6 +326,46 @@ expect "the off event offers no Test to press" absent ipc smoke scopedWindowGeom
 expect "the plugin's own sound offers no Test" absent ipc smoke scopedWindowGeometry window vgs.sounds FormRow Tone RowAction Test
 expect_poll "the page's plays leave no player" '[]' sfx_playing
 
+# The Ping picker refuses a change while the settings file is malformed.
+# Its description and Test remain and the row's own link opens the editor.
+sfx_before_error="$sandbox/sounds-before-error.json"
+cp -- "$sfx_file" "$sfx_before_error"
+expected_errors+=('config: .*shell[.]json malformed:' 'sounds: choose refused: user-config=malformed path=')
+user_config_write python3 - "$sfx_before_error" <<'PY_SOUND_FILE'
+import json, sys
+with open(sys.argv[1]) as source:
+    config = json.load(source)
+config["plugins"] = 42
+print(json.dumps(config))
+PY_SOUND_FILE
+expect_poll "the malformed file takes the notice keyboard" true ipc smoke noticeFocused
+type_keys -k Escape || fail "the settings notice did not dismiss"
+expect_poll "the notice releases the keyboard" absent ipc smoke noticeKeyboardMode
+sfx_pick_off() {
+  ipc smoke revealScopedText window vgs.system FormRow Ping Select '' >/dev/null || return 1
+  click_item 'scoped:System Settings' window vgs.sounds FormRow Ping Select '' || return 1
+  expect_poll "the Ping picker opens" true ipc smoke readShownDescendant window vgs.sounds Select listOpen
+  type_keys -k Home && type_keys -k Return
+}
+sfx_pick_off || fail "the Ping picker did not try Off"
+sfx_error_words=$'Plays when the row pings\nNot saved. Your settings file has an error, so VGS keeps the last working settings. Open settings file'
+expect_poll "the Ping row keeps its note and explains the refused choice" "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$sfx_error_words")" sfx_row Ping warning
+expect "the other sound rows stay clear" '""' sfx_row Quiet refusalMessage
+expect "the refused change leaves the choice in place" 2 sfx_row Ping chosen
+expect "Test remains available" shown sfx_row_test Ping
+terminal_stand_in
+terminal_ready "the Sounds settings file editor"
+forget_record
+click_link "System Settings" vgs.sounds "$sfx_error_words" "Open settings file" || fail "the Sounds settings link did not take the click"
+expect_poll "the Sounds link opens the user's settings file" "$(words core/edit "$core_vgshell" edit vgshell/shell.json)" recorded_tail
+expect_run_end "the Sounds settings editor ends" core/edit
+user_config_restore "$sfx_before_error"
+sfx_file_state() { ipc shell listPlugins | py_reply 'import json,sys; print(json.load(sys.stdin)["config"]["user"])'; }
+expect_poll "the settings file is readable again" loaded sfx_file_state
+sfx_pick_off || fail "the Ping picker could not retry"
+expect_poll "the successful retry clears the refusal and keeps the note" '["Plays when the row pings","muted"]' sfx_row_note Ping
+expect_poll "the successful retry hides Test" hidden sfx_row_test Ping
+
 # Voice's Dictation sounds row without voxtype, which no smoke shell finds:
 # its line names the Voice page as a link. Enabling Voice raises its
 # requirement notice for voxtype and its bridge, which Escape closes. The

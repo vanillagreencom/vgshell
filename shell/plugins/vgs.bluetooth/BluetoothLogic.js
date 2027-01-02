@@ -107,16 +107,26 @@ var POWER_VIEWS = {
     "turning-on": { on: true, canToggle: false, tone: "info", text: "Turning on", shows: "hint" },
     "turning-off": { on: false, canToggle: false, tone: "info", text: "Turning off", shows: "hint" },
     "failed": { on: false, canToggle: true, tone: "danger", text: "", shows: "error" },
-    "rfkill-failed": { on: false, canToggle: true, tone: "danger", text: "VGS could not read the Bluetooth switch.", shows: "error" },
+    "rfkill-failed": { on: false, canToggle: true, tone: "danger", text: "", shows: "error" },
     "off": { on: false, canToggle: true, tone: "ok", text: "Off", shows: "none" },
     "on": { on: true, canToggle: true, tone: "ok", text: "On", shows: "none" }
 };
 
 // The user-facing line of each failure key the power operation leaves.
 var FAILURE_TEXT = {
-    "no-power": "Bluetooth did not turn on.",
-    "rfkill-failed": "VGS could not change the Bluetooth switch."
+    "no-power": "Bluetooth did not turn on. No adapter reported power. Try the switch again.",
+    "rfkill-failed": "VGS could not change the Bluetooth switch. It could not tell why. Try again.",
+    "rfkill-not-started": "VGS could not start the tool that changes the Bluetooth switch. Try again."
 };
+
+// Opening Settings rescans the requirements. Service rereads the switch
+// on that scan without asking the adapter to change power.
+function readFailure(reason) {
+    var cause = reason === "exit=-1" ? "VGS could not start the tool that reads the Bluetooth switch."
+        : reason === "unparsable" || reason === "shape" ? "VGS could not read the answer from the Bluetooth switch."
+        : "VGS could not read the Bluetooth switch. It could not tell why.";
+    return cause + " " + RECHECK_HINT;
+}
 
 // What every surface shows for power, from INPUT:
 //   rfkillMissing  the requirement scan did not find rfkill
@@ -146,7 +156,7 @@ function powerView(input) {
     default:
         throw new Error("bluetooth: power phase " + JSON.stringify(input.op.phase) + " is not one of idle, unblocking, waiting, blocking, failed");
     }
-    if (rfkill.state === "failed") return view("rfkill-failed", { on: input.powered });
+    if (rfkill.state === "failed") return view("rfkill-failed", { on: input.powered, text: readFailure(rfkill.reason) });
     if (read && rfkill.soft) return view("off", {});
     return view(input.powered ? "on" : "off", {});
 }
@@ -164,15 +174,19 @@ function view(key, changes) {
 // (bin/vgshell-system probe_service). Settings probes again on each open:
 // its open() rescans, and SystemSteps probes after each scan. Turning
 // Bluetooth off and on probes nothing.
-var RECHECK_REASONS = ["probe-failed", "probe-timeout", "systemctl-failed"];
+var RECHECK_REASONS = {
+    "probe-failed": "VGS got no usable answer.",
+    "probe-timeout": "The check timed out.",
+    "systemctl-failed": "VGS could not read the service state."
+};
 var RECHECK_HINT = "Close and open Settings to check again.";
 // The hint of each unknown reason no check changes: no systemctl
 // (probe_service), a unit systemd cannot load (probe_service's other
 // LoadState) and a package manager detector that failed (probe_all).
 var LASTING_HINTS = {
-    "systemctl-missing": "VGS cannot start Bluetooth on this computer, because it does not use systemd",
-    "load-state": "Bluetooth has an error on this computer. An administrator must repair it.",
-    "system-undetected": "VGS cannot start Bluetooth, because it does not know how programs are installed on this computer"
+    "systemctl-missing": "The tool that starts the Bluetooth service is missing. Ask an administrator to start it.",
+    "load-state": "The computer could not load the Bluetooth service. Ask an administrator to repair it.",
+    "system-undetected": "VGS cannot tell how programs are installed on this computer. Ask an administrator to start Bluetooth."
 };
 
 // The Settings setup step for the Bluetooth service from STEP, the
@@ -197,9 +211,10 @@ function serviceRow(step, adapters) {
         return { tone: "info", text: "Turned off", available: false,
             hint: "An administrator turned Bluetooth off. Only they can turn it on again." };
     case "unknown":
-        if (RECHECK_REASONS.indexOf(step.reason) !== -1) return { tone: "info", text: "VGS could not check Bluetooth", available: false, hint: RECHECK_HINT };
+        if (Object.prototype.hasOwnProperty.call(RECHECK_REASONS, step.reason))
+            return { tone: "info", text: "VGS could not check Bluetooth", available: false, hint: RECHECK_REASONS[step.reason] + " " + RECHECK_HINT };
         if (Object.prototype.hasOwnProperty.call(LASTING_HINTS, step.reason)) return { tone: "info", text: "Bluetooth unavailable", available: false, hint: LASTING_HINTS[step.reason] };
-        throw new Error("bluetooth: service step unknown reason " + JSON.stringify(step.reason) + " is not one of " + RECHECK_REASONS.concat(Object.keys(LASTING_HINTS)).join(", "));
+        throw new Error("bluetooth: service step unknown reason " + JSON.stringify(step.reason) + " is not one of " + Object.keys(RECHECK_REASONS).concat(Object.keys(LASTING_HINTS)).join(", "));
     }
     throw new Error("bluetooth: service step " + JSON.stringify(step.state) + " is not one of ready, needed, denied, absent, unknown or nixos");
 }
@@ -212,6 +227,23 @@ function powerLine(current, problem) {
         hint: current.shows === "hint" ? current.text : "",
         error: problem !== "" ? problem : current.shows === "error" ? current.text : ""
     };
+}
+
+// The service can reject a press after the view has already read a
+// different state. Only the fixed refusal key can explain that press.
+function powerRefusal(reply, on, inPane) {
+    if (reply === "ok") return "";
+    if (reply === "unknown: power") return "The Bluetooth service is unavailable. Close this view and open it again.";
+    var match = /^refused: power=(?:on|off) reason=([a-z-]+)$/.exec(reply);
+    switch (match === null ? "" : match[1]) {
+    case "hard-blocked": return "A hardware switch blocks Bluetooth. Turn it on there first.";
+    case "rfkill-missing": return inPane ? POWER_VIEWS["rfkill-missing"].text : "rfkill is missing. Choose Bluetooth Settings to install it.";
+    case "no-adapter": return "No Bluetooth adapter found. Check that your adapter is connected.";
+    case "service-needed": return inPane ? "The Bluetooth service is off. Choose Turn on the service." : "The Bluetooth service is off. Choose Bluetooth Settings to start it.";
+    case "turning-on":
+    case "turning-off": return "Bluetooth is already changing. Wait for the switch to settle and try again.";
+    }
+    return "VGS could not turn Bluetooth " + (on ? "on" : "off") + ". It could not tell why. Try again.";
 }
 
 // The power view the service published, or null before it published.
@@ -265,6 +297,8 @@ function reached(want, seen) {
 function powerEvent(op, event, seen) {
     switch (event.type) {
     case "rfkill-exit":
+        if (event.code === -1 && (op.phase === "blocking" || op.phase === "unblocking"))
+            return failed(op.want, "rfkill-not-started");
         if (op.phase === "blocking")
             return event.code === 0 ? { op: powerIdle(), effects: [{ type: "read" }] } : failed("off", "rfkill-failed");
         if (op.phase === "unblocking") {
@@ -332,7 +366,7 @@ function discoveryTeardown() {
 // One pairing from the pane: { phase, address, name, ended, reason }.
 // `phase` is idle, leasing (the agent lease is pending), pairing (Pair was
 // called), settling (Pair ended with the device unpaired and no prompt
-// open), done or failed (`reason` canceled, agent-busy, not-paired or
+// open), done or failed (`reason` canceled, an agent refusal, not-paired or
 // gone). `name` is the device's name when the pairing started; `ended`
 // records that Pair answered. Every step answers { state, effects },
 // effects run in order, each one of "begin-lease", "pair", "cancel-pair",
@@ -362,8 +396,9 @@ function pairWith(state, changes) {
 }
 
 // EVENT is one of
-//   { type: "start", address, name }  the user asked to pair ADDRESS
-//   { type: "lease", state }          the agent lease's state changed
+//   { type: "start", address, name }  the user asked to pair ADDRESS,
+//                                     or absent if it left the list
+//   { type: "lease", state, refusal } the agent lease's state changed
 //   { type: "pair-ended", open }      the Pair call answered, OPEN agent
 //                                     prompts still open
 //   { type: "paired" }                the device reads paired
@@ -377,11 +412,18 @@ function pairStep(state, event) {
     switch (event.type) {
     case "start":
         if (pairActive(state)) return { state: state, effects: [] };
+        if (event.absent) return { state: pairWith(pairIdle(), { phase: "failed", name: "This device", reason: "gone" }), effects: ["arm-clock"] };
         return { state: { phase: "leasing", address: event.address, name: event.name, ended: false, reason: "" }, effects: state.phase === "idle" ? ["begin-lease"] : ["disarm-clock", "begin-lease"] };
     case "lease":
+        if (event.state === "refused" && pairActive(state)) {
+            var reason = agentReason(event.refusal);
+            // A Pair already sent can still finish. Keep its outcome in
+            // charge, but remember why the agent stopped if Pair fails.
+            if (state.phase !== "leasing") return { state: pairWith(state, { reason: reason }), effects: [] };
+            return { state: pairWith(state, { phase: "failed", reason: reason }), effects: ["release-lease", "arm-clock"] };
+        }
         if (state.phase !== "leasing") return { state: state, effects: [] };
         if (event.state === "ready") return { state: pairWith(state, { phase: "pairing" }), effects: ["pair"] };
-        if (event.state === "refused") return { state: pairWith(state, { phase: "failed", reason: "agent-busy" }), effects: ["release-lease", "arm-clock"] };
         return { state: state, effects: [] };
     case "pair-ended":
         if (state.phase !== "pairing") return { state: state, effects: [] };
@@ -393,9 +435,9 @@ function pairStep(state, event) {
         return { state: state, effects: [] };
     case "paired":
         if (!pairActive(state)) return { state: state, effects: [] };
-        return { state: pairWith(state, { phase: "done" }), effects: ["release-lease", "trust-connect", "arm-clock"] };
+        return { state: pairWith(state, { phase: "done", reason: "" }), effects: ["release-lease", "trust-connect", "arm-clock"] };
     case "elapsed":
-        if (state.phase === "settling") return { state: pairWith(state, { phase: "failed", reason: "not-paired" }), effects: ["release-lease", "arm-clock"] };
+        if (state.phase === "settling") return { state: pairWith(state, { phase: "failed", reason: state.reason || "not-paired" }), effects: ["release-lease", "arm-clock"] };
         if (state.phase === "done" || state.phase === "failed") return { state: pairIdle(), effects: [] };
         return { state: state, effects: [] };
     case "cancel":
@@ -409,6 +451,28 @@ function pairStep(state, event) {
     }
 }
 
+// The agent's diagnostic can include an error name. Keep only the cause
+// that the lease reports, never the diagnostic itself or an answer.
+function agentReason(refusal) {
+    if (refusal === "refused: agent=busy reason=register-failed error=org.bluez.Error.AlreadyExists") return "agent-registered";
+    if (/^refused: agent=busy reason=register-failed error=\S+$/.test(refusal)) return "agent-register";
+    if (/^refused: agent=busy reason=default-failed error=\S+$/.test(refusal)) return "agent-default";
+    if (refusal === "refused: agent=busy reason=timeout") return "agent-timeout";
+    if (refusal === "refused: agent=busy reason=ended code=none") return "agent-start";
+    if (/^refused: agent=busy reason=ended code=-?\d+$/.test(refusal)) return "agent-ended";
+    return "agent-busy";
+}
+
+var AGENT_FAILURES = {
+    "agent-registered": "A pairing service is already registered. Close other pairing apps.",
+    "agent-register": "VGS could not register for pairing.",
+    "agent-default": "VGS could not become the default pairing service.",
+    "agent-timeout": "The pairing service timed out.",
+    "agent-start": "VGS could not start the pairing service.",
+    "agent-ended": "The pairing service stopped.",
+    "agent-busy": "VGS could not start pairing. It could not tell why."
+};
+
 // The line the pane shows for a pairing STATE, "" for none.
 function pairText(state) {
     switch (state.phase) {
@@ -418,12 +482,12 @@ function pairText(state) {
     case "settling": return "Pairing with " + state.name;
     case "done": return "Paired with " + state.name;
     case "failed":
+        if (Object.prototype.hasOwnProperty.call(AGENT_FAILURES, state.reason)) return AGENT_FAILURES[state.reason] + " Try again.";
         switch (state.reason) {
-        case "agent-busy": return "Another app handles Bluetooth pairing. Close it and try again.";
-        case "canceled": return "Pairing was canceled.";
-        case "not-paired": return state.name + " did not pair. Make sure it is in pairing mode and try again.";
-        case "gone": return state.name + " is out of range.";
-        default: throw new Error("bluetooth: pair reason " + JSON.stringify(state.reason) + " is not one of agent-busy, canceled, not-paired, gone");
+        case "canceled": return "Pairing was canceled. Choose Pair to try again.";
+        case "not-paired": return state.name + " did not pair. VGS could not tell why. Check pairing mode and try again.";
+        case "gone": return state.name + " left the list. Keep it nearby and try again when it appears.";
+        default: throw new Error("bluetooth: unknown pairing failure");
         }
     default:
         throw new Error("bluetooth: pair phase " + JSON.stringify(state.phase) + " is not one of idle, leasing, pairing, settling, done, failed");
@@ -529,10 +593,14 @@ function promptAccept(kind, fieldText, utf8Bytes) {
     }
 }
 
-// The line under the field when the agent refuses an accepted answer for
-// KIND, such as a PIN bluetoothctl cannot take.
-function promptRefusal(kind) {
-    return promptOf(kind).field === "PIN" ? "Enter 1 to 16 letters or digits." : "VGS could not send that answer.";
+// The agent can refuse an answer because the request has gone away or
+// because it needs a different value. Only the latter asks for a correction.
+function promptRefusal(reply) {
+    if (reply === null || /^refused: request=\d+ reason=unknown$/.test(reply)) return "This request has ended. Start pairing again.";
+    if (/^refused: request=\d+ reason=value want=pin$/.test(reply)) return "Use 1 to 16 English letters, digits or symbols. Avoid spaces at either end and # at the start.";
+    if (/^refused: request=\d+ reason=value want=passkey$/.test(reply)) return "Enter a number from 0 to 999999.";
+    if (/^refused: request=\d+ reason=value want=boolean$/.test(reply)) return "The device needs a yes or no answer. Choose an action again.";
+    return "VGS could not send that answer. It could not tell why. Try again.";
 }
 
 // What dismissing KIND does: { answer, cancels }, `answer` the value the

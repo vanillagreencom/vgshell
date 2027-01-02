@@ -315,7 +315,15 @@ Singleton {
         failure: "",
         busy: false
     })
-    property bool newerDismissed: false
+    property bool settingsDismissed: false
+    readonly property var settingsErrorView: ({
+        title: "Settings file error",
+        message: Reply.settingsFile.message,
+        lines: [],
+        actions: [{ label: Reply.settingsFile.action, role: "accept" }, { label: "Close", role: "cancel" }],
+        failure: "",
+        busy: false
+    })
     readonly property var newerView: ({
         title: "Your settings are from a newer VGS",
         message: PageReference.fileReference(Config.userPath, Config.userPath) + " uses format " + Config.newerVersion
@@ -346,14 +354,16 @@ Singleton {
     // The restart notice shows behind every requirement notice, the reset
     // question behind it, the "VGS was reset" notice behind that, and the
     // consent slot last, so the welcome follows a reset's notice.
-    readonly property bool showingNewer: current === null && Config.userState === "newer" && !newerDismissed
-    readonly property bool showingRestart: current === null && !showingNewer && restartCheckNeeded && restartCompatible
+    readonly property bool showingSettingsError: current === null && !settingsDismissed && Reply.settingsFileError(Config.userState)
+    readonly property bool showingNewer: current === null && Config.userState === "newer" && !settingsDismissed
+    readonly property bool showingSettingsNotice: showingSettingsError || showingNewer
+    readonly property bool showingRestart: current === null && !showingSettingsNotice && restartCheckNeeded && restartCompatible
     // Keep lower slots out of an active setup flow and its follow-up read.
     // A completed compatibility hold may last until another repair attempt.
     readonly property bool restartHasPriority: restart && (restartFlowHeld || restartCompatibility === "pending" || restartCompatible)
-    readonly property bool showingResetAsk: current === null && !showingNewer && !restartHasPriority && resetAsked
-    readonly property bool showingResetDone: current === null && !showingNewer && !restartHasPriority && !resetAsked && resetBackup !== ""
-    readonly property bool showingConsent: current === null && !showingNewer && !restartHasPriority && !resetAsked && resetBackup === "" && consent !== null
+    readonly property bool showingResetAsk: current === null && !showingSettingsNotice && !restartHasPriority && resetAsked
+    readonly property bool showingResetDone: current === null && !showingSettingsNotice && !restartHasPriority && !resetAsked && resetBackup !== ""
+    readonly property bool showingConsent: current === null && !showingSettingsNotice && !restartHasPriority && !resetAsked && resetBackup === "" && consent !== null
     // What the shown notice draws, PluginLogic.noticeView with the owner's
     // id and name and its PluginLogic.noticeTitle, or null while none
     // shows, before the first detection ended, or while its owner is gone
@@ -373,7 +383,7 @@ Singleton {
         return shown;
     }
     readonly property bool installing: current !== null && installingId === current.id
-    readonly property string shownId: current !== null ? current.id : showingNewer ? "core-config-newer" : showingRestart ? "core-restart" : showingResetAsk ? "core-reset" : showingResetDone ? "core-reset-done" : showingConsent ? "core-consent" : ""
+    readonly property string shownId: current !== null ? current.id : showingSettingsError ? "core-config-error" : showingNewer ? "core-config-newer" : showingRestart ? "core-restart" : showingResetAsk ? "core-reset" : showingResetDone ? "core-reset-done" : showingConsent ? "core-consent" : ""
     // The consent slot's answer, `connect`, `decline` or `close`, which
     // HyprlandLayer acts on.
     signal consentAnswered(string answer)
@@ -391,8 +401,8 @@ Singleton {
 
     Connections {
         target: Config
-        function onUserStateChanged() { root.newerDismissed = false; }
-        function onNewerVersionChanged() { root.newerDismissed = false; }
+        function onUserStateChanged() { root.settingsDismissed = false; }
+        function onNewerVersionChanged() { root.settingsDismissed = false; }
     }
 
     // An attempt whose run ends while no `done` of this shell waits on it,
@@ -887,7 +897,7 @@ Singleton {
     function dismiss() {
         const notice = current;
         if (notice === null) {
-            if (showingNewer) newerDismissed = true;
+            if (showingSettingsNotice) settingsDismissed = true;
             else if (showingRestart) restart = false;
             else if (showingResetAsk) resetAsked = false;
             else if (showingResetDone) {

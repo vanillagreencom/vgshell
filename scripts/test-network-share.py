@@ -95,14 +95,28 @@ class ShareTests(unittest.TestCase):
                     self.assert_private(result)
 
     def test_refusal_and_invalid_encoder_are_visible(self):
-        for option in ("refused", "invalid"):
-            self.prepare(**{option: True})
-            result = self.run_helper()
-            self.assertEqual(result.returncode, 1)
-            self.assertEqual(result.stdout, b"")
-            self.assertIn(b"network-share: refused:", result.stderr)
-        self.prepare(key_management="wpa-eap")
-        self.assertEqual(self.run_helper(security="Wpa2Eap").returncode, 1)
+        for reason, options in [
+            ("device-unreadable", {"refused": True}),
+            ("list-unreadable", {"list-unreadable": True}),
+            ("list-unreadable", {"bad-list": True}),
+            ("profile-unreadable", {"bad-profile": True}),
+            ("profile-missing", {"profiles": []}),
+            ("profile-missing", {"profile-gone": True}),
+            ("password-unavailable", {"no-password": True}),
+            ("password-unavailable", {"password-refused": True}),
+            ("encoder-failed", {"encoder-failed": True}),
+            ("invalid-matrix", {"invalid": True}),
+            ("invalid-matrix", {"nonsquare": True}),
+            ("unsupported-security", {"security": "Wpa2Eap"}),
+        ]:
+            with self.subTest(reason=reason, case=next(iter(options))):
+                security = options.pop("security", "Wpa2Psk")
+                self.prepare(**options)
+                result = self.run_helper(security=security)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, b"")
+                expected = ("network-share: refused: " + reason + "\n").encode()
+                self.assertTrue(result.stderr == expected, "expected fixed reason " + reason)
 
     def test_cancel_stops_the_owned_child(self):
         self.prepare(hold=True)

@@ -350,7 +350,7 @@ function rowView(row, profiles, missing, killOn, held, paused) {
     if (row.type === "vpn" && row.details === "reading")
         return view("reading", "Reading…", { reason: "VGS is still loading this VPN." });
     if (row.type === "vpn" && row.details === "no-answer")
-        return view("no-answer", "NetworkManager did not answer", { reason: "NetworkManager did not answer, so wait until it reads this VPN." });
+        return view("no-answer", "NetworkManager did not answer", { reason: "NetworkManager did not answer. Close this view and open it again to read this VPN." });
     if (row.type === "vpn" && row.service === "openconnect")
         return view("unsupported", "Connects in its own app", { reason: UNSUPPORTED_REASON });
     if (killOn === true && row.type !== "wireguard") return view("kill-switch", "Needs the kill switch off", { reason: KILL_WIREGUARD_ONLY });
@@ -422,11 +422,77 @@ function passwordCommand(uuid, profiles, missing, killOn) {
     return { argv: ["nmcli", "connection", "up", "uuid", row.uuid, "passwd-file", "/dev/stdin"] };
 }
 
-// The problem line a failed change leaves, in a sentence.
-function problem(kind, name, code) {
-    if (code === -1) return "NetworkManager did not answer.";
+// Immediate replies are keys, never words to display. A stale switch can
+// meet a different state from the one it showed when the user pressed it.
+function profileRefusal(reply, kind, profiles, uuid, missing, expanded) {
+    if (reply === "busy") return kind === "profile-check" ? "Another check is running. Wait until it finishes." : BUSY_REASON;
+    if (reply === "unavailable" || /^unknown: (?:lease|refresh|action|import)$/.test(reply))
+        return "The VPN service is unavailable. Close this view and open it again to retry.";
+    if (reply === "refused: profile=absent") return "This VPN is no longer available. Check the list for another VPN.";
+    if (reply === "refused: profile=unavailable" || reply === "refused: import=unavailable") {
+        if (profiles.state === "missing") return "NetworkManager is missing. Install it to use VPNs.";
+        if (profiles.state === "not-running") return "NetworkManager is not running. Start it and try again.";
+        if (profiles.state === "reading") return "VGS is still loading your VPNs. Wait for the list and try again.";
+        if (profiles.state === "no-answer" && expanded) return "NetworkManager did not answer. Press Try again.";
+        return "The VPN list is unavailable. Close this view and open it again to retry.";
+    }
+    if (reply === "refused: profile=state") {
+        if (kind === "profile-check") return "Check needs a connected VPN. Check its switch and try again.";
+        if (kind === "profile-down") return "This VPN is already off. Check its switch for the current state.";
+        if (kind === "profile-up") return "This VPN is already on or connecting. Wait for its switch to show the result.";
+        if (kind === "password") return "This VPN is no longer asking for a password. Check its switch and try again.";
+    }
+    if (reply === "refused: profile=type") return "Check works only with WireGuard. Choose a WireGuard VPN to check it.";
+    if (reply === "refused: profile=network-sign-in") return "You are signing in to this network. Finish signing in and try again.";
+    if (reply === "refused: password=value") return "The password is empty or contains a null character. Enter it again.";
+    if (reply === "refused: profile=sign-in") return SIGN_IN_REASON;
+    if (reply === "refused: profile=unsupported") return UNSUPPORTED_REASON;
+    if (reply === "refused: profile=kill-switch") return KILL_WIREGUARD_ONLY;
+    if (reply === "refused: profile=plugin-needed") {
+        const row = profiles.rows.find(candidate => candidate.uuid === uuid);
+        const type = row === undefined ? "VPN" : typeName(row.type, row.service);
+        return "This VPN needs the " + type + " plugin. Install it and try again.";
+    }
+    if (reply === "refused: profile=reading") return "VGS is still reading this VPN. Wait for its details and try again.";
+    if (reply === "refused: profile=no-answer") return "NetworkManager did not answer. Close this view and open it again to read this VPN.";
+    if (/^refused: profile=(?:connecting|disconnecting|removing)$/.test(reply)) return BUSY_REASON;
+    if (reply === "refused: import=missing-tool") return "An import tool is missing. Press Import a VPN file again to see what to install.";
+    if (/^refused: tui=(?:vgs\.vpn\/)?import reason=launcher-missing$/.test(reply))
+        return "The terminal launcher is missing. Use the connection editor in VPN settings to create a VPN.";
+    if (/^refused: notices=full limit=\d+$/.test(reply)) return "Close an open setup notice and try again.";
+    if (kind === "edit" && missing.includes("nm-connection-editor")) return "The connection editor is missing. Try again to see the install offer.";
+    const action = {
+        "profile-up": "connect this VPN", password: "connect this VPN", "profile-down": "turn this VPN off",
+        "profile-remove": "remove this VPN", "profile-check": "check this VPN", "profile-details": "read this VPN's address",
+        refresh: "refresh your VPNs", import: "open the import window", edit: "open the connection editor", install: "open the install notice"
+    };
+    return "VGS could not " + action[kind] + ". It could not tell why. Try again.";
+}
+
+// Both the picker and NetworkManager can exit with the same code. Only
+// the import window can say which one failed.
+function importFailure(end) {
+    if (end?.reason === "launcher-missing") return "The terminal launcher is missing. Use the connection editor in VPN settings to create a VPN.";
+    if (end?.reason === "launcher-failed") return "The terminal for importing a VPN did not open. VGS could not tell why. Try again.";
+    if (end?.reason === null && end.code === 0) return "";
+    if (end?.reason === null && Number.isInteger(end.code))
+        return "The import failed. VGS could not tell why. Check VPN for the profile before trying again.";
+    return "VGS could not confirm the import. Check VPN for the profile before trying again.";
+}
+
+// Only the judged failure reaches the pane. A failed automatic connection
+// setting stops the requested change before NetworkManager tries it.
+function problem(kind, name, code, failure, writing) {
     const verb = kind === "profile-up" ? "connect" : kind === "profile-down" ? "disconnect" : "remove";
-    return "NetworkManager could not " + verb + " " + name + ".";
+    if (writing) return "VGS could not change automatic connection, so it did not " + verb + " " + name + ". Try again.";
+    if (failure?.kind === "needs-password") return name + " needs a password. Use its switch to enter it.";
+    if (failure?.kind === "sign-in") return name + " needs sign-in details VGS cannot ask for. Save them with Edit in VPN settings or use your provider's app.";
+    if (failure?.kind === "plugin-needed") return name + " needs the " + typeName("vpn", failure.service) + " plugin. Install it and try again.";
+    if (failure?.kind === "password-tried") return "VGS could not connect " + name + ". It could not tell why. Check the password and try again.";
+    if (code === -1) return "VGS could not confirm the change to " + name + ". Check its state before trying again.";
+    const failed = "VGS could not " + verb + " " + name + ". ";
+    if (code === 8) return failed + "NetworkManager is not running. Start it and try again.";
+    return failed + "VGS could not tell why. Try again.";
 }
 
 // The one line the status entry, the flyout header and the bar's tooltip
@@ -898,9 +964,13 @@ function stepWord(step) {
 // until Set up, a failed unit leaves the table in place, and the status
 // socket answers any local user, another account's table too (D129).
 var KILL_RULED_OUT = ["nixos-unsupported", "systemd-missing", "nft-missing"];
+function absentDenial(reason) {
+    return KILL_RULED_OUT.find(cause => reason === cause + "-never-set-up");
+}
 function checkKillPlan(step) {
     const word = stepWord(step);
-    return word === "absent" || (word === "denied" && KILL_RULED_OUT.indexOf(step.reason) !== -1) ? "none" : "read";
+    return word === "absent" || (word === "denied" && (KILL_RULED_OUT.indexOf(step.reason) !== -1
+        || absentDenial(step.reason) !== undefined)) ? "none" : "read";
 }
 // The kill switch status a leak check judges from a status read while
 // the step reads READY or not: STATUS, killStatus's reading, or null for
@@ -938,7 +1008,7 @@ function killSwitchSetup(step) {
 }
 
 function deniedWords(reason) {
-    switch (reason) {
+    switch (absentDenial(reason) || reason) {
     case "nixos-unsupported": return "The kill switch is not available on NixOS.";
     case "other-account": return "Another account on this computer set up the kill switch.";
     case "systemd-missing": return "The kill switch needs systemd.";
@@ -951,6 +1021,23 @@ function deniedWords(reason) {
 // up and on.
 function killSwitchOn(state) {
     return isPlain(state) && state.step === "ready" && (state.mode === "block" || state.mode === "block-lan");
+}
+
+// A disconnect or removal can clear a named VPN or rewrite a damaged
+// file. An unread setting cannot rule out a live block.
+function disconnectCanRelease(state, uuid) {
+    if (!isPlain(state)) return false;
+    // Before the first setup there is no file to load. Only the inventory's
+    // positive absence reading can settle that otherwise unread state.
+    const absent = (state.step === "setup" && state.reason === "never-set-up")
+        || (state.step === "denied" && absentDenial(state.reason) !== undefined);
+    if (absent)
+        return state.file !== "reading" || state.status !== null || state.busy !== false || state.settling !== false;
+    if (state.file === "malformed" || state.file === "unreadable" || state.file === "reading") return true;
+    if (state.status?.profile === uuid && state.status.state !== "off") return true;
+    // A later denial does not erase evidence of a named block from a
+    // previous ready read.
+    return (state.mode === "block" || state.mode === "block-lan") && state.meantOn.toLowerCase() === uuid;
 }
 
 function pausedProfile(state) {
@@ -984,9 +1071,9 @@ var KILL_LAN_HINT = "Needed for printers, shared folders, containers and virtual
 // The root status names the rule and what the service can do with it.
 var KILL_RULE_WARNINGS = {
     "rule-missing": "The firewall rule is missing. Turn the kill switch off and back on to restore it.",
-    "state-unusable": "The kill switch is blocking traffic because it could not use its setting. See the VPN setup instructions to clear the block.",
-    "watcher-failed": "The kill switch stopped applying changes. Repair it in VPN settings.",
-    "watcher-unread": "VGS could not check whether the kill switch can apply changes. Check it in VPN settings."
+    "state-unusable": "The kill switch is blocking traffic because it could not read its setting. Turn off the VPN kill switch to end the block.",
+    "watcher-failed": "The kill switch stopped applying changes. Turn off the VPN kill switch to end the block.",
+    "watcher-unread": "VGS could not check whether the kill switch can apply changes. Turn off the VPN kill switch to end the block."
 };
 // What the kill switch row draws from STATE, the published
 // `killSwitchState`, and PROFILES, for the profile names: whether it
@@ -1009,19 +1096,25 @@ function killSwitchView(state, profiles) {
     }
     if (state.file === "reading") return fill({ reason: "Wait until VGS reads the kill switch setting." });
     if (state.file === "unreadable")
-        return fill(Object.assign({ reason: "VGS could not read the kill switch setting.", hint: "VGS could not read the kill switch setting.", tone: "danger" }, warning));
+        return fill(Object.assign({ reason: "VGS could not read the kill switch setting.", hint: "VGS could not read the kill switch setting. Turn off the VPN kill switch to end the block.", tone: "danger" }, warning));
     const on = state.mode === "block" || state.mode === "block-lan";
     fill({ switchOn: on, lanShown: on, lanOn: state.mode === "block-lan", reason: state.busy ? "Wait until VGS saves this setting." : "" });
     if (warning !== null) return fill(warning);
     if (state.problem !== "") return fill({ hint: state.problem, tone: "danger" });
     if (state.file === "malformed")
-        return fill({ hint: "VGS could not read the kill switch setting. Turn it on or off to save it again.", tone: "danger" });
-    if (!on) return view;
+        return fill({ hint: "The kill switch setting is invalid. Turn off the VPN kill switch to end the block.", tone: "danger" });
+    // A saved setting and the live firewall can disagree after a failed
+    // sync. A disconnect's write is never proof that the block ended.
+    if (!on && (status === null || status.state === "off")) return view;
+    if (!on && status.state === "holding")
+        return fill({ hint: "The firewall is still blocking traffic. Turn off the VPN kill switch to end the block.", tone: "danger" });
+    if (!on && status.state === "passing")
+        return fill({ hint: "The VPN kill switch is still active. Turn it off to end the block.", tone: "danger" });
     if (pausedProfile(state) !== "") return fill({ hint: "While you sign in, websites and DNS can go around the VPN" });
     const rows = isPlain(profiles) && Array.isArray(profiles.rows) ? profiles.rows : [];
     const meant = rows.find(row => row.uuid === String(state.meantOn).toLowerCase());
     const name = meant !== undefined ? meant.name : "the VPN";
-    if (status === null) return view;
+    if (status === null) return fill({ hint: "VGS is checking the firewall" });
     switch (status.state) {
     case "passing": return fill({ hint: "On for " + name });
     // Beside the blocked-traffic notice, which says what holds and the way
@@ -1053,7 +1146,7 @@ function killSwitchView(state, profiles) {
         return fill({ hint: "The kill switch is not active for " + name + ", so traffic is not blocked if it drops. To start it, " + KILL_OFF + ", then turn it on again.", tone: "danger" });
     }
     // unreachable and unreadable: either way VGS cannot tell.
-    return fill({ hint: "VGS cannot check whether the kill switch is blocking traffic" });
+    return fill({ hint: "VGS cannot check whether the kill switch is blocking traffic. Turn it off if traffic is blocked." });
 }
 
 // The leak check (VGS-2398). The service takes its readings when a
@@ -1661,12 +1754,13 @@ function wiredEntry(identity) { return "wired " + identity.subnet + " " + identi
 // the switch's read (trust-wired) or the read at a network change. It says
 // only why the switch reads off: the switch beside it is the one action,
 // and turning it on reads the router again.
-var WIRED_UNREAD = "VGS could not read the router.";
+var WIRED_UNREAD = "VGS could not read the router, so this network is not trusted. Turn the switch on again to retry.";
 // The entry the active wired network would save, from IDENTITIES, one
 // wiredIdentity per active wired profile: { value } or { problem },
 // the line its row shows when it cannot be trusted.
 function wiredCapture(identities) {
-    if (!Array.isArray(identities) || identities.length !== 1) return { problem: "To trust a wired network, connect only one cable." };
+    if (!Array.isArray(identities) || identities.length === 0) return { problem: "No wired network is active. Connect a cable and try again." };
+    if (identities.length !== 1) return { problem: "VGS cannot tell which wired network to trust. Connect only one cable and try again." };
     if (identities[0] === null) return { problem: WIRED_UNREAD };
     return { value: wiredEntry(identities[0]) };
 }
@@ -1744,7 +1838,7 @@ function autoConnectPlan(memory, choice, trusted, networks, profiles, busy, wire
     const key = readable ? networkKey(networks) : null;
     const plan = (why, next, uuid) => ({ why: why, uuid: uuid === undefined ? "" : uuid, memory: next });
     if (wanted === "") return plan("off", { seen: readable ? key : memory.seen, pending: false, problem: null });
-    if (!readable) return plan("unread", { seen: memory.seen, pending: memory.pending, problem: { kind: "unread" } });
+    if (!readable) return plan("unread", { seen: memory.seen, pending: memory.pending, problem: { kind: "unread", state: profiles?.state } });
     const pending = memory.seen !== key || memory.pending;
     const row = profiles.rows.find(candidate => candidate.uuid === wanted);
     if (row === undefined) return plan("gone", { seen: key, pending: false, problem: { kind: "gone" } });
@@ -1776,7 +1870,7 @@ function autoConnectOff(memory) { return Object.assign({}, memory, { pending: fa
 // sign-in or the kill switch. Their reason is the problem line; any other
 // refusal is a state that passes, such as a detail read or a change in
 // flight, and shows none.
-var USER_REFUSALS = ["kill-switch", "plugin-needed", "sign-in", "unsupported"];
+var USER_REFUSALS = ["kill-switch", "plugin-needed", "sign-in", "unsupported", "no-answer"];
 // MEMORY after the connect autoConnectPlan asked for answered REPLY, the
 // IPC action's: `ok` keeps it. Anything else, `busy` included, leaves the
 // change undecided, so the next read asks again and connects once the
@@ -1797,9 +1891,23 @@ function autoConnectFailed(memory, row, text) {
 // The problem line under Connect automatically, "" for none.
 function autoConnectText(problem) {
     if (!isPlain(problem)) return "";
-    if (problem.kind === "unread") return "VGS could not read which networks this computer is on, so it did not connect a VPN.";
+    if (problem.kind === "unread") {
+        if (problem.state === "not-running") return "NetworkManager is not running, so VGS did not connect a VPN. Start it and try again.";
+        if (problem.state === "missing") return "NetworkManager is missing, so VGS did not connect a VPN. Install it and try again.";
+        if (problem.state === "reading") return "VGS is still reading the network list. Wait for it to finish.";
+        if (problem.state === "no-answer") return "VGS could not read the VPN list, so it did not connect a VPN. Press Try again in VPN settings.";
+        return "VGS could not read your saved networks, so it did not connect a VPN. Close this window and open it again to retry.";
+    }
     if (problem.kind === "gone") return "This VPN is no longer saved. Set another VPN.";
-    const text = problem.kind === "failed" ? "VGS tried to connect " + problem.name + " automatically." : "VGS did not connect " + problem.name + " automatically.";
-    const full = problem.reason === "" ? text : text + " " + problem.reason;
-    return full.length > PROBLEM_MAX ? text : full;
+    const name = problem.name.replace(/[\u0080-\u009f\u2028\u2029]/g, "");
+    const text = problem.kind === "failed" ? "VGS tried to connect " + name + " automatically." : "VGS did not connect " + name + " automatically.";
+    let reason = (problem.reason || "VGS could not tell why. Try connecting the VPN yourself.").replace(/[\u0080-\u009f\u2028\u2029]/g, "");
+    if (reason.length > PROBLEM_MAX && name !== "") reason = reason.replace(name, "this VPN");
+    if (reason.length > PROBLEM_MAX) return "Automatic connection failed. Check the VPN's switch for the reason and try again.";
+    const full = text + " " + reason;
+    if (full.length <= PROBLEM_MAX) return full;
+    // A delayed failure already names the VPN. The reason and its remedy
+    // take precedence over repeating the name in the status text.
+    const short = "Automatic connection failed. " + reason;
+    return short.length <= PROBLEM_MAX ? short : reason;
 }

@@ -84,8 +84,32 @@ expect_poll "the Style select shows Auto while no style is saved" '"Auto"' glass
 glass_auto="$(ipc smoke themeValue scheme.mode)"
 [[ $glass_auto == '"light"' || $glass_auto == '"dark"' ]] || fail "the Auto theme mode is unreadable: $glass_auto"
 expect "Auto starts with no style override" "absent|$glass_auto" glass_style_readback
+glass_before_error="$sandbox/glass-before-error.json"
+cp -- "$glass_file" "$glass_before_error"
+expected_errors+=('config: .*shell[.]json malformed:' 'glass: appearance refused: user-config=malformed path=')
+user_config_write python3 - "$glass_before_error" <<'PY_GLASS_FILE'
+import json, sys
+with open(sys.argv[1]) as source:
+    config = json.load(source)
+config["plugins"] = 42
+print(json.dumps(config))
+PY_GLASS_FILE
+expect_poll "the malformed file takes the notice keyboard" true ipc smoke noticeFocused
+type_keys -k Escape || fail "the settings notice did not dismiss"
+expect_poll "the notice releases the keyboard" absent ipc smoke noticeKeyboardMode
+glass_warning() { ipc smoke readMatchingDescendant window vgs.glass FormRow label "$1" warning; }
+glass_error='"Not saved. Your settings file has an error, so VGS keeps the last working settings. Open settings file"'
+glass_click_launcher
+expect_poll "the Launcher row explains the failed choice" "$glass_error" glass_warning Launcher
+glass_pick_style End || fail "the Style Select did not try the change"
+expect_poll "the Style row explains the refused change" "$glass_error" glass_warning Style
+expect "the earlier refusal leaves the Launcher row" '""' glass_warning Launcher
+user_config_restore "$glass_before_error"
+glass_file_state() { ipc shell listPlugins | py_reply 'import json,sys; print(json.load(sys.stdin)["config"]["user"])'; }
+expect_poll "the settings file is readable again" loaded glass_file_state
 glass_pick_style End || fail "the Style Select could not choose Clear"
 glass_assert_clear
+expect_poll "the retry clears the Style refusal" '""' glass_warning Style
 expect_poll "the Style Select shows the saved Clear choice" '"Clear"' glass_style
 glass_pick_style Home || fail "the Style Select could not choose Auto"
 expect_poll "choosing Auto removes the override and restores the theme mode" "absent|$glass_auto" glass_style_readback
@@ -109,7 +133,7 @@ path = pathlib.Path(sys.argv[1])
 assert not path.is_symlink(), path
 text = path.read_text()
 for needle in ("root.choose(modelData, wanted);",
-               'root.answer(root.write("glassStyle", wanted === "auto" ? undefined : wanted));'):
+               'root.answer("glassStyle", root.write("glassStyle", wanted === "auto" ? undefined : wanted));'):
     assert text.count(needle) == 1, needle
     text = text.replace(needle, "void wanted;")
 path.write_text(text)

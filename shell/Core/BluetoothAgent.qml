@@ -108,14 +108,14 @@ Scope {
             splitMarker: ""
             onRead: data => root.apply(Model.output(root.model, data))
         }
-        stderr: StdioCollector { id: agentErrors }
+        // Drain the child's diagnostics without forwarding private answers.
+        stderr: StdioCollector {}
         onExited: code => { completion = code; }
         onRunningChanged: {
             if (running) return;
             const code = completion;
             completion = null;
-            const first = agentErrors.text.split("\n").find(line => line.trim() !== "");
-            root.apply(Model.exited(root.model, code, first === undefined ? "" : first.trim()));
+            root.apply(Model.exited(root.model, code));
         }
     }
 }

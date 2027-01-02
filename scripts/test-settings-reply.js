@@ -21,8 +21,8 @@ const same = (got, want) => assert.deepEqual(JSON.parse(JSON.stringify(got)), wa
 const CASES = [
     ["unknown: acme.missing", /plugin is no longer available/],
     ["refused: user-config=pending path=/fixture", /loading your settings/],
-    ["refused: user-config=unparseable path=/fixture", /shell\.json.*invalid.*kept the last working settings/],
-    ["refused: user-config=malformed path=/fixture", /shell\.json.*invalid.*kept the last working settings/],
+    ["refused: user-config=unparseable path=/fixture", /^Not saved\. Your settings file has an error, so VGS keeps the last working settings\.$/],
+    ["refused: user-config=malformed path=/fixture", /^Not saved\. Your settings file has an error, so VGS keeps the last working settings\.$/],
     ["refused: user-config=unreadable path=/fixture", /could not read your settings file.*shell\.json.*Try again/],
     ["refused: user-config=unwritable path=/fixture error=permission denied\nsecond line", /could not save this change.*why.*Try again/],
     ["refused: user-config=newer path=/fixture", /newer.*Update VGS/],
@@ -348,6 +348,7 @@ saveSources["vgs.vpn/AutoConnect.qml"] = fs.readFileSync(path.join(__dirname, ".
 saveSources["vgs.vpn/Service.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/Service.qml"), "utf8");
 saveSources["vgs.vpn/VpnBody.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/VpnBody.qml"), "utf8");
 saveSources["vgs.windows/Pane.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.windows/Pane.qml"), "utf8");
+saveSources["vgs.windows/ShadowSettings.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.windows/ShadowSettings.qml"), "utf8");
 const saveCommons = { "qs.Commons 1.0": { SettingValues: load(path.join(core, "..", "Commons", "SettingValues.js")) } };
 const keyboard = load(path.join(__dirname, "../shell/plugins/vgs.keyboard/KeyboardLogic.js"));
 const tailscale = load(path.join(__dirname, "../shell/plugins/vgs.tailscale/TailscaleLogic.js"), saveCommons);
@@ -367,9 +368,14 @@ function verifySaves(logic, sources) {
     }
     const keys = "vgs.keyboard/KeyboardControls.qml";
     const mouse = "vgs.mouse/MouseControls.qml";
+    handler(mouse, "saveReply");
+    handler(mouse, "openSettingsFile");
+    const setMouse = handler(mouse, "setValue");
+    const unsetMouse = handler(mouse, "useHyprlandValue");
     const tail = "vgs.tailscale/TailscaleBody.qml";
     const body = "vgs.vpn/VpnBody.qml";
     const resetLayout = handler(keys, "useSystemLayout");
+    handler(keys, "saved");
     ctx.firstFocus = { forceActiveFocus() {} };
     ctx.Qt = { TabFocusReason: "tab" };
     function poll(file) {
@@ -379,13 +385,13 @@ function verifySaves(logic, sources) {
     }
     ctx.replied = handler(body, "answered");
     const saves = [
-        ...["fonts", "glass", "motion", "ui", "windows"].map(id => [handler("vgs." + id + "/Pane.qml", "answer"), null]),
-        [handler("vgs.sounds/Pane.qml", "choose"), [{ id: "fixture", event: "ping" }, { value: "off" }]],
-        [handler(mouse, "setValue"), ["sensitivity", 0]],
-        [handler(mouse, "useHyprlandValue"), ["sensitivity"]],
-        [handler(keys, "setValue"), ["layouts", "us"]],
-        [handler(keys, "useHyprlandValue"), ["repeatRate"]],
-        [resetLayout, []],
+        ...["fonts", "glass", "motion", "ui", "windows"].map(id => [handler("vgs." + id + "/Pane.qml", "answer"), null, "failedSave"]),
+        [handler("vgs.sounds/Pane.qml", "choose"), [{ id: "fixture", event: "ping" }, { value: "off" }], "failedSave"],
+        [setMouse, ["sensitivity", 0], "failedSave"],
+        [unsetMouse, ["sensitivity"], "failedSave"],
+        [handler(keys, "setValue"), ["layouts", "us"], "failedSave"],
+        [handler(keys, "useHyprlandValue"), ["repeatRate"], "failedSave"],
+        [resetLayout, [], "failedSave"],
         [handler(tail, "star"), ["fixture"], "localProblem", tailscale],
         [poll(tail), [0], "saveProblem"],
         [handler("vgs.vpn/AutoConnect.qml", "save"), ["autoConnect", ""], "localProblem"],
@@ -401,15 +407,65 @@ function verifySaves(logic, sources) {
         for (const [save, args, field = "problem", Logic] of saves) {
             ctx.Logic = Logic;
             ctx[field] = "stale";
-            save(...(args || [reply]));
-            assert.match(ctx[field], expected, save.name + ": " + reply);
-            assert.doesNotMatch(ctx[field], /fixture/);
+            save(...(args || (field === "failedSave" ? ["fixture", reply] : [reply])));
+            const text = field === "failedSave" ? ctx.failedSave?.message ?? "" : ctx[field];
+            assert.match(text, expected, save.name + ": " + reply);
+            assert.doesNotMatch(text, /fixture/);
         }
     }
+    const editorCalls = [];
+    const references = load(path.join(core, "../Commons/PageReference.js"));
+    let completion;
+    ctx.shell.surfaces = { openPage(page, tab, done) {
+        editorCalls.push([references.file(page), tab]);
+        completion = done;
+        return "ok";
+    } };
+    const row = sources[mouse].match(/\n        refusal: (.+)\n        onRefusalActivated: (.+)/);
+    assert.ok(row);
+    ctx.problem = "panel problem";
+    for (const state of ["malformed", "unparseable"]) {
+        const reply = "refused: user-config=" + state + " path=/fixture/other.json";
+        ctx.shell.configure.set = ctx.shell.configure.unset = () => reply;
+        setMouse("sensitivity", 0);
+        ctx.setting = "sensitivity";
+        const problem = vm.runInContext(row[1], ctx);
+        assert.equal(problem.message, logic.line(reply));
+        assert.equal(problem.action, "Open settings file");
+        ctx.setting = "accelProfile";
+        assert.equal(vm.runInContext(row[1], ctx), null, "an unrelated row stays silent");
+        unsetMouse("accelProfile");
+        assert.equal(vm.runInContext(row[1], ctx).action, "Open settings file");
+        vm.runInContext(row[2], ctx);
+        same(editorCalls.at(-1), ["vgshell/shell.json", ""]);
+        completion("refused: file=\"/fixture/other.json\" reason=unreadable");
+        assert.match(ctx.failedSave.message, /could not read the settings file/);
+        assert.doesNotMatch(ctx.failedSave.message, /fixture/);
+        assert.equal(ctx.problem, "panel problem");
+    }
+    assert.equal(editorCalls.length, 2);
+    assert.match(logic.settingsFileOpenProblem("refused: file=\"/fixture/other.json\" reason=missing"), /could not find.*saving the setting again/);
+    assert.match(logic.settingsFileOpenProblem("refused: file=\"/fixture/other.json\" reason=future"), /could not tell why.*Try again/);
+    ctx.shell.surfaces.openPage = () => "refused: tui=core/edit reason=busy-other";
+    vm.runInContext(row[2], ctx);
+    assert.match(ctx.failedSave.message, /Close the other editor window/);
+    completion("refused: file=\"/fixture/other.json\" reason=missing");
+    assert.match(ctx.failedSave.message, /Close the other editor window/, "an earlier answer cannot replace a later refusal");
+    for (const reply of [refused, future, "refused: user-config=unreadable path=/fixture",
+        "refused: user-config=malformed-extra path=/fixture", "someone quoted refused: user-config=malformed"]) {
+        ctx.saveReply("sensitivity", reply);
+        assert.equal(ctx.failedSave.action, "", reply);
+    }
+    ctx.saveReply("sensitivity", "ok");
+    assert.equal(ctx.failedSave, null);
+    assert.equal(ctx.problem, "panel problem");
     ctx.Logic = keyboard;
     ctx.sources = [];
     ctx.held = null;
     const saveLayouts = handler(keys, "saveSources");
+    handler(keys, "openSettingsFile");
+    const keyboardRow = sources[keys].match(/\n        refusal: (.+)\n        onRefusalActivated: (.+)/);
+    assert.ok(keyboardRow);
     for (const [method, action] of [["set", () => saveLayouts([{ code: "us", variant: "" }])], ["unset", resetLayout]]) {
         for (const [results, keys, expected] of [
             [[refused], ["variants"], /newer.*Update VGS/],
@@ -421,12 +477,171 @@ function verifySaves(logic, sources) {
                 calls.push(key);
                 return results[calls.length - 1];
             };
-            ctx.problem = "stale";
+            ctx.problem = "panel problem";
+            ctx.failedSave = null;
             action();
             same(calls, keys);
-            assert.match(ctx.problem, expected, method + " " + keys.at(-1));
+            assert.match(ctx.failedSave?.message ?? "", expected, method + " " + keys.at(-1));
+            assert.equal(ctx.failedSave?.key, results.at(-1) === "ok" ? undefined : "layouts");
+            assert.equal(ctx.problem, "panel problem");
+        }
+        for (const [state, index] of [["malformed", 0], ["unparseable", 1]]) {
+            const calls = [];
+            ctx.shell.configure[method] = key => {
+                calls.push(key);
+                return calls.length === index + 1 ? "refused: user-config=" + state + " path=/fixture/not-the-settings-file" : "ok";
+            };
+            action();
+            same(calls, ["variants", "layouts"].slice(0, index + 1));
+            assert.equal(ctx.held, null);
+            ctx.setting = "variants";
+            assert.equal(vm.runInContext(keyboardRow[1], ctx), null, "there is no duplicate variant error");
+            ctx.setting = "layouts";
+            const result = vm.runInContext(keyboardRow[1], ctx);
+            assert.equal(result.message, logic.settingsFile.message);
+            assert.equal(result.action, "Open settings file");
+            ctx.shell.surfaces.openPage = (page, tab, done) => {
+                same([references.file(page), tab], ["vgshell/shell.json", ""]);
+                completion = done;
+                return "ok";
+            };
+            vm.runInContext(keyboardRow[2], ctx);
+            completion("refused: tui=core/edit reason=busy-other");
+            assert.match(ctx.failedSave.message, /Close the other editor window/);
+            assert.equal(ctx.failedSave.key, "layouts");
+            assert.equal(ctx.problem, "panel problem");
         }
     }
+    const add = handler(keys, "addSource");
+    const problem = sources[keys].match(/readonly property string problem: (.+)/);
+    assert.ok(problem);
+    ctx.shortcutProblem = "";
+    ctx.layoutChoice = ctx.variantChoice = 0;
+    ctx.catalog = [{ code: "de" }];
+    ctx.variants = [{ code: "" }];
+    ctx.sources = ["us", "fr", "es", "it"].map(code => ({ code, variant: "" }));
+    let focus = 0;
+    ctx.addRow = { expanded: true, focusItem: { forceActiveFocus() { focus++; } } };
+    const writes = [];
+    ctx.shell.configure.set = key => {
+        writes.push(key);
+        return writes.length === 2 ? "refused: user-config=malformed path=/fixture" : "ok";
+    };
+    add();
+    assert.match(vm.runInContext(problem[1], ctx), /four layouts/);
+    same(writes, []);
+    ctx.sources = ctx.sources.slice(0, 1);
+    add();
+    same(writes, ["variants", "layouts"]);
+    assert.equal(ctx.failedSave.key, "layouts");
+    assert.equal(ctx.addRow.expanded, true, "the second refusal leaves the picker open");
+    assert.equal(focus, 0);
+    add();
+    same(writes, ["variants", "layouts", "variants", "layouts"]);
+    assert.equal(vm.runInContext(problem[1], ctx), "", "a successful retry clears the limit");
+    assert.equal(ctx.failedSave, null);
+    assert.equal(ctx.addRow.expanded, false);
+    assert.equal(focus, 1);
+
+    const damaged = "refused: user-config=malformed path=/fixture/other.json";
+    ctx.modelData = { id: "launcher" };
+    for (const [id, fields] of Object.entries({
+        fonts: ["interfaceFont", "terminalFont"],
+        glass: ["glassEnabled", "glassStyle", "launcher", "windowGlow", "restore"],
+        motion: ["motion", "motionStyle", "motionSpeed", "windowAnimations"],
+        ui: ["controlRadius", "cardShape"],
+        windows: ["windowRadius", "borderWidth"]
+    })) {
+        const file = "vgs." + id + "/Pane.qml";
+        const answer = handler(file, "answer");
+        handler(file, "openSettingsFile");
+        const rows = [...sources[file].matchAll(/^[ \t]*refusal: (.+)\n[ \t]*onRefusalActivated: (.+)$/gm)];
+        assert.equal(rows.length, fields.length, file);
+        for (const [index, key] of fields.entries()) {
+            answer(key, damaged);
+            const visible = rows.map(row => vm.runInContext(row[1], ctx)?.message ?? "");
+            same(visible, fields.map(field => field === key ? logic.settingsFile.message : ""), key);
+            vm.runInContext(rows[index][2], ctx);
+            completion("refused: tui=core/edit reason=busy-other");
+            assert.match(ctx.failedSave.message, /Close the other editor window/);
+            assert.equal(ctx.failedSave.key, key);
+            answer(key, "ok");
+            assert.equal(ctx.failedSave, null);
+        }
+    }
+    const shadows = sources["vgs.windows/ShadowSettings.qml"];
+    ctx.key = "shadowRange";
+    ctx.failedSave = logic.saveRefusal(ctx.key, damaged);
+    ctx.refusal = vm.runInContext(shadows.match(/readonly property var refusal: (.+)/)[1], ctx);
+    ctx.validationProblem = "";
+    const shadowProblem = shadows.match(/problem: (validationProblem.+\n.+)/)[1];
+    const link = references.parse(vm.runInContext(shadowProblem, ctx));
+    same([link.words, references.file(link.page)], ["Open settings file", "vgshell/shell.json"]);
+    ctx.validationProblem = "Enter a whole number.";
+    assert.equal(vm.runInContext(shadowProblem, ctx), ctx.validationProblem);
+
+    const glass = "vgs.glass/Pane.qml";
+    for (const name of ["answer", "write", "writeSurfaces", "setSurface", "choose", "restore"]) handler(glass, name);
+    ctx.rows = [{ id: "launcher", defaultOn: true }];
+    ctx.saved = {};
+    ctx.remembered = { launcher: "off" };
+    for (const [key, choose] of [["launcher", () => ctx.choose(ctx.rows[0], false)], ["restore", ctx.restore]]) {
+        for (const failure of [1, 2]) {
+            const calls = [];
+            const write = name => {
+                calls.push(name);
+                return calls.length === failure ? damaged : "ok";
+            };
+            ctx.appearance = { set: write, unset: write };
+            choose();
+            same(calls, ["glassSurfaces", "glassRememberedChoices"].slice(0, failure));
+            same([ctx.failedSave.key, ctx.failedSave.message, ctx.failedSave.action],
+                [key, logic.settingsFile.message, "Open settings file"]);
+        }
+    }
+    const sounds = "vgs.sounds/Pane.qml";
+    const chooseSound = handler(sounds, "choose");
+    handler(sounds, "openSettingsFile");
+    handler(sounds, "test");
+    const soundRow = sources[sounds].match(/refusal: (.+)\n\s*onRefusalActivated: (.+)/);
+    const warning = sources[sounds].match(/warning: (.+)/)[1];
+    const entry = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.notifications/manifest.json"), "utf8")).sounds.notification;
+    const description = entry.description;
+    const notification = { id: "vgs.notifications", event: "notification", problem: "", description };
+    const played = [];
+    ctx.sounds = { choose: () => damaged, test: value => { played.push(value); return "ok"; } };
+    ctx.modelData = notification;
+    const offer = { value: "chime", playable: true };
+    chooseSound(notification, offer);
+    ctx.refusal = vm.runInContext(soundRow[1], ctx);
+    ctx.refusalMessage = ctx.refusal.message + " " + ctx.refusal.action;
+    assert.equal(vm.runInContext(warning, ctx), description + "\n" + ctx.refusalMessage);
+    same(played, []);
+    ctx.modelData = { ...notification, id: "acme.other" };
+    assert.equal(vm.runInContext(soundRow[1], ctx), null);
+    ctx.modelData = { ...notification, event: "other" };
+    assert.equal(vm.runInContext(soundRow[1], ctx), null);
+    ctx.modelData = notification;
+    vm.runInContext(soundRow[2], ctx);
+    same(editorCalls.at(-1), ["vgshell/shell.json", ""]);
+    completion("refused: file=\"/fixture/other.json\" reason=missing");
+    assert.match(ctx.failedSave.message, /could not find.*saving the setting again/);
+    ctx.sounds.choose = () => "refused: sound=notification reason=undeclared";
+    chooseSound(notification, offer);
+    assert.match(ctx.failedSave.message, /sound is no longer available/);
+    assert.equal(ctx.failedSave.action, "");
+    same(played, []);
+    ctx.sounds.choose = () => "refused: feedback=\"off\" reason=voxtype-missing";
+    ctx.modelData = { id: "vgs.voice", event: "feedback", problem: "See [Voice](page:vgs.voice/Settings)." };
+    chooseSound(ctx.modelData, { value: "" });
+    assert.match(ctx.failedSave.message, /Voice needs voxtype for dictation/);
+    ctx.refusalMessage = vm.runInContext(soundRow[1], ctx).message;
+    assert.equal(references.parse(vm.runInContext(warning, ctx)).page, "vgs.voice");
+    assert.match(vm.runInContext(warning, ctx), /Voice needs voxtype for dictation/);
+    ctx.sounds.choose = () => "ok";
+    chooseSound(notification, offer);
+    assert.equal(ctx.failedSave, null);
+    same(played, ["chime"]);
     return saves.length;
 }
 
@@ -607,22 +822,23 @@ function verifyKeys(shots, key) {
 }
 verifyKeys(shotsSource, keySource);
 const logic = load(file);
-const saves = verifySaves(logic, saveSources);
 verify(logic);
+const saves = verifySaves(logic, saveSources);
 verifyCallers(logic, windowSource, pageSource);
 verifyPageRoutes(logic, windowSource);
 verifyWriter(writerSource);
 const source = fs.readFileSync(file, "utf8");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "settings-reply-control-"));
 fs.mkdirSync(path.join(temp, "Commons"));
-// A mutant of Reply.js imports SettingValues.js beside it, as the shell does.
-fs.symlinkSync(path.join(path.dirname(file), "SettingValues.js"), path.join(temp, "Commons", "SettingValues.js"));
+// A mutant of Reply.js imports the same shared files beside it as the shell.
+for (const name of ["SettingValues.js", "PageReference.js"])
+    fs.symlinkSync(path.join(path.dirname(file), name), path.join(temp, "Commons", name));
 let controls = 0;
 try {
     const reset = 'useHyprlandValue("layouts")';
     const keys = "vgs.keyboard/KeyboardControls.qml";
     assert.equal(saveSources[keys].split(reset).length, 2);
-    const mutantKeys = saveSources[keys].replace(reset + ";", '{ ' + reset + '; problem = ""; }');
+    const mutantKeys = saveSources[keys].replace(reset + ";", '{ ' + reset + '; failedSave = null; }');
     assert.throws(() => verifySaves(logic, { ...saveSources, [keys]: mutantKeys }), /unset layouts/);
     controls++;
     const paneRoute = '        if (row !== null && row.kinds.indexOf("pane") !== -1 && !ownRow && row.schema[place.key]?.page === undefined) return openPane(id);\n';
@@ -658,7 +874,7 @@ try {
     controls++;
     for (const [needle, replacement, check] of [
         ['const key = label.kind === "resolved" ? label.text : "";', 'const key = match[1];', mutated => { const f = path.join(temp, "Commons", "Reply.js"); fs.writeFileSync(f, mutated); verify(load(f)); }],
-        ['if (isOk(reply)) return "";', '', mutated => { const f = path.join(temp, "Commons", "Reply.js"); fs.writeFileSync(f, mutated); verify(load(f)); }],
+        ['function line(reply, plugins, shortcutText, destination) {\n    if (isOk(reply)) return "";', 'function line(reply, plugins, shortcutText, destination) {', mutated => { const f = path.join(temp, "Commons", "Reply.js"); fs.writeFileSync(f, mutated); verify(load(f)); }],
         ['reply.indexOf("ok ") === 0', 'false', mutated => { const f = path.join(temp, "Commons", "Reply.js"); fs.writeFileSync(f, mutated); verify(load(f)); }]
     ]) {
         assert.equal(source.split(needle).length, 2);

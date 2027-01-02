@@ -6,7 +6,7 @@ import "PluginLogic.js" as Logic
 // Owns the `system` capability (D081): the states of the core's system
 // steps and the one `bin/vgshell-system status --json` that reads them. It
 // probes while a plugin holds the capability, once when the first holder
-// arrives, again after every `core/system` run the manager opened ends and
+// arrives, again after each system setup or kill switch terminal ends and
 // after every plugin scan, which ends each requirement install;
 // a request while a probe runs starts one more after it, never two at a
 // time. PluginLogic.systemReport judges each report, and a run that gives
@@ -24,6 +24,9 @@ Scope {
     property int revision: 0
     property int probes: 0
     property bool again: false
+    // Only the attended release holds this marker. Even an unchanged
+    // setup report must let the service read the state and firewall again.
+    property bool releasingKillSwitch: false
     property var pending: []
 
     // The core's bin/ beside the shell directory: the shell's PATH need not
@@ -42,10 +45,15 @@ Scope {
     // `state`: the calling plugin's declared steps and root-owned value sets,
     // one frozen copy per read, and none before the first report;
     // `revision`: the count of changed reports. Both are bindable.
-    function provider(ctx) {
-        return {
+    function provider(ctx, runner) {
+        const system = {
             get state() {
                 const out = root.steps === null ? {} : Logic.systemStateOf(root.steps, ctx.manifest.systemSteps);
+                if (root.releasingKillSwitch && ctx.manifest.systemSteps.includes("vpn-kill-switch")
+                        && Registry.sourceOf(ctx.manifest) === "bundled") {
+                    const step = out["vpn-kill-switch"] || { state: "unknown", reason: "release-in-progress" };
+                    out["vpn-kill-switch"] = Object.assign(step, { releasing: true });
+                }
                 for (const step of Object.keys(out)) {
                     if (out[step].values !== undefined) Object.freeze(out[step].values);
                     Object.freeze(out[step]);
@@ -55,6 +63,40 @@ Scope {
             get revision() { return root.revision; },
             refresh: done => root.refresh(ctx, done)
         };
+        if (canTurnOffKillSwitch(ctx)) {
+            system.turnOffKillSwitch = function(done) {
+                if (arguments.length !== 1 || typeof done !== "function") return "refused: system=vpn-kill-switch-off reason=arguments";
+                return root.turnOffKillSwitch(ctx, runner, done);
+            };
+        }
+        return system;
+    }
+
+    function canTurnOffKillSwitch(ctx) {
+        if (!ctx.active || !Logic.killSwitchViewOwner(ctx.manifest, ctx.kind) || !Registry.isEnabled(ctx.id)) return false;
+        const current = Registry.manifests[ctx.id];
+        return current.__revision === ctx.manifest.__revision
+            && Registry.sourceOf(ctx.manifest) === "bundled" && Registry.sourceOf(current) === "bundled";
+    }
+
+    // The attended operation confirms and reads the firewall itself. A
+    // missing setup report must never strand a user behind the kill switch.
+    function turnOffKillSwitch(ctx, runner, done) {
+        if (!canTurnOffKillSwitch(ctx)) return "refused: system=vpn-kill-switch-off reason=owner";
+        let callback = done;
+        const release = ctx.onDispose(() => { callback = null; });
+        const answer = runner.openCore("vpn-kill-switch-off", [], end => {
+            root.releasingKillSwitch = false;
+            const current = callback;
+            release();
+            // Deliver the result after the new setup reading. A changed
+            // reading during this release must not erase its own result.
+            if (current !== null && ctx.active) root.refresh(ctx, () => current(end));
+            else root.probe();
+        });
+        if (answer === "ok") root.releasingKillSwitch = true;
+        else release();
+        return answer === Logic.tuiRefusal("core/vpn-kill-switch-off", "busy").answer ? "busy" : answer;
     }
 
     function actionRequest(args) {

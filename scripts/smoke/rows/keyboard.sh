@@ -290,7 +290,37 @@ expect_poll "Add layout opens the layout picker" true ipc smoke readMatchingDesc
 keyboard_pick layoutPicker code de || { keyboard_restore; return 0; }
 keyboard_pick variantPicker code nodeadkeys || { keyboard_restore; return 0; }
 keyboard_focus Button addSource || { keyboard_restore; return 0; }
+# A refused first write belongs to the list. Its hidden variants row must
+# stay silent and the picker needs to retain the choices for the retry.
+keyboard_before_error="$sandbox/keyboard-before-error.json"
+cp -- "$keyboard_file" "$keyboard_before_error"
+expected_errors+=('config: .*shell[.]json malformed:' 'keyboard: configure refused: user-config=malformed path=')
+keyboard_file_state() { ipc shell listPlugins | py_reply 'import json,sys; print(json.load(sys.stdin)["config"]["user"])'; }
+keyboard_row_warning() { ipc smoke readMatchingDescendant window vgs.keyboard KeyboardRow setting "$1" warning; }
+keyboard_error="Not saved. Your settings file has an error, so VGS keeps the last working settings. Open settings file"
+user_config_write python3 - "$keyboard_before_error" <<'PY_KEYBOARD_FILE'
+import json, sys
+with open(sys.argv[1]) as source:
+    config = json.load(source)
+config["plugins"] = 42
+print(json.dumps(config))
+PY_KEYBOARD_FILE
+expect_poll "the keyboard file is malformed" malformed keyboard_file_state
+expect_poll "the file notice holds the keyboard" true ipc smoke noticeFocused
+type_keys -k Escape || { fail "the file notice did not dismiss"; keyboard_restore; return 0; }
+expect_poll "the file notice leaves the screen" absent ipc smoke noticeKeyboardMode
+keyboard_focus Button addSource || { keyboard_restore; return 0; }
 keyboard_editor_keys -k space || { keyboard_restore; return 0; }
+expect_poll "the layout list explains the rejected edit" "\"$keyboard_error\"" keyboard_row_warning layouts
+expect "the variant row repeats no error" '""' keyboard_row_warning variants
+expect "the layout picker stays open" true ipc smoke readMatchingDescendant window vgs.keyboard Select objectName layoutPicker visible
+expect "the saved layouts remain" '[["us", ""]]' keyboard_sources
+expect "the refusal stays out of the bottom message" '""' ipc smoke readDescendant window vgs.keyboard KeyboardControls problem
+user_config_restore "$keyboard_before_error"
+expect_poll "the editor can save again" loaded keyboard_file_state
+keyboard_focus Button addSource || { keyboard_restore; return 0; }
+keyboard_editor_keys -k space || { keyboard_restore; return 0; }
+expect_poll "retry clears the layout refusal" '""' keyboard_row_warning layouts
 expect_poll "Add saves the selected layout in the plugins row" '["us,de"]' keyboard_saved_value layouts
 expect_poll "Add saves the selected variant in the plugins row" '[",nodeadkeys"]' keyboard_saved_value variants
 expect_poll "Add applies the selected layout" '"us,de"' keyboard_option input:kb_layout str

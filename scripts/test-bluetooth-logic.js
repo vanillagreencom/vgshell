@@ -91,6 +91,15 @@ function verifyView(logic) {
     // The lines under the switch: a hint for a state that explains itself,
     // an error for a failure or a refused press, none for on and off.
     const failedView = logic.powerView(powerInput({ op: op("failed", "on", false, "no-power"), powered: false }));
+    assert.match(failedView.text, /adapter.*switch.*again/i, "a failed power-on explains what was missing and how to retry");
+    const failedWrite = logic.powerView(powerInput({ op: op("failed", "off", false, "rfkill-failed") }));
+    assert.match(failedWrite.text, /could not tell why.*try again/i);
+    for (const [code, output, cause] of [[-1, "", /start/], [1, "", /could not tell why/], [0, "not a report", /read.*answer/]]) {
+        const failedRead = logic.powerView(powerInput({ rfkill: logic.rfkillReading(code, output) }));
+        assert.match(failedRead.text, cause);
+        assert.match(failedRead.text, /open Settings.*check again/);
+        assert.ok(producer.statusValueFits("state", { tone: failedRead.tone, text: failedRead.text }));
+    }
     const lines = [
         ["on shows no line", logic.powerView(powerInput({})), "", { hint: "", error: "" }],
         ["a hard block is a hint", logic.powerView(powerInput({ rfkill: READ(false, true) })), "", { hint: "Turned off by a hardware switch", error: "" }],
@@ -143,8 +152,10 @@ function verifyServiceRow(logic) {
             assert.equal(entry.value.text, hint === "recheck" ? "VGS could not check Bluetooth" : "Bluetooth unavailable", "service row: " + label + " explains the reading");
         }
         assert.equal(entry.report === "reported", reported, "service row: " + label + " reported");
-        const hintKind = entry.hint === "" ? "empty" : entry.hint === logic.RECHECK_HINT ? "recheck" : step === "unknown" ? "lasting" : "own";
+        const hintKind = entry.hint === "" ? "empty" : entry.hint.endsWith(logic.RECHECK_HINT) ? "recheck" : step === "unknown" ? "lasting" : "own";
         assert.equal(hintKind, hint, "service row: " + label + " hint");
+        if (hint === "recheck") assert.ok(entry.hint.length > logic.RECHECK_HINT.length, label + " explains why the check failed");
+        if (hint === "lasting") assert.match(entry.hint, /administrator/, label + " names the person who can act");
         const requirements = checked.requirements.map(row => Object.assign({}, row, { state: row === bluez && step === "absent" ? "missing" : "present" }));
         const problems = setup.setupProblems(status, requirements, plugin);
         // The missing tool's own row stands first and installs bluez.
@@ -247,6 +258,11 @@ function verifyPower(logic) {
     same(run.trail, [["blocking", [{ type: "run", verb: "block" }], "ok"], ["idle", [{ type: "read" }]]], "off writes the soft block");
     run = powerTrail(logic, logic.powerIdle(), [["request", "off", UP], ["event", { type: "rfkill-exit", code: 2 }, UP]]);
     same(run.op, failedOff, "a failed block fails Off");
+    for (const [want, seen] of [["on", SOFT], ["off", UP]]) {
+        run = powerTrail(logic, logic.powerIdle(), [["request", want, seen], ["event", { type: "rfkill-exit", code: -1 }, seen]]);
+        assert.equal(run.op.reason, "rfkill-not-started");
+        assert.match(logic.powerView(powerInput({ op: run.op, powered: seen.powered })).text, /start.*try again/i);
+    }
 
     // A failed operation lets the user try again, either way.
     const failedOn = op("failed", "on", false, "no-power");
@@ -265,6 +281,28 @@ function verifyPower(logic) {
     for (const [label, input, want, reply] of refusals) {
         const result = logic.powerRequest(input.op, want, logic.powerView(input));
         same([result.reply, result.effects], [reply, []], "power refuses " + label);
+    }
+    const power = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.bluetooth/Power.qml"), "utf8");
+    const setPower = new Function("Logic", "owner", "on", "with (owner) {" + /function setPower\(on\) \{([\s\S]*?)\n    \}/.exec(power)[1] + "}");
+    for (const [reply, on, cause, inPane = true] of [
+        ["refused: power=on reason=hard-blocked", true, /hardware switch.*turn it on/i],
+        ["refused: power=off reason=rfkill-missing", false, /Install rfkill/],
+        ["refused: power=on reason=no-adapter", true, /adapter.*connected/],
+        ["refused: power=on reason=service-needed", true, /service.*Turn on the service/],
+        ["refused: power=on reason=service-needed", true, /service.*Bluetooth Settings/, false],
+        ["refused: power=off reason=rfkill-missing", false, /rfkill.*Bluetooth Settings/, false],
+        ["refused: power=on reason=turning-off", true, /wait.*try again/i],
+        ["unknown: power", true, /service.*open it again/],
+        ["error: PRIVATE-FIXTURE", false, /off.*could not tell why.*try again/i],
+        ["ok", true, /^$/]
+    ]) {
+        const owner = { inPane, problem: "old", shell: { ipc: { call: (name, want) => {
+            same([name, want], ["power", on ? "on" : "off"], "the request keeps its direction");
+            return reply;
+        } } } };
+        assert.equal(setPower(logic, owner, on), reply);
+        assert.match(owner.problem, cause);
+        assert.doesNotMatch(owner.problem, /PRIVATE-FIXTURE/);
     }
     same(logic.powerEvent(IDLE, { type: "deadline" }, DOWN), { op: IDLE, effects: [] }, "a stale deadline changes nothing");
     same(logic.powerEvent(IDLE, { type: "observed" }, UP), { op: IDLE, effects: [] }, "an observation with no operation changes nothing");
@@ -296,6 +334,43 @@ function verifyDiscovery(logic) {
     same(logic.discoveryTick(replacement.state, ready).effects, ["start"], "the replacement starts a fresh search");
     const teardown = logic.discoveryTeardown(waiting.state);
     same([teardown.effects, teardown.state], [["stop"], logic.discoveryIdle()], "teardown stops the search and drops all leases");
+
+    const lease = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.bluetooth/DiscoveryLease.qml"), "utf8");
+    const sections = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.bluetooth/DeviceSections.qml"), "utf8");
+    const failed = new Function("owner", "with (owner) { return " + /readonly property bool searchFailed: (.+)/.exec(sections)[1] + "; }");
+    for (const file of ["Pane.qml", "Panel.qml"]) {
+        const source = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.bluetooth", file), "utf8");
+        const binding = new Function("discovery", "return " + /discoveryProblem: (.+)/.exec(source)[1]);
+        let reply = "unknown: discovery";
+        const calls = [], warnings = [];
+        const owner = { active: true, leaseId: 0, problem: "", shell: { ipc: { call(name, arg) {
+            calls.push([name, arg]);
+            return arg === "begin" ? reply : "ok";
+        } } } };
+        for (const name of ["sync", "begin", "release"]) {
+            const method = new RegExp("function " + name + "\\(\\) \\{([\\s\\S]*?)\\n    \\}").exec(lease);
+            owner[name] = new Function("owner", "console", "with (owner) {" + method[1] + "}").bind(null, owner, { warn: line => warnings.push(line) });
+        }
+        const shown = () => failed({ search: { searchFailed: false }, discoveryProblem: binding(owner) });
+        owner.sync();
+        assert.equal(shown(), true, file);
+        assert.match(binding(owner), /service.*reopen/);
+        owner.active = false;
+        owner.sync();
+        assert.equal(shown(), false, file);
+        reply = "error: PRIVATE-FIXTURE";
+        owner.active = true;
+        owner.sync();
+        assert.match(binding(owner), /could not tell why.*reopen/);
+        assert.doesNotMatch(JSON.stringify([warnings, owner.problem]), /PRIVATE-FIXTURE/);
+        reply = "lease=9";
+        owner.sync();
+        assert.equal(shown(), false, file);
+        owner.active = false;
+        owner.sync();
+        same(calls, [["discovery", "begin"], ["discovery", "begin"], ["discovery", "begin"], ["discovery", "end 9"]], file);
+        assert.equal(owner.leaseId, 0);
+    }
 }
 
 function verifyPairing(logic) {
@@ -348,6 +423,31 @@ function verifyPairing(logic) {
     };
     fail([{ type: "lease", state: "refused" }], "agent-busy", ["release-lease", "arm-clock"]);
     fail([{ type: "lease", state: "ready" }, { type: "pair-ended", open: 0 }, { type: "elapsed" }], "not-paired", ["release-lease", "arm-clock"]);
+    const starting = step(logic.pairIdle(), { type: "start", address: "AA", name: "Phone" }).state;
+    const absent = step(logic.pairIdle(), { type: "start", absent: true });
+    same(absent.effects, ["arm-clock"], "a stale request never starts an agent");
+    assert.match(logic.pairText(absent.state), /list.*nearby/);
+    const active = step(starting, { type: "lease", state: "ready" }).state;
+    const lost = step(active, { type: "lease", state: "refused", refusal: "refused: agent=busy reason=ended code=1" });
+    same([lost.state.phase, lost.effects], ["pairing", []], "losing the agent does not cancel a Pair in flight");
+    const settled = step(lost.state, { type: "pair-ended", open: 0 }).state;
+    assert.match(logic.pairText(step(settled, { type: "elapsed" }).state), /stopped.*try again/i);
+    assert.equal(step(lost.state, { type: "paired" }).state.reason, "", "a successful Pair clears the agent's earlier failure");
+    for (const [refusal, cause] of [
+        ["refused: agent=busy reason=register-failed error=org.bluez.Error.AlreadyExists", /already registered/],
+        ["refused: agent=busy reason=register-failed error=none", /register/],
+        ["refused: agent=busy reason=default-failed error=none", /default/],
+        ["refused: agent=busy reason=ended code=none", /start/],
+        ["refused: agent=busy reason=ended code=1", /stopped/],
+        ["refused: agent=busy reason=timeout", /timed out/],
+        ["PRIVATE-FIXTURE", /could not tell why/]
+    ]) {
+        const refused = step(starting, { type: "lease", state: "refused", refusal });
+        const line = logic.pairText(refused.state);
+        assert.match(line, cause);
+        assert.match(line, /try again/i);
+        assert.doesNotMatch(JSON.stringify(refused), /PRIVATE-FIXTURE|org\.bluez|refused: agent/);
+    }
     fail([{ type: "lease", state: "ready" }, { type: "cancel" }], "canceled", ["cancel-pair", "release-lease", "arm-clock"]);
     fail([{ type: "lease", state: "ready" }, { type: "gone" }], "gone", ["release-lease", "arm-clock"]);
     same(step(logic.pairIdle(), { type: "cancel" }).effects, [], "a cancel with no pairing does nothing");
@@ -387,7 +487,33 @@ function verifyPrompts(logic) {
     same(logic.promptAccept("rename", "é".repeat(125), utf8Bytes), { error: "Enter a shorter name." }, "a long name is refused as too long");
     same([logic.aliasOf("é".repeat(124), utf8Bytes), logic.aliasOf("é".repeat(125), utf8Bytes), logic.aliasOf(" ", utf8Bytes)],
         [{ alias: "é".repeat(124) }, { refused: "too-long" }, { refused: "empty" }], "a rename is held to 248 bytes");
-    assert.notEqual(logic.promptRefusal("pin"), logic.promptRefusal("confirm"), "a refused PIN says what a PIN takes");
+    assert.match(logic.promptRefusal("refused: request=1 reason=value want=pin"), /1 to 16/);
+    assert.match(logic.promptRefusal("refused: request=1 reason=value want=passkey"), /0 to 999999/);
+    assert.match(logic.promptRefusal("refused: request=1 reason=value want=boolean"), /yes or no/);
+    assert.match(logic.promptRefusal("refused: request=1 reason=unknown"), /ended.*again/);
+    const unknown = logic.promptRefusal("PRIVATE-FIXTURE");
+    assert.match(unknown, /could not tell why.*try again/i);
+    assert.doesNotMatch(unknown, /PRIVATE-FIXTURE/);
+    const warnings = [];
+    const answer = (file, owner) => {
+        const source = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.bluetooth", file), "utf8");
+        const body = /function answer\(value\) \{([\s\S]*?)\n    \}/.exec(source)[1];
+        return new Function("Logic", "owner", "console", "value", "with (owner) {" + body + "}")
+            .bind(null, logic, owner, { warn: text => warnings.push(text) });
+    };
+    const agent = { request: { id: 1 }, shell: { bluetoothAgent: { answer: () => "refused: request=1 reason=value want=pin" } } };
+    const prompt = { kind: "pin", error: "" };
+    const send = answer("Pane.qml", { prompt, pairing: { answer: answer("Pairing.qml", agent) } });
+    send("PRIVATE-FIXTURE");
+    assert.match(prompt.error, /1 to 16/);
+    agent.request = null;
+    send("PRIVATE-FIXTURE");
+    assert.match(prompt.error, /ended.*again/);
+    agent.request = { id: 1 };
+    agent.shell.bluetoothAgent.answer = () => "error: PRIVATE-FIXTURE";
+    send("PRIVATE-FIXTURE");
+    assert.match(prompt.error, /could not tell why.*try again/i);
+    assert.doesNotMatch(JSON.stringify([prompt.error, warnings]), /PRIVATE-FIXTURE/);
     assert.throws(() => logic.promptView("dance", "Phone", null, ""), /prompt kind/, "an unknown prompt kind is refused");
 }
 
@@ -842,7 +968,7 @@ const controls = [
     ["a done service step stays open", 'return { tone: "ok", text: "Running" };', 'return { tone: "warning", text: "Running", action: true };', "service row: an adapter means the service runs before the step reports"],
     ["a missing bluez offers no Review", 'action: "tools", hint:', "hint:", "service row: absent with no adapter waits for the missing tool"],
     ["a masked unit waits on the user", 'available: false,\n            hint: "An administrator', 'hint: "An administrator', "service row: denied with no adapter is not available"],
-    ["an unchecked service waits on the user", 'return { tone: "info", text: "VGS could not check Bluetooth", available: false, hint: RECHECK_HINT };', 'return { tone: "info", text: "VGS could not check Bluetooth", hint: RECHECK_HINT };', "service row: probe-failed is not available until a check again"],
+    ["an unchecked service waits on the user", 'text: "VGS could not check Bluetooth", available: false, hint: RECHECK_REASONS', 'text: "VGS could not check Bluetooth", hint: RECHECK_REASONS', "service row: probe-failed is not available until a check again"],
     ["a step with no report reads as checked", "    if (step === null) return null;\n", "    if (step === null) return { tone: \"info\", text: \"VGS could not check Bluetooth\", available: false, hint: RECHECK_HINT };\n", "service row: a step with no report is still checked"],
     ["a lasting reason promises a check again", 'available: false, hint: LASTING_HINTS[step.reason] };', 'available: false, hint: RECHECK_HINT };', "service row: systemctl-missing is not available for good hint"],
     ["an open service step loses Turn on", 'return { tone: "warning", text: "Off", action: true };', 'return { tone: "warning", text: "Off" };', "service row: needed with no adapter is an open setup step"],
@@ -858,9 +984,9 @@ const controls = [
     ["a result line clears once its time passed", 'if (state.phase === "done" || state.phase === "failed") return { state: pairIdle(), effects: [] };', "", "a done line clears once its time passed"],
     ["a failed line clears too", 'state.phase === "done" || state.phase === "failed"', 'state.phase === "done"', "a failed line clears once its time passed"],
     ["a result line arms its clock", 'effects: ["cancel-pair", "release-lease", "arm-clock"]', 'effects: ["cancel-pair", "release-lease"]', "pairing fails as canceled"],
-    ["a refused agent lease fails the pairing", 'if (event.state === "refused")', "if (false)", "pairing fails as agent-busy"],
-    ["one pairing at a time keeps its name", "        if (pairActive(state)) return { state: state, effects: [] };\n        return { state: { phase: \"leasing\"", "        return { state: { phase: \"leasing\"", "a second pairing keeps the first, its device and its name"],
-    ["a paired event needs a pairing", "        if (!pairActive(state)) return { state: state, effects: [] };\n        return { state: pairWith(state, { phase: \"done\" })", "        return { state: pairWith(state, { phase: \"done\" })", "a device paired with no pairing running does nothing"],
+    ["a refused agent lease fails the pairing", 'if (event.state === "refused" && pairActive(state))', "if (false)", "pairing fails as agent-busy"],
+    ["one pairing at a time keeps its name", "        if (pairActive(state)) return { state: state, effects: [] };\n        if (event.absent)", "        if (event.absent)", "a second pairing keeps the first, its device and its name"],
+    ["a paired event needs a pairing", "        if (!pairActive(state)) return { state: state, effects: [] };\n        return { state: pairWith(state, { phase: \"done\", reason: \"\" })", "        return { state: pairWith(state, { phase: \"done\", reason: \"\" })", "a device paired with no pairing running does nothing"],
     ["a dismissed code to type is answered true", '"passkey-display": {\n        field: "", accept: "true", dismiss: true,', '"passkey-display": {\n        field: "", accept: "true", dismiss: false,', "prompt passkey-display: its dismissal"],
     ["a dismissed cancel ends no pairing", 'field: "", accept: "true", dismiss: true, cancels: false,', 'field: "", accept: "true", dismiss: true, cancels: true,', "prompt cancel: its dismissal"],
     ["the cancel prompt's OK dismisses it", 'actions: [{ label: "OK", role: "cancel" }]', 'actions: [{ label: "OK", role: "accept" }]', "prompt cancel: an action that dismisses it"],

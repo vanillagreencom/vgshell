@@ -2281,6 +2281,53 @@ expect_poll "the credential fixture restores the original mounted bar widgets" "
 expect "the probe restores the original fixture record and drops its editor references" ok ipc smoke settingsCredentialRestore
 rm -- "$credential_saved_manifest" "$credential_saved_config"
 
+# The settings owner distinguishes invalid JSON from a parsed but invalid
+# file. Both notices hand the keyboard to the fixed editor and come back
+# until dismissed or the last working bytes return.
+settings_file_saved="$sandbox/settings-file-before-error.json"
+cp -- "$home/.config/vgshell/shell.json" "$settings_file_saved"
+expected_errors+=('config: .*shell[.]json does not parse:' 'config: .*shell[.]json malformed:')
+settings_file_state() { ipc shell listPlugins | py_reply 'import json,sys; print(json.load(sys.stdin)["config"]["user"])'; }
+settings_file_notice() {
+  ipc smoke noticeDrawn | py_reply 'import json,sys; text=sys.stdin.read().strip()
+if text == "absent": print(text)
+else:
+    dialog = json.loads(text)
+    print(json.dumps([dialog["message"],dialog["actions"],dialog["focused"]]))'
+}
+settings_file_expected='["Not saved. Your settings file has an error, so VGS keeps the last working settings.", ["Open settings file", "Close"], "Open settings file"]'
+terminal_stand_in
+terminal_ready "the settings file editor"
+for settings_file_error in unparseable malformed; do
+  if [[ $settings_file_error == unparseable ]]; then
+    user_config_write printf '%s\n' '{'
+  else
+    user_config_write python3 - "$settings_file_saved" <<'PY_SETTINGS_FILE'
+import json, sys
+with open(sys.argv[1]) as source:
+    config = json.load(source)
+config["plugins"] = 42
+print(json.dumps(config))
+PY_SETTINGS_FILE
+  fi
+  expect_poll "the owner reads $settings_file_error" "$settings_file_error" settings_file_state
+  expect_poll "$settings_file_error shows the exact explanation and action" "$settings_file_expected" settings_file_notice
+  expect_poll "$settings_file_error takes the keyboard" true ipc smoke noticeFocused
+  hold_runs
+  forget_record
+  type_keys -k Return || fail "the settings file action did not take Return"
+  expect_poll "$settings_file_error opens only the user settings file" "$(words core/edit "$core_vgshell" edit vgshell/shell.json)" recorded_tail
+  expect_poll "the notice yields while the editor is open" absent ipc smoke noticeKeyboardMode
+  release_runs
+  expect_run_end "the settings file editor ends" core/edit
+  expect_poll "the unanswered settings notice returns" true ipc smoke noticeFocused
+  type_keys -k Escape || fail "the settings notice did not dismiss"
+  expect_poll "the settings notice closes" absent ipc smoke noticeKeyboardMode
+  expect "the editor fixture changed no bytes" "$settings_file_error" settings_file_state
+  user_config_restore "$settings_file_saved"
+  expect_poll "restoring the file clears the error" loaded settings_file_state
+done
+
 # The dispatch queue, driven through the fixture's compositor capability.
 # Every queue row ends on workspace 2 and is reset to workspace 1 without
 # a row of its own; the reset is the same dispatch the row just proved.

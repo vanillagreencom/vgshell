@@ -77,7 +77,8 @@ FocusScope {
             renameAddress = "";
             return;
         }
-        if (pairing.answer(value) !== "ok") prompt.error = Logic.promptRefusal(prompt.kind);
+        const reply = pairing.answer(value);
+        if (reply !== "ok") prompt.error = Logic.promptRefusal(reply);
     }
 
     function dismiss() {
@@ -86,6 +87,7 @@ FocusScope {
     }
 
     DiscoveryLease {
+        id: discovery
         shell: root.shell
         active: root.opened && root.powerOn
     }
@@ -131,9 +133,10 @@ FocusScope {
                 label: "Discoverable"
                 inline: true
                 enabled: root.powerOn
-                info: root.discoverLeaseState === "refused"
-                    ? "Another app answers pairing requests."
-                    : "Other devices find this computer only while this page is open."
+                info: "Other devices find this computer only while this page is open."
+                error: root.discoverLeaseState === "refused"
+                    ? Logic.AGENT_FAILURES[Logic.agentReason(root.discoverLease?.refusal)] + " Turn Discoverable off and on again."
+                    : ""
                 Switch {
                     size: "sm"
                     Accessible.name: "Discoverable"
@@ -155,6 +158,7 @@ FocusScope {
 
         DeviceSections {
             id: sections
+            discoveryProblem: discovery.problem
             shell: root.shell
             width: parent.width
             opened: root.opened

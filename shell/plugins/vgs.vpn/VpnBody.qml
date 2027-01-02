@@ -46,18 +46,23 @@ FocusScope {
     readonly property var profileRows: profiles.rows
     // The last leak check the service published (LeakCheck), or null.
     readonly property var leakCheck: shell === null || !shell.status.values.leakCheck ? null : shell.status.values.leakCheck
-    readonly property bool killOn: shell !== null && Logic.killSwitchOn(shell.status.values.killSwitchState)
+    readonly property var killState: shell === null ? null : shell.status.values.killSwitchState
+    readonly property string killIntent: killState === null || killState === undefined ? "" : [killState.mode, killState.meantOn, killState.status?.profile, killState.status?.state].join("/")
+    onKillIntentChanged: if (killOn || killState?.status?.state === "holding") release.result = null
+    readonly property bool killOn: Logic.killSwitchOn(killState)
     // The blocked-traffic notice (VpnLogic.blockedNotice) and the profile
     // it names, which its row and the flyout header read as dropped.
     readonly property var notice: Logic.blockedNotice(shell === null ? null : shell.status.values.killSwitchState, profiles)
     readonly property string held: notice === null ? "" : notice.uuid
     readonly property string paused: shell === null ? "" : Logic.pausedProfile(shell.status.values.killSwitchState)
     readonly property bool answering: profiles.state === "available"
-    readonly property string calloutProblem: !answering || localProblem === "" ? profiles.problem : localProblem
+    onAnsweringChanged: localProblem = ""
+    readonly property string calloutProblem: localProblem === "" ? profiles.problem
+        : !answering && profiles.problem !== "" ? profiles.problem + "\n" + localProblem : localProblem
     readonly property bool listed: answering && profileRows.length > 0
     readonly property var pollChoices: [10, 30, 60]
     readonly property Item list: expanded ? paneList.item : flyoutList.item
-    readonly property Item initialFocus: problem.retry ? problem.firstStop : list !== null && list.rowAt(0) !== null ? list.rowAt(0).focusItem : root
+    readonly property Item initialFocus: problem.retry ? problem.firstStop : list !== null && list.rowAt(0) !== null ? list.rowAt(0).focusItem : release.focusItem.visible ? release.focusItem : root
     // The profile the confirmation asks about, and the one whose removal
     // runs with the place it stood at.
     // One tagged target makes the password prompt and remove confirmation
@@ -85,7 +90,7 @@ FocusScope {
     property alias cap: content.cap
 
     implicitHeight: Math.max(content.implicitHeight, confirming ? confirm.implicitHeight + 2 * Theme.dialog.margin : 0,
-        prompting ? prompt.implicitHeight + 2 * Theme.dialog.margin : 0)
+        prompting ? prompt.implicitHeight + 2 * Theme.dialog.margin : 0, release.asking ? release.dialogHeight : 0)
 
     // Qt starts Tab traversal at the window's first stop from a body
     // that is not itself a Tab stop; move from this section explicitly.
@@ -96,11 +101,12 @@ FocusScope {
     function open() {
         if (leaseId === "") leaseId = String(root);
         if (shell !== null && !leased) {
-            leased = answered(shell.ipc.call("lease", JSON.stringify({ id: leaseId, open: true })), "VGS could not refresh VPNs.") === "ok";
+            leased = profileAnswer(shell.ipc.call("lease", JSON.stringify({ id: leaseId, open: true })), "refresh") === "ok";
             refreshOnReturn = leased && expanded && !Window.active;
         }
     }
     function close() {
+        release.clear();
         prompt.clear();
         dialogTarget = null;
         watchUuid = "";
@@ -119,7 +125,7 @@ FocusScope {
         if (!Window.active) refreshOnReturn = true;
         else if (refreshOnReturn) {
             refreshOnReturn = false;
-            answered(shell.ipc.call("refresh", ""), "VGS could not refresh VPNs.");
+            profileAnswer(shell.ipc.call("refresh", ""), "refresh");
         }
     }
 
@@ -128,12 +134,32 @@ FocusScope {
         if (reply !== "ok" && reply !== "satisfied" && reply !== "busy") console.warn("vpn: " + reply);
         return reply;
     }
-    function act(kind, uuid, refusal) {
-        return answered(shell.ipc.call("action", JSON.stringify({ kind: kind, id: uuid })), refusal);
+    function profileAnswer(reply, kind, uuid) {
+        if (reply === "ok" || reply === "satisfied") localProblem = "";
+        else {
+            localProblem = Logic.profileRefusal(reply, kind, profiles, uuid, shell.requirements.missing, expanded);
+            if (/^refused: profile=(?:absent|state|type|unavailable|network-sign-in|unsupported|sign-in|plugin-needed|reading|no-answer|connecting|disconnecting|removing|kill-switch)$/.test(reply))
+                console.warn("vpn: " + reply);
+            else if (reply !== "busy") console.warn("vpn: operation=" + kind + " completion=refused");
+        }
+        return reply;
+    }
+    function act(kind, uuid) {
+        return profileAnswer(shell.ipc.call("action", JSON.stringify({ kind: kind, id: uuid })), kind, uuid);
     }
     // A switch press: a profile that reads Needs password asks for it,
     // and a connect is followed so its end can ask.
+    function disconnect(uuid, source) {
+        const change = () => root.act("profile-down", uuid);
+        if (Logic.disconnectCanRelease(killState, uuid))
+            release.ask("Turn off the VPN?", "Turn off", change, () => root.focusSwitch(uuid), source);
+        else change();
+    }
     function toggle(row, wanted) {
+        if (!wanted) {
+            disconnect(row.uuid, list.rowFor(row.uuid).switchAction);
+            return;
+        }
         if (wanted && passwordRow(row.uuid) !== null) {
             askPassword(row);
             return;
@@ -141,8 +167,8 @@ FocusScope {
         // Set before the call: the service publishes the change in flight
         // and PluginStatus.set records it at once, so the body reads it
         // connecting before the reply returns.
-        if (wanted) follow(row.uuid);
-        if (act(wanted ? "profile-up" : "profile-down", row.uuid, "This VPN cannot change now.") !== "ok") watchUuid = "";
+        follow(row.uuid);
+        if (act("profile-up", row.uuid) !== "ok") watchUuid = "";
     }
     // Reconnect is a connect under the block. The connect it starts hides
     // it in the same turn, so a keyboard press hands the focus to the
@@ -165,6 +191,7 @@ FocusScope {
         Qt.callLater(() => { if (root.prompting) prompt.takeFocus(); });
     }
     function openDialog(kind, row) {
+        if (release.asking) return false;
         if (dialogTarget !== null && (dialogTarget.kind !== kind || dialogTarget.uuid !== row.uuid)) return false;
         dialogTarget = { kind: kind, uuid: row.uuid, name: row.name };
         return true;
@@ -179,36 +206,35 @@ FocusScope {
         Qt.callLater(() => root.focusSwitch(uuid));
     }
     function passwordAnswered(uuid, reply) {
-        if (answered(reply, "VGS could not connect this VPN.") !== "ok") watchUuid = "";
+        if (profileAnswer(reply, "password", uuid) !== "ok") watchUuid = "";
         closePrompt(uuid);
     }
     function focusSwitch(uuid) {
         const row = list === null ? null : list.rowFor(uuid);
         if (row !== null) row.switchAction.forceActiveFocus(Qt.TabFocusReason);
     }
-    // An opened profile asks for its address; the row shows no reply.
+    // Opening a profile asks for its address without starting a change.
     function readAddress(uuid) {
         const reply = shell.ipc.call("action", JSON.stringify({ kind: "profile-details", id: uuid }));
-        if (reply !== "ok") console.warn("vpn: " + reply);
+        if (reply !== "ok") profileAnswer(reply, "profile-details", uuid);
     }
     function importFile() {
-        answered(shell.ipc.call("import", ""), "VGS could not open the import window.");
+        profileAnswer(shell.ipc.call("import", ""), "import");
     }
     function editor(kind, uuid) {
         const plan = Logic.editorArgv(kind, uuid, profiles);
         if (plan.refusal) {
-            answered(plan.refusal, "This VPN is no longer available.");
+            profileAnswer(plan.refusal, "edit", uuid);
             return;
         }
         // The run capability takes argv and hands the editor over detached.
         // VGS reads no output and the service's next scan reads its changes.
         const missing = shell.requirements.missing.includes("nm-connection-editor");
-        const reply = answered(missing ? shell.requirements.offer(["nm-connection-editor"]) : shell.run.detached(plan.argv),
-            "VGS could not open the connection editor.");
+        const reply = profileAnswer(missing ? shell.requirements.offer(["nm-connection-editor"]) : shell.run.detached(plan.argv), "edit", uuid);
         // Forget the edited profile's learned failures at handoff, so a
         // destroyed pane cannot leave them cached after the editor saves.
         if (!missing && reply === "ok" && kind === "edit")
-            answered(shell.ipc.call("refresh", uuid), "VGS could not refresh VPNs.");
+            profileAnswer(shell.ipc.call("refresh", uuid), "refresh");
     }
 
     function askRemove(row) {
@@ -224,7 +250,7 @@ FocusScope {
     function acceptRemove() {
         const target = confirmTarget;
         dialogTarget = null;
-        if (act("profile-remove", target.uuid, "VGS could not remove this VPN.") === "ok") {
+        if (act("profile-remove", target.uuid) === "ok") {
             removingUuid = target.uuid;
             removingIndex = profileRows.findIndex(row => row.uuid === target.uuid);
         }
@@ -328,10 +354,10 @@ FocusScope {
                     onDetailsOpened: root.readAddress(modelData.uuid)
                     onToggleRequested: wanted => root.toggle(modelData, wanted)
                     onReconnectRequested: keyed => root.reconnect(modelData, keyed)
-                    onCheckRequested: root.act("profile-check", modelData.uuid, "VGS could not check this VPN.")
+                    onCheckRequested: root.act("profile-check", modelData.uuid)
                     onRemoveRequested: root.askRemove(modelData)
                     onEditRequested: root.editor("edit", modelData.uuid)
-                    onInstallRequested: requirement => root.answered(root.shell.requirements.offer([requirement]), "VGS could not open the plugin install notice.")
+                    onInstallRequested: requirement => root.profileAnswer(root.shell.requirements.offer([requirement]), "install")
                 }
             }
         }
@@ -342,7 +368,7 @@ FocusScope {
     FirstView {
         id: content
         width: root.width
-        enabled: !root.confirming && !root.prompting
+        enabled: !root.confirming && !root.prompting && !release.asking
         spacing: Theme.stack.group
         // While the kill switch holds the block for a dropped profile, the
         // danger notice says so first (VpnLogic.blockedNotice), above the
@@ -352,14 +378,13 @@ FocusScope {
         Callout {
             id: blocked
             objectName: "vpn-blocked"
-            visible: root.notice !== null && root.listed
+            visible: root.notice !== null
             tone: "danger"
             text: root.notice === null ? "" : root.notice.text
             linkText: root.held !== "" ? "Turn VPN off" : ""
             onActivated: {
                 const uuid = root.held;
-                const keyed = firstStop !== null && firstStop.activeFocus;
-                if (root.act("profile-down", uuid, "VGS could not turn the VPN off.") === "ok" && keyed) root.focusSwitch(uuid);
+                if (uuid !== "") root.disconnect(uuid, blocked.firstStop);
             }
         }
         Callout {
@@ -373,7 +398,7 @@ FocusScope {
             title: retry && root.calloutProblem !== "" ? "NetworkManager did not answer." : ""
             text: retry && root.calloutProblem === "" ? "NetworkManager did not answer." : root.calloutProblem
             linkText: retry ? "Try again" : ""
-            onActivated: root.answered(root.shell.ipc.call("refresh", ""), "VGS could not refresh VPNs.")
+            onActivated: root.profileAnswer(root.shell.ipc.call("refresh", ""), "refresh")
         }
         EmptyState {
             id: empty
@@ -438,17 +463,32 @@ FocusScope {
             }
         }
         KillSwitch {
-            visible: root.listed && view.shown
+            id: switchRow
+            visible: view.shown && (root.listed || root.killOn || view.tone === "danger")
             shell: root.shell
             profiles: root.profiles
+            onOffRequested: source => release.askOff(source)
             onReplied: (reply, refusal) => root.answered(reply, refusal)
+        }
+        KillSwitchOff {
+            id: release
+            width: parent.width
+            host: root.promptHost
+            corner: root.promptCorner
+            system: root.shell?.system
+            observedBlock: root.killOn || root.killState?.status?.state === "holding"
+            // A working switch already offers the same confirmed release.
+            showButton: !switchRow.visible || !switchRow.view.switchOn || switchRow.view.reason !== "" || switchRow.view.tone === "danger"
         }
         FirstView.Block {
             visible: root.expanded && (root.listed || (root.shell !== null
                 && (root.shell.settings.autoConnect !== "" || root.shell.settings.trustedNetworks.length > 0)))
             AutoConnect {
+                id: automatic
                 shell: root.shell
-                onReplied: (reply, refusal) => root.answered(reply, refusal)
+                onReplied: (reply, refusal) => {
+                    root.localProblem = automatic.failedSave !== null || reply === "ok" || reply === "satisfied" ? "" : refusal;
+                }
             }
         }
         FirstView.Block {
@@ -501,6 +541,7 @@ FocusScope {
         y: Math.max(0, Math.min(root.height - height, anchorY - height / 2))
         title: root.confirmTarget === null ? "" : "Remove " + root.confirmTarget.name + "?"
         message: "Its saved passwords and keys are deleted too. Files with keys or certificates stay. You cannot undo this."
+            + (root.confirmTarget !== null && Logic.disconnectCanRelease(root.killState, root.confirmTarget.uuid) ? "\n" + release.warning : "")
         actions: [{ label: "Cancel", role: "cancel", focused: true }, { label: "Remove", role: "accept", variant: "danger" }]
         onAccepted: root.acceptRemove()
         onRejected: root.cancelRemove()

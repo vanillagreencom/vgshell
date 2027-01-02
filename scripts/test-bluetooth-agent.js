@@ -294,9 +294,11 @@ const CASES = [
         const lease = s.begin("pair");
         s.out(STARTUP + REGISTERED);
         s.mark();
-        s.exit(1, "stand-in: name=bluetoothctl transcript=diverged");
+        // A helper can repeat an answer in a diagnostic. Only the fixed
+        // outcome and exit code belong in the log.
+        s.exit(1, "fixture PIN 803412");
         assert.equal(s.refusal(lease), "refused: agent=busy reason=ended code=1");
-        same(s.logs, ["bluetoothAgent: refused: agent=busy reason=ended code=1", "bluetoothAgent: stderr=\"stand-in: name=bluetoothctl transcript=diverged\""]);
+        same(s.logs, ["bluetoothAgent: refused: agent=busy reason=ended code=1"]);
         assert.equal(s.model.phase, "failed");
         const failed = session(M, size);
         const other = failed.begin("pair");
@@ -509,6 +511,8 @@ const CONTROLS = [
     ["a registration with a prompt held writes nothing", 'if (s.phase !== "starting" && (s.phase !== "ready" || held(s))) return;', 'if (s.phase !== "starting" && s.phase !== "ready") return;'],
     ["losing the agent declines its prompt", "function lose(s, effects) {\n    decline(s, effects);\n", "function lose(s, effects) {\n"],
     ["the acknowledgement wait refuses", '        refuse(t, effects, "refused: agent=busy reason=timeout");\n', ""],
+    ["an unexpected exit must not log the child's diagnostic", "function exited(s, code) {\n    var t = clone(s), effects = [];",
+        'function exited(s, code, stderr) {\n    var t = clone(s), effects = [];\n    if (stderr !== "") effects.push({ kind: "log", line: "bluetoothAgent: stderr=" + JSON.stringify(stderr) });'],
     ["a child left after its closed stdin is killed", '        effects.push({ kind: "stop" });\n', ""],
     ["a lease begun while ending starts the child again", '    if (s.leases.some(function(l) { return l.state === "pending"; })) startChild(s, effects);\n    else s.phase', "    s.phase"],
     ["overflow is dropped", "    if (t.raw.length > OUTPUT_CAP) {", "    if (false) {"],

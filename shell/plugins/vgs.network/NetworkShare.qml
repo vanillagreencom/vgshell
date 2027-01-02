@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell.Io
 import qs.Commons
 import qs.Ui
+import "NetworkLogic.js" as Logic
 
 // Built only for an explicit Share. Destroying this view releases the matrix,
 // its collector and the helper which owns the NetworkManager secret pipe.
@@ -29,11 +30,19 @@ FocusScope {
     Process {
         id: helper
         stdout: StdioCollector { id: output; waitForEnd: true }
-        stderr: StdioCollector { waitForEnd: true }
-        onExited: code => {
-            if (root.shareState.kind === "closed") return;
-            root.shareState = code === 0 && output.text !== "" ? { kind: "ready", data: output.text } : { kind: "failed", data: "" };
+        stderr: StdioCollector { id: errors; waitForEnd: true }
+        onExited: (code, status) => {
+            if (root.shareState.kind !== "loading") return;
+            if (status === 0 && code === 0 && errors.text === "" && matrix.accepted(output.text).length > 0)
+                root.shareState = { kind: "ready", data: output.text };
+            else
+                root.shareState = { kind: "failed", data: "", message: Logic.shareFailure(status === 0 && output.text === "" ? code : -1, errors.text) };
         }
+        // Quickshell 0.3.1 ends both streams before exited, then emits
+        // runningChanged. A failed start emits runningChanged alone.
+        // https://github.com/quickshell-mirror/quickshell/blob/v0.3.1/src/io/process.cpp#L254-L274
+        onRunningChanged: if (!running && root.shareState.kind === "loading")
+            root.shareState = { kind: "failed", data: "", message: Logic.shareFailure(-1, "") }
     }
     Pane {
         id: content
@@ -45,7 +54,14 @@ FocusScope {
         title: root.target === null ? "Share Wi-Fi" : root.target.name
         titleRole: "bodyStrong"
         titleWrapMode: Text.Wrap
-        Label { width: parent.width; role: "hint"; text: root.shareState.kind === "loading" ? "Creating QR code…" : root.shareState.kind === "failed" ? "This network could not be shared. NetworkManager may require access to its saved password." : "Scan to join this network."; wrapMode: Text.Wrap }
+        Label {
+            objectName: "network-share-message"
+            width: parent.width
+            role: "hint"
+            text: root.shareState.kind === "loading" ? "Creating QR code…"
+                : root.shareState.kind === "failed" ? root.shareState.message : "Scan to join this network."
+            wrapMode: Text.Wrap
+        }
         QrMatrix {
             id: matrix
             objectName: "network-share-matrix"

@@ -4396,6 +4396,10 @@ const shippedConfig = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "con
         if (!r.ok) throw new Error("bundled manifest refused: " + file + ": " + r.error);
         bundled[r.manifest.id] = r.manifest;
     }
+    for (const kind of ["pane", "panel"]) {
+        const owners = Object.keys(bundled).filter(id => logic.killSwitchViewOwner(bundled[id], kind)).sort();
+        report("Only Network and VPN declare kill switch control for " + kind, owners, ["vgs.network", "vgs.vpn"]);
+    }
     const firstConfig = configLogic.effectiveConfig(shippedConfig, null);
     const newWidgets = logic.firstPresence(bundled, firstConfig);
     const started = newWidgets.length === 0 ? firstConfig

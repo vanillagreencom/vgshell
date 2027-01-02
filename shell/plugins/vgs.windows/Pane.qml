@@ -13,15 +13,21 @@ FocusScope {
     id: root
 
     property var shell: null
-    property string problem: ""
+    property var failedSave: null
     readonly property var appearance: shell === null ? null : shell.appearance
     readonly property Item initialFocus: radius.slider
 
     function open(payloadJson) {}
     function close() {}
-    function answer(reply) {
-        problem = Reply.line(reply);
+    function answer(key, reply) {
+        failedSave = Reply.saveRefusal(key, reply);
         if (reply !== "ok") console.warn("windows: appearance " + reply);
+    }
+    function openSettingsFile() {
+        const save = failedSave;
+        Reply.openSettingsFile(shell.surfaces, save, result => {
+            if (root.failedSave === save) root.failedSave = result;
+        });
     }
 
     function openHyprlandConfig() {
@@ -59,6 +65,8 @@ FocusScope {
                 id: radiusRow
                 width: parent.width
                 label: "Corner radius"
+                refusal: root.failedSave?.key === "windowRadius" ? root.failedSave : null
+                onRefusalActivated: root.openSettingsFile()
                 themeOffered: true
                 source: root.sourceOf("windowRadius")
                 themeValue: root.themeOf("windowRadius")
@@ -66,8 +74,8 @@ FocusScope {
                 hyprland: root.shell === null ? null : root.shell.hyprland
                 path: root.pathOf("windowRadius")
                 formatValue: value => value + " px"
-                onUseHyprlandValue: root.answer(root.shell.appearance.set("windowRadius", "hyprland"))
-                onUseThemeValue: root.answer(root.shell.appearance.unset("windowRadius"))
+                onUseHyprlandValue: root.answer("windowRadius", root.shell.appearance.set("windowRadius", "hyprland"))
+                onUseThemeValue: root.answer("windowRadius", root.shell.appearance.unset("windowRadius"))
                 onOpenHyprlandConfig: root.openHyprlandConfig()
                 SavedSlider {
                     id: radius
@@ -75,7 +83,7 @@ FocusScope {
                     to: root.boundOf("windowRadius", "max")
                     formatValue: value => Math.round(value) + " px"
                     shown: radiusRow.shownValue === undefined ? 0 : radiusRow.shownValue
-                    onSaved: value => root.answer(root.shell.appearance.set("windowRadius", Math.round(value)))
+                    onSaved: value => root.answer("windowRadius", root.shell.appearance.set("windowRadius", Math.round(value)))
                 }
             }
 
@@ -83,6 +91,8 @@ FocusScope {
                 id: borderRow
                 width: parent.width
                 label: "Border width"
+                refusal: root.failedSave?.key === "borderWidth" ? root.failedSave : null
+                onRefusalActivated: root.openSettingsFile()
                 themeOffered: true
                 source: root.sourceOf("borderWidth")
                 themeValue: root.themeOf("borderWidth")
@@ -90,8 +100,8 @@ FocusScope {
                 hyprland: root.shell === null ? null : root.shell.hyprland
                 path: root.pathOf("borderWidth")
                 formatValue: value => value + " px"
-                onUseHyprlandValue: root.answer(root.shell.appearance.set("borderWidth", "hyprland"))
-                onUseThemeValue: root.answer(root.shell.appearance.unset("borderWidth"))
+                onUseHyprlandValue: root.answer("borderWidth", root.shell.appearance.set("borderWidth", "hyprland"))
+                onUseThemeValue: root.answer("borderWidth", root.shell.appearance.unset("borderWidth"))
                 onOpenHyprlandConfig: root.openHyprlandConfig()
                 info: "Use Hyprland value also brings back the border colours of " + PageReference.fileReference("your Hyprland config", "hypr/hyprland.lua") + "."
                 onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
@@ -100,7 +110,7 @@ FocusScope {
                     to: root.boundOf("borderWidth", "max")
                     formatValue: value => Math.round(value) + " px"
                     shown: borderRow.shownValue === undefined ? 0 : borderRow.shownValue
-                    onSaved: value => root.answer(root.shell.appearance.set("borderWidth", Math.round(value)))
+                    onSaved: value => root.answer("borderWidth", root.shell.appearance.set("borderWidth", Math.round(value)))
                 }
             }
         }
@@ -113,16 +123,9 @@ FocusScope {
         ShadowSettings {
             width: parent.width
             shell: root.shell
-            onSaved: reply => root.answer(reply)
-        }
-
-        Label {
-            visible: root.problem !== ""
-            width: parent.width
-            role: "hint"
-            color: Theme.color.danger
-            text: root.problem
-            wrapMode: Text.Wrap
+            failedSave: root.failedSave
+            onSaved: (key, reply) => root.answer(key, reply)
+            onRefusalActivated: root.openSettingsFile()
         }
     }
 }

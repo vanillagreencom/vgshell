@@ -46,6 +46,7 @@ Item {
     implicitHeight: layout.implicitHeight
 
     DiscoveryLease {
+        id: discovery
         shell: root.shell
         active: root.opened && power.powerOn
     }
@@ -102,6 +103,7 @@ Item {
 
         DeviceSections {
             visible: !setup.blocked
+            discoveryProblem: discovery.problem
             shell: root.shell
             width: layout.contentWidth
             opened: root.opened

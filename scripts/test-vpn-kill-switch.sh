@@ -398,7 +398,7 @@ status_is() { # "state=… reason=…" tunnel=… [profile=… [peers=…]]
   [[ ${BASH_REMATCH[1]} == "$1" && ${BASH_REMATCH[2]} == "$2" && (-z ${3-} || ${BASH_REMATCH[3]} == "$3") && (-z ${4-} || ${BASH_REMATCH[4]} == "$4") ]] || return 1
   [[ $1 != state=off\ * && $1 != state=unavailable\ * || ${BASH_REMATCH[4]} == peers= ]]
 }
-table_listed() { local out; out="$(nft list tables)" && [[ $'\n'$out$'\n' == *$'\n'"table $1 vgshell_kill_switch"$'\n'* ]]; } # FAMILY
+table_listed() { local out; out="$(nft list tables)" && [[ $'\n'$out$'\n' == *$'\n'"table $1 ${2:-vgshell_kill_switch}"$'\n'* ]]; } # FAMILY [NAME]
 table_armed() { table_listed inet && table_listed netdev; }
 table_absent() { local out; out="$(nft list tables)" && [[ $out != *vgshell_kill_switch* ]]; }
 delete_tables() { nft -f - <<<$'table inet vgshell_kill_switch {}\ndelete table inet vgshell_kill_switch\ntable netdev vgshell_kill_switch {}\ndelete table netdev vgshell_kill_switch'; }
@@ -1339,6 +1339,22 @@ damage malformed
 "$mutant" sync >/dev/null 2>&1 || true
 check "the refuse-open control leaves no table" table_absent
 repair malformed
+
+# Recovery clears both tables without a profile lookup. A mode 000 file
+# can be replaced by its owner even though its bytes cannot be read.
+nft add table ip boxnat
+write_state "$uuid" block
+run_sync
+check "both tables are armed before recovery" table_armed
+chmod 000 "$state"
+check "recovery replaces unreadable state" succeeds env SUDO_UID=0 "$script" release
+check "recovery removes both VGS tables" table_absent
+check "recovery keeps the unrelated NAT table" table_listed ip boxnat
+check "recovery saves off with no portal window" test "$(cat "$state")" == $'version=1\nmeant-on=\nkill-switch=off\nportal-until=0'
+run_sync
+check "the next sync stays off" synced disarmed
+check "the next sync leaves both tables absent" table_absent
+nft delete table ip boxnat
 
 # A cache root cannot remove, as on a /var the kernel remounted read-only,
 # never keeps the table from changing: the root off still deletes it, and a

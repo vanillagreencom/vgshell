@@ -56,7 +56,7 @@ Dialog {
         color: Theme.color.danger
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        text: "NetworkManager could not connect with this password. Check it and try again."
+        text: "VGS could not connect this VPN. It could not tell why. Check the password and try again."
     }
     Label {
         width: parent.width

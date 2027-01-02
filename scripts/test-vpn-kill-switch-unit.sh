@@ -26,6 +26,10 @@
 # The must-fail control is a copy with CapabilityBoundingSet= removed.
 # scripts/test-vpn-kill-switch.sh runs a sync under the unit's capability
 # set and writable paths.
+# The offline release cases run the root script against a private state
+# directory and a firewall stand-in. The namespace suite checks the actual
+# transaction, the next sync and the survival of unrelated tables.
+# loads: config/system/kill-switch/vgs-kill-switch -- the release cases relocate the root script
 #
 # --start starts transient units belonging only to this suite, through a
 # real user manager. It copies the shipped Service properties, translating
@@ -189,6 +193,132 @@ check() { # NAME COMMAND...
   shift
   if "$@"; then ok "$name"; else fail "$name"; fi
 }
+
+# The offline cases replace only paths, the capability reading and the
+# owner change. The stand-in refuses calls outside the two nft operations
+# and checks the same lock sync takes at each one.
+release_cases() {
+  local root="$tmp/release" script="$tmp/release/helper" result expected case_name
+  local state="$root/var/lib/vgshell/vpn/state"
+  mkdir -p "$root/bin" "${state%/*}"
+  sed -e "s|^export PATH=.*|export PATH=$root/bin:/usr/bin:/bin|" \
+      -e "s|/var/lib/vgshell|$root/var/lib/vgshell|g" \
+      -e "s|^lock_file=/run/|lock_file=$root/run/|" \
+      -e 's|^  ((EUID == 0)) \&\& net_admin|  net_admin|' \
+      -e '/^net_admin() {/a\  return 0' \
+      -e '/^root_dir() {/a\  [[ -d $1 \&\& ! -L $1 ]]; return' \
+      "$repo/config/system/kill-switch/vgs-kill-switch" >"$script"
+  # Refuse to run the copy if any of its write targets escaped relocation.
+  grep -Fx "export PATH=$root/bin:/usr/bin:/bin" "$script" >/dev/null
+  grep -Fx "state_parent=$root/var/lib/vgshell" "$script" >/dev/null
+  grep -Fx "lock_file=$root/run/vgs-kill-switch/lock" "$script" >/dev/null
+  cat >"$root/bin/setpriv" <<'SH'
+#!/bin/bash
+while [[ $1 != -- ]]; do shift; done
+shift
+exec "$@"
+SH
+  cat >"$root/bin/nft" <<'SH'
+#!/bin/bash
+set -eu
+root="${0%/bin/nft}"
+[[ -f $root/run/vgs-kill-switch/lock ]] || exit 1
+if flock -n "$root/run/vgs-kill-switch/lock" true; then exit 1; fi
+case "$*" in
+  '-f -') cat >"$root/delete" ;;
+  '-j list tables')
+    [[ -s $root/delete ]] || exit 1
+    cat "$root/tables"
+    [[ ! -e $root/failed-read ]] ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$root/bin/nft" "$root/bin/setpriv"
+  # An owner reading before the lock could authorize a different directory
+  # from the one used by the writer.
+  local real_stat
+  real_stat="$(command -v stat)"
+  cat >"$root/bin/stat" <<SH
+#!/bin/bash
+if [[ \$* == *"${state%/*}" ]]; then
+  [[ -f "$root/run/vgs-kill-switch/lock" ]] || exit 1
+  if flock -n "$root/run/vgs-kill-switch/lock" true; then exit 1; fi
+fi
+exec "$real_stat" "\$@"
+SH
+  chmod +x "$root/bin/stat"
+  local owner caller case_status=0
+  owner="$(id -u)"
+  for case_name in other-account missing-caller invalid-caller; do
+    caller="$owner"
+    case "$case_name" in
+      other-account) caller=$((owner + 1)) ;;
+      missing-caller) caller="" ;;
+      invalid-caller) caller=invalid ;;
+    esac
+    mkdir -p "$root/var/lib/vgshell/kill-switch"
+    printf 'broken\n' >"$state"
+    printf 'cached\n' >"$root/var/lib/vgshell/kill-switch/profile"
+    case_status=0
+    SUDO_UID="$caller" timeout 10 "$BASH" "$script" release >"$root/out" 2>"$root/err" || case_status=$?
+    if [[ $case_name == other-account ]]; then
+      check "release refuses $case_name" test "$case_status" == 14
+      check "release reads the different owner under the sync lock" test "$(cat "$root/out")" == $'started\nother-account'
+    else
+      check "release refuses $case_name" test "$case_status" == 15
+      check "release reports an unknown caller" test "$(cat "$root/out")" == $'started\ncaller-unknown'
+    fi
+    check "release keeps state for $case_name" test "$(cat "$state")" == broken
+    check "release keeps the cache for $case_name" test "$(cat "$root/var/lib/vgshell/kill-switch/profile")" == cached
+    check "release leaves the firewall alone for $case_name" test ! -e "$root/delete"
+    rm -f -- "$root/delete" "${state%/*}/pending" "$root/var/lib/vgshell/kill-switch/profile"
+    rmdir "$root/var/lib/vgshell/kill-switch"
+  done
+  local meta='{"metainfo":{"version":"1.1.7","release_name":"test","json_schema_version":1}}'
+  for case_name in cleared inet netdev failed-read truncated malformed missing-setup missing-python failed-save; do
+    local tables="" helper="$script"
+    expected=0
+    rm -f -- "$root/delete" "$root/failed-read" "$state" "${state%/*}/pending"
+    mkdir -p "${state%/*}"
+    printf 'broken\n' >"$state"
+    case "$case_name" in
+      inet|netdev)
+        tables=',{"table":{"family":"'"$case_name"'","name":"vgshell_kill_switch","handle":1}}'
+        expected=10 ;;
+      failed-read) touch "$root/failed-read"; expected=11 ;;
+      truncated|malformed) expected=11 ;;
+      failed-save) rm -- "$state"; mkdir "$state"; expected=12 ;;
+      missing-setup) rm -- "$state"; rmdir "${state%/*}" "$root/var/lib/vgshell" ;;
+      missing-python)
+        # Keep the rest of the root transaction available while hiding
+        # the interpreter used for the firewall reading.
+        local tool
+        for tool in cat chmod flock mkdir mktemp mv rm tee timeout touch; do
+          ln -s -- "$(command -v "$tool")" "$root/bin/$tool"
+        done
+        sed "s|^export PATH=.*|export PATH=$root/bin|" "$script" >"$root/no-python"
+        helper="$root/no-python"
+        expected=11 ;;
+    esac
+    printf '{"nftables":[%s%s]}\n' "$meta" "$tables" >"$root/tables"
+    case "$case_name" in
+      truncated) printf '{"nftables":[' >"$root/tables" ;;
+      malformed) printf '{"nftables":[%s,{"table":{}}]}\n' "$meta" >"$root/tables" ;;
+    esac
+    result=0
+    SUDO_UID="$owner" timeout 10 "$BASH" "$helper" release >"$root/out" 2>"$root/err" || result=$?
+    check "release $case_name returns $expected" test "$result" == "$expected"
+    if [[ $case_name == missing-python ]]; then
+      check "release gives the missing interpreter its own cause" test "$(cat "$root/out")" == $'started\npython3-missing'
+    fi
+    check "release $case_name tried both tables under the sync lock" test "$(cat "$root/delete" 2>/dev/null)" == \
+      $'table inet vgshell_kill_switch {}\ndelete table inet vgshell_kill_switch\ntable netdev vgshell_kill_switch {}\ndelete table netdev vgshell_kill_switch'
+    if [[ $case_name != failed-save && $case_name != missing-setup ]]; then
+      check "release $case_name saves off" test "$(cat "$state")" == $'version=1\nmeant-on=\nkill-switch=off\nportal-until=0'
+    fi
+  done
+}
+release_cases
 
 # readings FILE OUT: the analyzer's judgement of the unit file FILE, installed
 # alone in a fresh root, as `<json_field>=true|false|null` lines in OUT.

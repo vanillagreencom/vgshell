@@ -219,6 +219,13 @@ function suite(ctx, check) {
     check("a missing terminal refuses the access request", ctx.tuiAutoAccess("/core/bin", runner("missing", []), true).ok, false);
     check("the public launcher cannot open the access key",
         ctx.tuiOpen({}, [], "/run/src", "/core/bin", runner("present", []), ctx.CORE_TUIS, {}, "core/auto-access").ok, false);
+    const off = "vpn-kill-switch-off";
+    check("the public launcher cannot open the kill switch terminal",
+        ctx.tuiOpen({}, [], "/run/src", "/core/bin", runner("present", []), ctx.CORE_TUIS, {}, "core/" + off).ok, false);
+    check("the kill switch terminal takes no extra arguments",
+        ctx.tuiCore(ctx.CORE_TUIS, "/core/bin", runner("present", []), off, ["extra"]).ok, false);
+    check("the kill switch terminal cannot have a separate plugin key",
+        ctx.tuiCore(ctx.CORE_TUIS, "/core/bin", runner("present", []), off, [], "vgs.vpn").ok, false);
     for (const [name, enabled, launcher, busy, script, args, want] of runRows) {
         const r = ctx.tuiRun(running, enabled, "/run/src", runner(launcher, busy), script, args);
         check("tuiRun: " + name, r.ok ? r.argv : [r.answer, r.action], want);
@@ -451,6 +458,7 @@ function suite(ctx, check) {
         "plugin-add": { argv: ["vgshell", "plugin", "add"], title: "Add a plugin", size: "default", presentation: "full", entry: { label: "Add a plugin", icon: "circle-plus", group: "Plugins" } },
         "theme-add": { argv: ["vgshell", "theme", "add"], title: "Add a theme", size: "default", presentation: "full", entry: { label: "Add a theme", icon: "palette", group: "Themes" } },
         "system": { argv: ["vgshell", "system"], title: "System setup", size: "default", presentation: "full", entry: null },
+        "vpn-kill-switch-off": { argv: ["vgshell-system", "vpn-kill-switch-off"], title: "Turn off the VPN kill switch", size: "default", presentation: "full", entry: null },
         "requirements-install": { argv: ["vgshell", "pkg", "run", "install"], title: "Install programs", size: "default", presentation: "full", entry: null },
         "requirements-update": { argv: ["vgshell", "pkg", "run", "update"], title: "Update programs", size: "default", presentation: "full", entry: null },
         "requirements-retry": { argv: ["vgshell", "pkg", "retry"], title: "Try again without tests", size: "default", presentation: "full", entry: null },
@@ -1775,6 +1783,113 @@ noticesSuite(NOTICES, load(LOGIC), report);
 // Registry, PluginStatus and the runner: the row's id reaches runFor as its
 // one argument, and an entry's own action reaches it with none.
 const CAPABILITIES = fs.readFileSync(path.join(CORE, "Capabilities.qml"), "utf8");
+const SYSTEM = fs.readFileSync(path.join(CORE, "SystemSteps.qml"), "utf8");
+const VPN = JSON.parse(fs.readFileSync(path.join(CORE, "../plugins/vgs.vpn/manifest.json"), "utf8"));
+const NETWORK = JSON.parse(fs.readFileSync(path.join(CORE, "../plugins/vgs.network/manifest.json"), "utf8"));
+
+// The actual system provider, with only the caller's plugin installed.
+// No probe, network, profile or published setup action is available.
+function killSwitchSuite(source, logic, check) {
+    const functions = ["provider(ctx, runner)", "canTurnOffKillSwitch(ctx)", "turnOffKillSwitch(ctx, runner, done)"]
+        .map(header => runnerFunction(source, header)).join("");
+    const busy = [];
+    const launched = [];
+    let completion;
+    let afterProbe;
+    let probes = 0;
+    const env = vm.createContext({
+        Logic: logic, steps: null,
+        Registry: { manifests: {}, isEnabled: () => true, sourceOf: () => "bundled" },
+        probe: () => probes++,
+        refresh(ctx, done) {
+            this.probe();
+            afterProbe = done;
+            return "ok";
+        },
+        runner: { openCore(name, args, done) {
+            const request = logic.tuiCore(logic.CORE_TUIS, "/core/bin", { launcher: "present", busy, run: "7-1" }, name, args);
+            if (!request.ok) return request.answer;
+            launched.push(request.argv.slice(request.argv.indexOf("--") + 1));
+            busy.push(request.key);
+            completion = done;
+            return "ok";
+        } }
+    });
+    env.root = env;
+    vm.runInContext(functions, env);
+    const factory = CAPABILITIES.match(/^        system: (.*),$/m);
+    const provide = vm.runInNewContext(factory[1], { systemSteps: env, tuis: env.runner });
+    const lifetime = load(path.join(CORE, "Lifetime.js"));
+    const delivered = [];
+    const done = end => delivered.push([end.code, end.reason]);
+    const view = (raw, kind) => {
+        const manifest = logic.validateManifest(raw, "/fixture").manifest;
+        manifest.__revision = "current";
+        const id = manifest.id;
+        env.Registry.manifests[id] = manifest;
+        const life = lifetime.create(error => { throw error; });
+        const ctx = { manifest, id, kind, get active() { return life.active; }, onDispose: life.register };
+        return { life, system: provide(ctx) };
+    };
+    for (const raw of [VPN, NETWORK]) {
+        const id = raw.id;
+        env.Registry.manifests = {};
+        for (const kind of ["pane", "panel"]) {
+            const { system, life } = view(raw, kind);
+            check(id + " lends system to " + kind, logic.instanceCapabilities(env.Registry.manifests[id], kind).includes("system"), true);
+            check(id + " opening the view starts nothing", launched.length, probes);
+            check(id + " requires completion", system.turnOffKillSwitch("extra") === "ok", false);
+            check(id + " requires only completion", system.turnOffKillSwitch(done, "extra") === "ok", false);
+            for (const code of [0, 10, 11, 12, 13, 14, 15, null]) {
+                check(id + " starts the fixed operation", system.turnOffKillSwitch(done), "ok");
+                check(id + " marks the fixed step without a setup report", system.state["vpn-kill-switch"].releasing, true);
+                check(id + " passes exactly the core command", launched.at(-1), ["/core/bin/vgshell-system", "vpn-kill-switch-off"]);
+                const other = view(raw === VPN ? NETWORK : VPN, kind);
+                check(id + " shares the live terminal key", other.system.turnOffKillSwitch(done), "busy");
+                check(id + " busy holds no callback", other.life.count, 0);
+                check(id + " only starts once", launched.length, probes + 1);
+                const reason = code === null ? "vanished" : null;
+                const before = probes;
+                busy.pop();
+                completion({ code, reason, package: null });
+                check(id + " clears the transient marker", system.state["vpn-kill-switch"], undefined);
+                check(id + " probes once after completion", probes, before + 1);
+                check(id + " waits for the fresh setup reading", delivered, []);
+                afterProbe();
+                check(id + " delivers the exact terminal result", delivered.splice(0), [[code, reason]]);
+                check(id + " releases the completion", life.count, 0);
+            }
+            check(id + " starts before disposal", system.turnOffKillSwitch(done), "ok");
+            life.drain();
+            busy.pop();
+            completion({ code: 0, reason: null, package: null });
+            check(id + " still probes on disposal", probes, launched.length);
+            check(id + " discards disposed callbacks", delivered, []);
+            check(id + " rejects a released caller", system.turnOffKillSwitch(done) === "ok", false);
+        }
+    }
+    check("a service has no release action", view(VPN, "service").system.turnOffKillSwitch, undefined);
+    check("a widget has no release action", view(VPN, "bar-widget").system.turnOffKillSwitch, undefined);
+    check("a pane without system has no release action",
+        view({ ...VPN, capabilityKinds: { ...VPN.capabilityKinds, system: ["service"] } }, "pane").system.turnOffKillSwitch, undefined);
+    check("a plugin without the step has no release action",
+        view({ ...NETWORK, systemSteps: NETWORK.systemSteps.filter(step => step !== "vpn-kill-switch") }, "pane").system.turnOffKillSwitch, undefined);
+    env.Registry.sourceOf = () => "installed";
+    check("an installed replacement has no release action", view(VPN, "pane").system.turnOffKillSwitch, undefined);
+    env.Registry.sourceOf = () => "bundled";
+    const { system } = view(VPN, "panel");
+    env.Registry.isEnabled = () => false;
+    check("a disabled instance cannot start the terminal", system.turnOffKillSwitch(done) === "ok", false);
+    env.Registry.isEnabled = () => true;
+    env.Registry.sourceOf = () => "installed";
+    check("an installed replacement invalidates a held action", system.turnOffKillSwitch(done) === "ok", false);
+    env.Registry.sourceOf = () => "bundled";
+    env.Registry.manifests[VPN.id] = { ...env.Registry.manifests[VPN.id], __revision: "new" };
+    check("an old revision cannot start the terminal", system.turnOffKillSwitch(done) === "ok", false);
+    check("no refused owner starts a launch", launched.length, probes);
+}
+killSwitchSuite(SYSTEM, load(LOGIC), report);
+
 function managerSuite(source, logic, check) {
     const raw = JSON.parse(fs.readFileSync(path.join(__dirname, "smoke/fixtures/plugins/acme.rows/manifest.json"), "utf8"));
     const manifest = logic.validateManifest(raw, "/q").manifest;
@@ -2159,7 +2274,8 @@ const CONTROLS = [
     ["the manager's open answers unknown for no plugin", "if (manifest === null)\n        return { ok: false, answer: \"unknown: \" + tuiLabel(id) };\n    if (!listedTuis(manifest)", "if (manifest === null)\n        return { ok: false, answer: \"unknown\" };\n    if (!listedTuis(manifest)"],
     ["the manager's open refuses a name the row does not list", "if (!listedTuis(manifest).some(function (tui) { return tui.name === name; }))", "if (false)"],
     ["the manager's open asks for the named TUI", "return { ok: true, kind: \"tui\", name: name };", "return { ok: true, kind: \"tui\", name: id };"],
-    ["a core request's arguments are judged", "    if (!tuiArgsValid(args))\n        return tuiRefusal(label, \"args\");\n    var refusal = tuiRunnerRefusal(runner, label, key);", "    var refusal = tuiRunnerRefusal(runner, label, key);"],
+    ["a core request's arguments are judged", "    if (!tuiArgsValid(args))\n        return tuiRefusal(label, \"args\");", "    if (false) return tuiRefusal(label, \"args\");"],
+    ["the kill switch release takes no extra arguments", 'if (name === "vpn-kill-switch-off" && (owner !== undefined || (args !== undefined && args.length !== 0)))', "if (false)"],
     ["the old absolute refusal", "    if (EDIT_CONTROL.test(path))", "    if (path.charAt(0) === \"/\")\n        return { ok: false, answer: \"refused: edit=\" + tuiLabel(path) + \" reason=absolute\" };\n    if (EDIT_CONTROL.test(path))"],
     ["a path holds no control character", "    if (EDIT_CONTROL.test(path))\n        return { ok: false, answer: \"refused: edit=path reason=control\" };\n", ""],
     ["a control refusal names no path", "answer: \"refused: edit=path reason=control\"", "answer: \"refused: edit=\" + path + \" reason=control\""],
