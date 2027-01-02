@@ -556,6 +556,35 @@ printf 'frame %s\n' "$$"
     }
 
     const cases = new Map([
+        ["show-opening", async folder => {
+            await drawing(folder, "show-hold", { sends: true }, async (w, { answered }) => {
+                // Drive the installed wrapper with the first watch still pending.
+                // Only its startup wait can release the first reading.
+                const control = path.join(directory, fs.readdirSync(directory)[0]);
+                const wrapper = fs.readFileSync(path.join(control, "bin/grim"), "utf8");
+                const run = change => {
+                    const box = fs.mkdtempSync(path.join(root, "opening-"));
+                    const script = wrapper.replaceAll("/tmp/", box + "/").replaceAll("/run/jarvis/control", box)
+                        .replaceAll("/usr/bin/grim", path.join(root, "display-fixture"))
+                        .replaceAll("sleep 0.005", change);
+                    for (const name of ["events", "private", "opening"]) fs.writeFileSync(path.join(box, name), "");
+                    for (const name of ["grant", "commit"]) fs.writeFileSync(path.join(box, name), "1\n");
+                    const result = cp.spawnSync("/bin/sh", ["-c", script, "grim", "-o", "FIX-1", "-"], { encoding: "utf8", timeout: 2000 });
+                    return [result.status, result.stdout !== ""];
+                };
+                const open = 'rm -f "$stop" "$opening"';
+                const first = run(open);
+                const closed = run(open + '; : > "$stop"');
+                const stopped = run('rm -f "$opening"');
+                const held = run(': > "$hold"');
+                w.runner.dispatch({ type: "stop" });
+                await answered;
+                assert.deepEqual(first, [0, true], "a first request waits for the opening");
+                assert.deepEqual(closed, [1, false], "a marker set again bars the first picture");
+                assert.deepEqual(stopped, [1, false], "a stop during opening ends the wait");
+                assert.deepEqual(held, [1, false], "a hold during opening ends the wait");
+            });
+        }],
         ["show-limit", async folder => {
             let expire;
             const clock = { ...CLOCK, now: () => 0, set(fn, ms) {

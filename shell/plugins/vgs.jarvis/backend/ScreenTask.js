@@ -162,11 +162,18 @@ cat "$frame"
 // and a fresh window check. Every later request reads the same bytes.
 const SHOW_CAPTURE = CAPTURE_HANDOFF + `
 last=/tmp/last
+opening=${CONTROL}/opening
 if [ -s "$last" ]; then
     [ ! -e "$stop" ] || exit 1
     cat "$last" && [ ! -e "$stop" ] || exit 1
     exit 0
 fi
+# The first watch starts alongside the client. Wait only for that reading,
+# never for a gate that closed again after it opened.
+while [ -e "$opening" ]; do
+    [ ! -e "$hold" ] || exit 1
+    sleep 0.005
+done
 [ ! -e "$stop" ] && [ ! -e "$hold" ] && [ ! -e /tmp/taken ] || exit 1
 : > /tmp/taken
 notify capture
@@ -689,6 +696,7 @@ function create({ environment, read, captureHidden, captureRulesMatch, directory
         put(control, MONITORS, view.outputs);
         if (!show) put(control, WINDOW, view.window);
         fs.writeFileSync(path.join(control, MARKER), "");
+        if (show) fs.writeFileSync(path.join(control, "opening"), "");
     }
 
     // The only return path from the wrapper is a FIFO in the read-only
@@ -783,7 +791,16 @@ function create({ environment, read, captureHidden, captureRulesMatch, directory
     // leaves before the first good reading, nor while one fails or is late.
     async function watch(task, control, name, signal, acting, ended, opened) {
         const marker = path.join(control, MARKER);
-        const shut = () => fs.writeFileSync(marker, "");
+        let opening = task.show;
+        const finishOpening = () => {
+            if (!opening) return;
+            fs.rmSync(path.join(control, "opening"));
+            opening = false;
+        };
+        const shut = () => {
+            fs.writeFileSync(marker, "");
+            finishOpening();
+        };
         task.shut = () => { if (!signal.aborted) shut(); };
         // A task that ended waits for no reading.
         const over = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
@@ -826,6 +843,7 @@ function create({ environment, read, captureHidden, captureRulesMatch, directory
                     opened(view.frameKey);
                 }
                 fs.rmSync(marker, { force: true });
+                finishOpening();
             }
             await pause(BOUNDS.poll, signal);
             if (signal.aborted) return;
@@ -853,7 +871,7 @@ function create({ environment, read, captureHidden, captureRulesMatch, directory
         function closeFrames() {
             watching.abort();
             fs.writeFileSync(marker, "");
-            if (!task.show) fs.writeFileSync(path.join(control, "hold"), "");
+            fs.writeFileSync(path.join(control, "hold"), "");
         }
         const same = view => !watching.signal.aborted && holds(task) && view.kind === "shared" && view.anchor === task.view.anchor;
         const ask = (kind, ms) => new Promise(resolve => request("screen." + kind, [monitor], ms,
