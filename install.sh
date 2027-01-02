@@ -394,7 +394,7 @@ process.stdout.write([...missing].sort().join(" "));
         "$tree/bin/vgshell-tui" present --presentation plain -- "${command[@]}" </dev/tty 9>&- || code=$?
       else
         run="install-$$-$manager"
-        "$tree/bin/vgshell-tui" launch --title "Install requirements" --record "$key" --run "$run" -- \
+        "$tree/bin/vgshell-tui" launch --title "Install programs" --record "$key" --run "$run" -- \
           "${command[@]}" 9>&- || refuse 1 "requirements=launch-failed manager=$manager"
         record="$("$tree/bin/vgshell-tui" wait --record "$key" --run "$run")" || refuse 1 "requirements=wait-failed manager=$manager"
         code="$(node -e '

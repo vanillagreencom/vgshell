@@ -2,11 +2,10 @@
 # Controls for the questions bin/vgshell asks on a terminal before it adds or
 # removes: the git URL `plugin add` and `theme add` ask for with gum input
 # when the command line names none, the prompt the core floating TUIs
-# `core/plugin-add` and `core/theme-add` show, the `add <id>? [y/N]`
-# question `plugin add` asks after it says how the plugin lands, and the
-# `remove <id>? [y/N]` question `plugin remove` asks before it deletes,
-# which the Settings window's Remove button shows in its floating TUI. Each terminal row runs
-# vgshell on a pseudo-terminal script(1) opens, with the answer typed on it.
+# `core/plugin-add` and `core/theme-add` show, the question `plugin add` asks
+# after it says how the plugin lands, and the question `plugin remove` asks
+# before it deletes, which the Settings window's Remove button shows in its
+# floating TUI. Each terminal row runs vgshell on a pseudo-terminal script(1) opens, with the answer typed on it.
 # gum is a stub ahead of the host's PATH that records its argv and prints
 # the line typed on the terminal, or exits 130 on `cancel`; a row that
 # needs no gum runs on a PATH without one. Without script(1) the suite
@@ -87,14 +86,14 @@ run_theme_add_arg() {
 row_plugin_url() {
   fresh_cfg
   term "$1" "  $tmp/src/probe.git  "$'\n'"y" plugin add
-  [[ $term_status == 0 ]] && gum_asked "plugin Git address: " && out_holds "ok added=acme.probe path=$cfg/vgshell/plugins/acme.probe" && installed
+  [[ $term_status == 0 ]] && gum_asked "Git address of the plugin: " && out_holds "ok added=acme.probe path=$cfg/vgshell/plugins/acme.probe" && installed
 }
 row_theme_url() {
   fresh_cfg
   term "$1" "$tmp/tsrc/moss.git"$'\n'"n" theme add
   [[ $term_status == 0 ]] \
-    && gum_asked "theme Git address: " \
-    && gum_confirmed "Apply theme moss now?" \
+    && gum_asked "Git address of the theme: " \
+    && gum_confirmed "Use the theme moss now?" \
     && out_has "ok added=moss path=$cfg/vgshell/themes/moss" \
     && out_has "   │ vgshell theme apply moss" \
     && ! out_holds "ok theme=moss" \
@@ -104,8 +103,8 @@ row_theme_apply_yes() {
   fresh_cfg
   term "$1" "$tmp/tsrc/moss.git"$'\n'"y" theme add
   [[ $term_status == 0 ]] \
-    && gum_asked "theme Git address: " \
-    && gum_confirmed "Apply theme moss now?" \
+    && gum_asked "Git address of the theme: " \
+    && gum_confirmed "Use the theme moss now?" \
     && out_has "ok added=moss path=$cfg/vgshell/themes/moss" \
     && out_has "   │ vgshell theme apply moss" \
     && out_has "ok theme=moss state=applied shell=applied" \
@@ -124,7 +123,7 @@ row_theme_refused_no_offer() {
   add_moss "$1" || return 1
   term "$1" "$tmp/tsrc/moss.git"$'\n'"y" theme add
   [[ $term_status == 1 ]] \
-    && gum_asked "theme Git address: " \
+    && gum_asked "Git address of the theme: " \
     && [[ ! -e $gum_args.confirm ]] \
     && out_has "vgshell: refused: theme=moss reason=exists path=$cfg/vgshell/themes/moss" \
     && ! out_holds "│ vgshell theme apply" \
@@ -156,19 +155,19 @@ row_add_no_terminal() {
 row_add_declined() {
   fresh_cfg
   term "$1" n plugin add "$tmp/src/probe.git"
-  [[ $term_status == 1 ]] && out_holds "vgshell: add acme.probe? [y/N] vgshell: refused: declined=acme.probe" && ! installed
+  [[ $term_status == 1 ]] && out_holds "Add acme.probe? A plugin can do everything on this computer that you can. [y/N] vgshell: refused: declined=acme.probe" && ! installed
 }
 row_add_disabled_said() {
   fresh_cfg
   term "$1" y plugin add "$tmp/src/probe.git"
   [[ $term_status == 0 ]] && out_has "vgshell: acme.probe stays off after you install it. Turn it on in the Plugins window when you are ready." \
-    && out_holds "vgshell: add acme.probe? [y/N] ok added=acme.probe path=$cfg/vgshell/plugins/acme.probe config=unchanged lands=disabled" && installed
+    && out_holds "Add acme.probe? A plugin can do everything on this computer that you can. [y/N] ok added=acme.probe path=$cfg/vgshell/plugins/acme.probe config=unchanged lands=disabled" && installed
 }
 row_add_shown_said() {
   fresh_cfg
   term "$1" y plugin add "$tmp/src/widget.git"
   [[ $term_status == 0 ]] && out_has "vgshell: acme.widget turns on as soon as you install it. Its widget appears in the bar." \
-    && out_holds "vgshell: add acme.widget? [y/N] ok added=acme.widget path=$cfg/vgshell/plugins/acme.widget config=written lands=shown" && widget_installed
+    && out_holds "Add acme.widget? A plugin can do everything on this computer that you can. [y/N] ok added=acme.widget path=$cfg/vgshell/plugins/acme.widget config=written lands=shown" && widget_installed
 }
 row_add_yes() {
   fresh_cfg
@@ -183,12 +182,18 @@ row_remove_no_terminal() {
 row_remove_declined() {
   fresh_cfg; add_probe "$1"
   term "$1" n plugin remove acme.probe
-  [[ $term_status == 1 ]] && out_holds "vgshell: remove acme.probe? [y/N] vgshell: refused: declined=acme.probe" && installed
+  [[ $term_status == 1 ]] && out_holds "Remove acme.probe? VGS deletes the plugin, with every change that you made in its folder. You cannot undo this. Its settings stay. [y/N] vgshell: refused: declined=acme.probe" && installed
+}
+# Enter alone is a no: the answer a person gives by accident deletes nothing.
+row_remove_default() {
+  fresh_cfg; add_probe "$1"
+  term "$1" "" plugin remove acme.probe
+  [[ $term_status == 1 ]] && out_holds "[y/N] vgshell: refused: declined=acme.probe" && installed
 }
 row_remove_confirmed() {
   fresh_cfg; add_probe "$1"
   term "$1" y plugin remove acme.probe
-  [[ $term_status == 0 ]] && out_holds "vgshell: remove acme.probe? [y/N] ok removed=acme.probe" && ! installed
+  [[ $term_status == 0 ]] && out_holds "Remove acme.probe? VGS deletes the plugin, with every change that you made in its folder. You cannot undo this. Its settings stay. [y/N] ok removed=acme.probe" && ! installed
 }
 row_remove_yes() {
   fresh_cfg; add_probe "$1"
@@ -213,6 +218,7 @@ declare -a ROWS=(
   "add --yes installs without a question|row_add_yes"
   "remove without a terminal refuses and keeps the plugin|row_remove_no_terminal"
   "remove declined on a terminal keeps the plugin|row_remove_declined"
+  "remove answered with Enter alone keeps the plugin|row_remove_default"
   "remove confirmed on a terminal deletes the plugin|row_remove_confirmed"
   "remove --yes deletes the plugin without a question|row_remove_yes"
 )
@@ -252,12 +258,12 @@ declare -a CONTROLS=(
   "the url loses its leading blanks" 'url="${url#"${url%%[![:space:]]*}"}"' ':' row_plugin_url
   "the url loses its trailing blanks" 'url="${url%"${url##*[![:space:]]}"}"' ':' row_plugin_url
   "an empty url refuses" '  [[ -n $url ]] || refuse 2 "url=missing"' '  [[ -n $url ]] || true' row_empty_url
-  "a cancelled prompt is its own refusal" '    130) refuse 1 "cancelled=url" "You cancelled the address prompt. Open Add again when you are ready." ;;' '' row_cancelled_url
+  "a cancelled prompt is its own refusal" '    130) refuse 1 "cancelled=url" "Canceled. Nothing was added." ;;' '' row_cancelled_url
   "the prompt needs gum" '  command -v gum >/dev/null || refuse 1 "gum=missing"' '  true || refuse 1 "gum=missing"' row_gum_missing
-  "remove asks before it deletes" '  confirm_change remove "$id" "VGS keeps the plugin installed. Open Remove again when you are ready."' '' row_remove_declined
+  "remove asks before it deletes" '  confirm_change remove "$id" "Remove $id? VGS deletes the plugin, with every change that you made in its folder. You cannot undo this. Its settings stay." "VGS keeps the plugin installed. Open Remove again when you are ready."' '' row_remove_declined
   "remove takes --yes" '$sub == update || $sub == remove) && ${1:-} == --yes' '$sub == update) && ${1:-} == --yes' row_remove_yes
   "add takes --yes" '($sub == add || $sub == update' '($sub == update' row_add_yes
-  "add asks before it installs" '  confirm_change add "$id" "VGS leaves the plugin uninstalled. Open Add again when you are ready."' '' row_add_declined
+  "add asks before it installs" '  confirm_change add "$id" "Add $id? A plugin can do everything on this computer that you can." "VGS leaves the plugin uninstalled. Open Add again when you are ready."' '' row_add_declined
   "add says a widget plugin shows in the bar" 'turns on as soon as you install it. Its widget appears in the bar.' 'is installed.' row_add_shown_said
   "add says a plugin without a widget lands turned off" 'stays off after you install it. Turn it on in the Plugins window when you are ready.' 'is installed.' row_add_disabled_said
 )
@@ -268,7 +274,7 @@ for ((i = 0; i < ${#CONTROLS[@]}; i += 4)); do
   if run_row "$fn" "$THEME_BIN"; then fail "control: $label: $fn passes without the rule"; else ok "control: $fn fails without the rule: $label"; fi
   if [[ $fn == row_theme_refused_no_offer ]]; then
     check "the refused add control preserves the refusal status" test "$term_status" == 1
-    check "the refused add control reaches the apply question" gum_confirmed "Apply theme moss now?"
+    check "the refused add control reaches the apply question" gum_confirmed "Use the theme moss now?"
     check "the refused add control applies the package after yes" theme_file
   fi
   unset THEME_BIN

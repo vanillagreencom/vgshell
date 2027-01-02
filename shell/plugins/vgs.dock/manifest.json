@@ -39,8 +39,8 @@
       { "value": "right", "label": "Right" },
       { "value": "top", "label": "Top" }
     ] },
-    "size": { "type": "number", "label": "Size (px)", "min": 32, "max": 80, "step": 4 },
-    "background": { "type": "boolean", "label": "Background", "description": "Show a background behind the icons. Choose its style on the [Glass page](page:vgs.glass)." },
+    "size": { "type": "number", "label": "Icon size (px)", "min": 32, "max": 80, "step": 4 },
+    "background": { "type": "boolean", "label": "Background", "description": "To make it see-through or solid, open the [Glass page](page:vgs.glass)" },
     "allApps": { "type": "boolean", "label": "All apps button" },
     "speed": { "type": "enum", "label": "Speed", "group": "Motion", "options": [
       { "value": "slow", "label": "Slow" },
@@ -48,16 +48,16 @@
       { "value": "fast", "label": "Fast" }
     ] },
     "grow": { "type": "boolean", "label": "Icons grow under the pointer", "group": "Motion" },
-    "grownSize": { "type": "number", "label": "Grown size", "group": "Motion", "min": 110, "max": 200, "step": 10, "unit": "%",
+    "grownSize": { "type": "number", "label": "Size under the pointer", "group": "Motion", "min": 110, "max": 200, "step": 10, "unit": "%",
       "shownWhen": { "setting": "grow", "in": [true] } },
-    "bounce": { "type": "boolean", "label": "Bounce while apps start", "group": "Motion" }
+    "bounce": { "type": "boolean", "label": "Icons bounce while apps start", "group": "Motion" }
   },
   "status": {
     "keptApps": {
       "type": "rows",
-      "label": "Kept apps",
+      "label": "Pinned apps",
       "settings": true,
-      "limit": { "setting": "kept", "hint": "The dock is full. Remove an app before adding another." },
+      "limit": { "setting": "kept", "hint": "The dock is full. Unpin an app first." },
       "action": { "label": "Add app", "handler": true },
       "rowActions": { "remove": { "label": "Remove", "handler": true, "tone": "danger" } }
     }

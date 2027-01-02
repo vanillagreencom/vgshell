@@ -135,7 +135,7 @@ Item {
                 width: parent.width
                 spacing: Theme.space.xs
                 Button { text: "Home"; size: "sm"; variant: "secondary"; onClicked: root.openFolder(root.homePath()) }
-                Button { text: "Parent"; size: "sm"; variant: "secondary"; onClicked: root.openFolder(root.parentPath(root.currentFolder)) }
+                Button { text: "Up"; size: "sm"; variant: "secondary"; onClicked: root.openFolder(root.parentPath(root.currentFolder)) }
                 Button { text: "Choose"; size: "sm"; enabled: root.folderFound; onClicked: root.choose(root.currentFolder) }
             }
             Label { width: parent.width; role: "hint"; text: root.currentFolder; elide: Text.ElideMiddle }

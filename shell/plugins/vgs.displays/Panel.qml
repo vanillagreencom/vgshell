@@ -6,7 +6,7 @@ import "DisplaysLogic.js" as Logic
 
 // The Displays flyout: one row per display, the display on the flyout's
 // own screen first (DisplaysLogic.panelOrder), each a slider while it is
-// ready or what keeps it from being ready with Allow; Link displays, the
+// ready or what keeps it from being ready with Allow; Change brightness together, the
 // plugin's `linked` setting; and Display Settings, which opens the
 // plugin's own pane. It draws the status the service publishes and asks
 // the service for every change; it runs nothing itself. It is built on

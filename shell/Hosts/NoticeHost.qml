@@ -90,7 +90,7 @@ Scope {
     }
 
     function actionLabel(shown) {
-        if (shown.action !== null && shown.action.action === "retry") return "Retry without tests";
+        if (shown.action !== null && shown.action.action === "retry") return "Try again without tests";
         const normal = step(shown);
         return normal === "Install" && ((Notices.failure !== null && Notices.failure.kind === "failed") || shown.packageFailure !== null) ? "Install again" : normal;
     }
@@ -123,12 +123,12 @@ Scope {
             const consumed = shown.packageFailure.retry !== null && shown.packageFailure.retry.state === "consumed";
             return (consumed ? "The retry without tests for " + shown.packageFailure.package + " failed."
                 : shown.packageFailure.package + " failed its package tests.") + " This build was not installed.\n"
-                + (available ? "This retry skips package tests, including tests for any dependency the helper builds. It does not turn off source checks."
+                + (available ? "The second try skips the tests of this package and of other packages that it must build. A package that fails its tests can be broken. The downloaded files are still checked."
                     : shown.packageFailure.retry !== null ? "The retry without tests was used. It skipped package and dependency tests. Source checks stayed on. Install or update again to run the tests."
                     : "No retry without tests is available. Install or update again to run package tests and source checks.");
         }
-        if (step(shown) !== "") return actionLabel(shown) + " opens a terminal. The package manager asks for your password there.";
-        if (shown.byHand.length > 0) return "Add these packages to the system configuration: " + shown.byHand.map(g => g.manager + " " + g.names.join(" ")).join(", ") + ".";
+        if (step(shown) !== "") return actionLabel(shown) + " opens a terminal and asks for your password.";
+        if (shown.byHand.length > 0) return "Add these packages to your system configuration: " + shown.byHand.map(g => g.manager + " " + g.names.join(" ")).join(", ") + ".";
         if (shown.rows.some(row => row.state === "unavailable-architecture"))
             return "A package recipe does not support this computer's architecture. The recipe must support it before VGS can install the package.";
         if (Notices.detection === "failed") return "VGS could not detect this system's package manager. Install these requirements by hand.";
@@ -293,7 +293,7 @@ Scope {
                                 width: parent.width
                                 wrapMode: Text.Wrap
                                 visible: modelData.later
-                                text: "Offered after this step, through " + modelData.manager + "."
+                                text: "You can install this next, with " + modelData.manager + "."
                             }
                         }
                     }
@@ -308,7 +308,7 @@ Scope {
             }
 
             // Escape on the "VGS was reset" notice hides it for this run and
-            // keeps the restore for the next start, while Keep these, its
+            // keeps the restore for the next start, while Keep the fresh start, its
             // cancel action, forgets it. The shortcut takes Escape before the
             // dialog's own Escape, which rejects.
             Shortcut {

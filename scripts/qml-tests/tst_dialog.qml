@@ -810,8 +810,8 @@ Item {
         function test_actions_too_wide_for_one_line_wrap_inside_the_text() {
             const crowded = Qt.createQmlObject("import QtQuick\nimport qs.Ui\nDialog {\n"
                 + "    title: \"VGS was reset\"\n"
-                + "    message: \"Your previous settings are in a backup.\"\n"
-                + "    actions: [{ label: \"Restore previous settings\", role: \"accept\" }, { label: \"Keep these\", role: \"cancel\" },"
+                + "    message: \"Your earlier settings are in a backup.\"\n"
+                + "    actions: [{ label: \"Bring them back\", role: \"accept\" }, { label: \"Keep the fresh start\", role: \"cancel\" },"
                 + " { label: \"Restore every previous setting, plugin and theme from the backup\", role: \"cancel\" }]\n"
                 + "}", root);
             const text = messageLabel(crowded);

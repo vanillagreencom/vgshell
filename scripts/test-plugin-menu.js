@@ -52,7 +52,7 @@ function suite(ctx, check) {
     const coreRows = ctx.menuRows({}, [], {}).rows;
     check("menuRows: package review remains reachable with Updates absent", coreRows, [
         { id: "packages", plugin: "core", label: "Packages", icon: "package", aliases: [], description: "", shortcut: "", provider: "", tui: "", tuiGroup: "" },
-        { id: "packages.review-settings", plugin: "core", label: "Package review settings", icon: "shield-check", aliases: [], description: "Choose how VGS reviews packages before installing or updating them", shortcut: "vgs:package-review-settings", provider: "", tui: "", tuiGroup: "" }
+        { id: "packages.review-settings", plugin: "core", label: "AI review of packages", icon: "shield-check", aliases: [], description: "Choose if an AI checks AUR packages before they are installed or updated", shortcut: "vgs:package-review-settings", provider: "", tui: "", tuiGroup: "" }
     ]);
     check("menuActivation: package review uses its registered desktop command", ctx.menuActivation(coreRows, { "vgs:package-review-settings": {} }, "vgs:package-review-settings"), "ok");
     // menuError through validateManifest: [name, edit of the fixture, want],

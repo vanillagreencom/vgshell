@@ -300,10 +300,10 @@ const dockManifest = pluginLogic.validateManifest(manifest, path.join(plugins, "
 assert.equal(dockManifest.ok, true, dockManifest.error);
 const published = pluginLogic.statusWrite(dockManifest.manifest, {}, "keptApps", settingsRows);
 assert.equal(published.ok, true, published.error);
-check("the Kept apps section can open the app picker",
+check("the Pinned apps section can open the app picker",
     pluginLogic.statusActionRequest(dockManifest.manifest, manifest.id, true, published.values, "keptApps"),
     { ok: true, kind: "handler", key: "keptApps", action: "", row: "" });
-check("the Kept apps section can remove an unavailable app",
+check("the Pinned apps section can remove an unavailable app",
     pluginLogic.statusActionRequest(dockManifest.manifest, manifest.id, true, published.values, "keptApps", "app-1", "remove"),
     { ok: true, kind: "handler", key: "keptApps", action: "remove", row: "app-1" });
 

@@ -4,7 +4,7 @@
   "name": "Network",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Join Wi-Fi and see your network connections.",
+  "description": "Connect to Wi-Fi, share it, and see your network.",
   "license": "MIT",
   "icon": "wifi",
   "kinds": [
@@ -36,12 +36,12 @@
     "order": 20
   },
   "requirements": [
-    { "command": "xdg-open", "packages": { "pacman": "xdg-utils", "apt": "xdg-utils", "dnf": "xdg-utils", "nix": "xdg-utils" }, "optional": true, "purpose": "Opens the browser for network sign-in" },
-    { "command": "nmcli", "packages": { "pacman": "networkmanager", "apt": "network-manager", "dnf": "NetworkManager", "nix": "networkmanager" }, "optional": false, "purpose": "Reads saved profiles for QR sharing, connection details and network permissions" },
-    { "command": "qrencode", "packages": { "pacman": "qrencode", "apt": "qrencode", "dnf": "qrencode", "nix": "qrencode" }, "optional": false, "purpose": "Encodes a saved Wi-Fi network for sharing by QR code" },
-    { "command": "systemctl", "packages": { "pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd" }, "optional": false, "purpose": "Reads whether NetworkManager is installed and running" },
-    { "command": "iw", "packages": { "pacman": "iw", "apt": "iw", "dnf": "iw", "nix": "iw" }, "optional": true, "purpose": "Checks what the Wi-Fi card supports before starting a hotspot" },
-    { "command": "dnsmasq", "packages": { "pacman": "dnsmasq", "apt": "dnsmasq-base", "dnf": "dnsmasq", "nix": "dnsmasq" }, "optional": true, "purpose": "Gives devices on the hotspot an address and name lookups through NetworkManager" }
+    { "command": "xdg-open", "packages": { "pacman": "xdg-utils", "apt": "xdg-utils", "dnf": "xdg-utils", "nix": "xdg-utils" }, "optional": true, "purpose": "Opens the sign-in page of a network in your browser" },
+    { "command": "nmcli", "packages": { "pacman": "networkmanager", "apt": "network-manager", "dnf": "NetworkManager", "nix": "networkmanager" }, "optional": false, "purpose": "Connects to new networks and reads your saved ones" },
+    { "command": "qrencode", "packages": { "pacman": "qrencode", "apt": "qrencode", "dnf": "qrencode", "nix": "qrencode" }, "optional": false, "purpose": "Makes the QR code that shares Wi-Fi" },
+    { "command": "systemctl", "packages": { "pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd" }, "optional": false, "purpose": "Checks that NetworkManager is running" },
+    { "command": "iw", "packages": { "pacman": "iw", "apt": "iw", "dnf": "iw", "nix": "iw" }, "optional": true, "purpose": "Checks that your Wi-Fi card can run a hotspot" },
+    { "command": "dnsmasq", "packages": { "pacman": "dnsmasq", "apt": "dnsmasq-base", "dnf": "dnsmasq", "nix": "dnsmasq" }, "optional": true, "purpose": "Connects devices on the hotspot to the internet" }
   ],
   "settings": {
     "showDisconnected": true
@@ -73,7 +73,7 @@
     "showDisconnected": {
       "page": "vgs.network",
       "type": "boolean",
-      "label": "Show disconnected icon",
+      "label": "Show icon when not connected",
       "group": "Display"
     }
   }

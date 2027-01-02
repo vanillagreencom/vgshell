@@ -185,7 +185,7 @@ function retryPlan(manager, action, target, config, reviewCommand, skipReview, b
 }
 
 // After BUILDER's run over TARGETS failed with STATUS and left its evidence
-// in DIR: a check-only failure asks Retry without tests or Stop, Stop
+// in DIR: a check-only failure asks Try again without tests or Stop, Stop
 // selected. RETRY.run(target) runs the retry's steps once and answers their
 // status; RETRY.hold(target), when given, holds it for the notice. Answers
 // { status, outcome } for the run to exit with: Stop keeps STATUS, a retry
@@ -209,7 +209,7 @@ async function afterFailure({ dir, manager, builder, targets, status, retry, ski
         const held = retry.hold === undefined ? null : retry.hold(verdict.target);
         return { status, outcome: { kind: "package-check-failed", manager, helper: builder, package: verdict.target, status, retry: held } };
     }
-    if (answer.value !== "Retry without tests") refuse("retry=choice-invalid");
+    if (answer.value !== "Try again without tests") refuse("retry=choice-invalid");
     const again = await retry.run(verdict.target);
     // A result line, so Updates' result list says what the outcome's
     // testsSkipped says.

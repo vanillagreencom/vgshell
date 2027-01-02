@@ -62,7 +62,7 @@ system_bin="$system_root/usr/bin"
 system_hidraw="$devices_dev_root/hidraw0"
 system_rule="$system_root/etc/udev/rules.d/60-vgs-apple-displays.rules"
 system_calls="$sandbox/system-sudo.calls"
-system_question="Run these commands as root?"
+system_question="Run these commands as administrator?"
 # vgs_tui_confirm's prompt (bin/lib/tui.sh): the question, a blank line and
 # the key help line in the terminal's own text colour, with no theme.
 system_prompt="$system_question"$'\n\n\e[22m\e[39m←→ choose • Enter confirm • y Yes • n No\e[0m'

@@ -90,7 +90,7 @@ FocusScope {
     property var keys: []
     property var capture: null
     property bool editable: true
-    property string placeholder: "Unbound"
+    property string placeholder: "None"
     // The plugin id and shortcut name of the bind the key belongs to, ""
     // for a key that is no plugin bind's.
     property string pluginId: ""
@@ -591,7 +591,7 @@ FocusScope {
                 visible: open
                 width: box.width
                 rightPadding: root.endPadding
-                placeholderText: "MOD+KEY, such as SUPER+SPACE"
+                placeholderText: "For example SUPER+SPACE"
                 escapeReverts: true
                 committedText: root.key
                 onAccepted: root.acceptTyped()
@@ -613,7 +613,7 @@ FocusScope {
                 ToolSlot {
                     readonly property bool shown: root.key !== "" && !root.typing
                     iconName: "x"
-                    label: root.keys.length > 1 ? "Remove " + PageReference.plain(ShortcutLabels.shortcutText(root.key).text) : "Unbind"
+                    label: root.keys.length > 1 ? "Remove " + PageReference.plain(ShortcutLabels.shortcutText(root.key).text) : "Remove shortcut"
                     inUse: root.toolsShown
                     visible: root.editable; enabled: root.editable && shown
                     opacity: shown ? 1 : 0

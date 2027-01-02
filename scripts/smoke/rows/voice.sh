@@ -1343,7 +1343,7 @@ expect "the notice holds no screen to open after the install" '{}' voice_resumes
 expect_poll "the Install notice holds the keyboard for Install" true ipc smoke noticeFocused
 hold_runs
 type_keys -k Return || fail "sending Return to the Install notice failed"
-expect_poll "Install hands the terminal voxtype-bin through the AUR helper" "$(core_words core/requirements-install "Install requirements" org.vgs.tui pkg run install --manager aur voxtype-bin)" recorded
+expect_poll "Install hands the terminal voxtype-bin through the AUR helper" "$(core_words core/requirements-install "Install programs" org.vgs.tui pkg run install --manager aur voxtype-bin)" recorded
 voice_install_run="$(voice_launched_run core/requirements-install)" || fail "the install's launch record is unreadable"
 expect_poll "the notice records its install running" '["vgs.voice", ["voxtype", "voxtype-audio-bridge"], ["voxtype", "voxtype-audio-bridge"], true]' notice_shown
 voice_forget
@@ -1367,7 +1367,7 @@ fi
 # run has its own.
 voice_stages_control="$sandbox/voice-stages-control"
 mkdir -p -- "$voice_stages_control"
-printf '%s\n' '{"key": "core/requirements-install", "run": "1-1", "state": "ended", "code": 0, "startedAt": "2026-01-01T00:00:00Z", "endedAt": "2026-01-01T00:00:01Z", "window": {"appId": "org.vgs.tui", "title": "VGS · Install requirements"}}' \
+printf '%s\n' '{"key": "core/requirements-install", "run": "1-1", "state": "ended", "code": 0, "startedAt": "2026-01-01T00:00:00Z", "endedAt": "2026-01-01T00:00:01Z", "window": {"appId": "org.vgs.tui", "title": "VGS · Install programs"}}' \
   >"$voice_stages_control/core@requirements-install@1-1.ended.json"
 voice_stages_control_trace='[{"stage": "core-read", "at": 1767225601000, "value": {"running": false, "code": 0, "endedAt": "2026-01-01T00:00:01Z"}}]'
 expect "control: an earlier run's ended record gives a later run no install stages" ended-record-unavailable voice_run_end_refused "$voice_stages_control" 2-1 "$voice_stages_control_trace"
@@ -1637,7 +1637,7 @@ expect_poll "the notice asks to update voxtype alone" '["vgs.voice", ["voxtype"]
 expect_poll "the Update notice holds the keyboard" true ipc smoke noticeFocused
 hold_runs
 type_keys -k Return || fail "the Update notice did not take Return"
-expect_poll "Update hands the terminal the AUR package" "$(core_words core/requirements-update "Update requirements" org.vgs.tui pkg run update --manager aur voxtype-bin)" recorded
+expect_poll "Update hands the terminal the AUR package" "$(core_words core/requirements-update "Update programs" org.vgs.tui pkg run update --manager aur voxtype-bin)" recorded
 printf '%s\n' 2.0.0 >"$sandbox/voxtype-version"
 release_runs
 expect_run_end "the voxtype update ends" core/requirements-update

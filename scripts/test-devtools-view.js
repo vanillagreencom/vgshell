@@ -33,7 +33,7 @@ const row = fields => Object.assign({ id: "claude", name: "Claude Code", section
     origin: null, manager: null, package: null, runtime: null, path: null, launcher: "absent", requested: null, pinned: false, rollbackVersion: null, latest: null, failed: null, channels: null, actions: ["install"], error: null }, fields);
 const list = (sections, other, mise) => ({ machine: "x86_64", mise: mise || { present: true, version: "2026.9.9" }, manager: "pacman",
     sections: Object.assign({ agents: [], apps: [], tools: [], envs: [], editors: [], terminals: [], databases: [] }, sections), other: other || [] });
-const requirement = fields => Object.assign({ name: "gum", bus: null, packages: { pacman: "gum" }, optional: false, purpose: "Draws the dialogs", state: "missing", package: { manager: "pacman", name: "gum" } }, fields);
+const requirement = fields => Object.assign({ name: "gum", title: "gum", bus: null, packages: { pacman: "gum" }, optional: false, purpose: "Draws the dialogs", state: "missing", package: { manager: "pacman", name: "gum" } }, fields);
 const self = fields => Object.assign({ version: "0.1.0", method: "checkout", package: null, current: "0.1.0.r3.gabc1234", latest: "0.1.1", behind: false, error: null }, fields);
 const ok = value => ({ value: value, error: null });
 
@@ -133,8 +133,9 @@ const ANSWERS = [
     ["a list without other", "catalog", JSON.stringify({ mise: { present: true }, sections: {} }), { value: null, error: "unparseable" }],
     ["a list missing a section", "catalog", JSON.stringify(Object.assign(list({}), { sections: { agents: [] } })), { value: null, error: "unparseable" }],
     ["not JSON", "catalog", "nope", { value: null, error: "unparseable" }],
-    ["a doctor report", "requirements", JSON.stringify({ core: [], plugins: { "acme.x": [] } }), ok({ core: [], plugins: { "acme.x": [] } })],
-    ["a doctor report whose plugin holds no list", "requirements", JSON.stringify({ core: [], plugins: { "acme.x": {} } }), { value: null, error: "unparseable" }],
+    ["a doctor report", "requirements", JSON.stringify({ core: [], plugins: { "acme.x": [] }, names: { "acme.x": "Acme" } }), ok({ core: [], plugins: { "acme.x": [] }, names: { "acme.x": "Acme" } })],
+    ["a doctor report that names no plugin", "requirements", JSON.stringify({ core: [], plugins: { "acme.x": [] }, names: {} }), { value: null, error: "unparseable" }],
+    ["a doctor report whose plugin holds no list", "requirements", JSON.stringify({ core: [], plugins: { "acme.x": {} }, names: { "acme.x": "Acme" } }), { value: null, error: "unparseable" }],
     ["a self status", "vgs", JSON.stringify(self({})), ok(self({}))],
     ["a self status without behind", "vgs", JSON.stringify({ version: "0.1.0", method: "curl", error: null }), { value: null, error: "unparseable" }],
     ["a mise count", "updates", JSON.stringify([{ source: "mise", count: 2, packages: [{ name: "claude", old: "1", new: "2" }], checkedAt: 1, error: null }]),
@@ -194,12 +195,14 @@ function verify(logic) {
     for (const [label, name, stdout, answer] of ANSWERS)
         same(logic.readAnswer(name, 0, stdout, ""), answer, label);
 
-    // Missing requirements: the core's first, then each plugin's by id.
+    // Missing requirements: the core's first, then each plugin's by id, each with the title of its
+    // manifest beside its real name and its plugin's name beside the id.
     same(logic.missingRequirements({ core: [requirement({ name: "node", state: "present" }), requirement({ optional: true })],
-        plugins: { "zeta.x": [requirement({ name: "z", package: null })], "acme.y": [requirement({ name: "a" })] } }), [
-        { owner: "core", name: "gum", purpose: "Draws the dialogs", optional: true, package: { manager: "pacman", name: "gum" } },
-        { owner: "acme.y", name: "a", purpose: "Draws the dialogs", optional: false, package: { manager: "pacman", name: "gum" } },
-        { owner: "zeta.x", name: "z", purpose: "Draws the dialogs", optional: false, package: null }
+        plugins: { "zeta.x": [requirement({ name: "z", title: "z", package: null })], "acme.y": [requirement({ name: "org.acme.A", title: "A service" })] },
+        names: { "zeta.x": "Zeta", "acme.y": "Acme Y" } }), [
+        { owner: "core", ownerName: "VGS", name: "gum", title: "gum", purpose: "Draws the dialogs", optional: true, package: { manager: "pacman", name: "gum" } },
+        { owner: "acme.y", ownerName: "Acme Y", name: "org.acme.A", title: "A service", purpose: "Draws the dialogs", optional: false, package: { manager: "pacman", name: "gum" } },
+        { owner: "zeta.x", ownerName: "Zeta", name: "z", title: "z", purpose: "Draws the dialogs", optional: false, package: null }
     ]);
 
     // Status values.
@@ -210,7 +213,7 @@ function verify(logic) {
     // The Status section gives one retry instruction, the Checks row's,
     // for the queries that failed, and none while every check passes.
     const retries = values => Object.keys(values).filter(key => key !== "catalog" && values[key] !== null && typeof values[key] === "object" && /\bretry\b/.test(values[key].hint || ""));
-    const passing = logic.statusValues({ catalog: ok(list({}, [])), requirements: ok({ core: [], plugins: {} }), vgs: ok(self({})), updates: ok({ count: 0, packages: [] }), latest: ok({}) });
+    const passing = logic.statusValues({ catalog: ok(list({}, [])), requirements: ok({ core: [], plugins: {}, names: {} }), vgs: ok(self({})), updates: ok({ count: 0, packages: [] }), latest: ok({}) });
     same([passing.checks, retries(passing)], [{ tone: "ok", text: "All checks passed" }, []], "a passing state gives no retry instruction");
     const listFailed = logic.statusValues({ catalog: { value: null, error: "mise=failed" }, vgs: ok(self({})) });
     same([retries(listFailed), listFailed.checks.hint, listFailed.mise.hint], [["checks"], "Close Dev Tools and open it again to retry.", "The tool check failed."],
@@ -219,9 +222,9 @@ function verify(logic) {
         "Close Dev Tools and open it again to retry the tool checks, and again after 10 minutes to retry the update checks.", "a failed list and update check name both waits in one instruction");
     const listed = list({ agents: [row({ installed: true, origin: "mise", version: "2", actions: ["update", "remove"] }), row({ id: "codex" })], apps: [row({ id: "cmux", installed: null, error: "e" })] },
         [{ id: "github:o/x", installed: true, version: "1", actions: ["update", "remove"] }]);
-    const values = logic.statusValues({ catalog: ok(listed), updates: ok({ count: 3, packages: [] }), requirements: ok({ core: [requirement({})], plugins: { "acme.y": [requirement({ state: "present" })] } }), launchers: ok(["launcher=written command=claude path=/h/.local/bin/claude", "launcher=foreign command=codex path=/h/.local/bin/codex"]) });
+    const values = logic.statusValues({ catalog: ok(listed), updates: ok({ count: 3, packages: [] }), requirements: ok({ core: [requirement({})], plugins: { "acme.y": [requirement({ state: "present" })] }, names: { "acme.y": "Acme Y" } }), launchers: ok(["launcher=written command=claude path=/h/.local/bin/claude", "launcher=foreign command=codex path=/h/.local/bin/codex"]) });
     same([values.mise, values.installed, values.outdated, values.missingRequirements], [{ tone: "ok", text: "2026.9.9" }, 2, 3, 1]);
-    same(values.catalog.requirements, ok([{ owner: "core", name: "gum", purpose: "Draws the dialogs", optional: false, package: { manager: "pacman", name: "gum" } }]), "the catalog holds the missing requirements alone");
+    same(values.catalog.requirements, ok([{ owner: "core", ownerName: "VGS", name: "gum", title: "gum", purpose: "Draws the dialogs", optional: false, package: { manager: "pacman", name: "gum" } }]), "the catalog holds the missing requirements alone");
     same(logic.statusValues({ catalog: ok(list({}, [], { present: false, version: null })) }).mise, { tone: "warning", text: "Not installed" }, "a missing mise offers no step: Install all missing installs it");
     const failed = logic.statusValues({ catalog: { value: null, error: "mise=absent" }, updates: { value: null, error: "timeout=120" }, requirements: { value: null, error: "exit=1" } });
     same(failed.mise, { tone: "danger", text: "Check failed", hint: "A required tool is missing. Use Install to add it." });
@@ -345,12 +348,15 @@ function verify(logic) {
     same(vgs(ok(self({ method: null, current: null, latest: null, behind: null, error: "method=unknown path=/t" })), ""),
         ["0.1.0 · Installed in an unknown way", [{ text: "Update unavailable", tone: "neutral" }], [], ["The check failed. Open Dev Tools again after 10 minutes to retry."]]);
 
-    // A requirement row.
-    const req = r => { const v = logic.requirementRow(r, 0); return [v.name, v.secondary, v.chips, v.actions, v.lines]; };
-    same(req({ owner: "core", name: "gum", purpose: "Draws", optional: true, package: { manager: "pacman", name: "gum" } }),
-        ["gum", "VGS · Draws", [{ text: "Missing", tone: "neutral" }, { text: "Optional", tone: "neutral" }], [{ kind: "doctor", verb: "", label: "Install", tone: "accent" }], []]);
-    same(req({ owner: "acme.y", name: "z", purpose: "Draws", optional: false, package: null }),
-        ["z", "acme.y · Draws", [{ text: "Missing", tone: "warning" }], [], ["VGS cannot install this tool on this system."]]);
+    // A requirement row: it shows the title and the plugin's name, and keeps the real name and the owner's id for
+    // its key, the search and Install (Window.qml offers row.requirement).
+    const req = r => { const v = logic.requirementRow(r, 0); return [v.name, v.secondary, v.chips, v.actions, v.lines, [v.key, v.id, v.requirement.owner, v.requirement.name]]; };
+    same(req({ owner: "core", ownerName: "VGS", name: "gum", title: "gum", purpose: "Draws", optional: true, package: { manager: "pacman", name: "gum" } }),
+        ["gum", "VGS · Draws", [{ text: "Not installed", tone: "neutral" }, { text: "Optional", tone: "neutral" }], [{ kind: "doctor", verb: "", label: "Install", tone: "accent" }], [],
+            ["vgs/requirement/0/core/gum", "gum", "core", "gum"]]);
+    same(req({ owner: "acme.y", ownerName: "Acme Y", name: "org.acme.A", title: "A service", purpose: "Draws", optional: false, package: null }),
+        ["A service", "Acme Y · Draws", [{ text: "Not installed", tone: "warning" }], [], ["VGS cannot install this tool on this system."],
+            ["vgs/requirement/0/acme.y/org.acme.A", "org.acme.A", "acme.y", "org.acme.A"]]);
 
     // Sections.
     same(logic.sections(null, "", false), []);

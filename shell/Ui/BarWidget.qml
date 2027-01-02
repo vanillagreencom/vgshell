@@ -475,7 +475,7 @@ Item {
                         // menu's Settings entry does; with no manager
                         // window `page` is "" and they read as words.
                         message: ui.facts.name + " leaves the bar. To show it again, turn on "
-                            + (ui.facts.builtin ? "Show on the bar under " + ui.facts.name + " on the " + ui.facts.owner : (ui.facts.stops ? "Enabled" : "Show in bar") + " on its")
+                            + (ui.facts.builtin ? "Show in bar under " + ui.facts.name + " on the " + ui.facts.owner : (ui.facts.stops ? "Enabled" : "Show in bar") + " on its")
                             + " [page in Plugins](page:" + ui.facts.page + ")." + (ui.facts.stops ? " Hiding it also turns it off." : "")
                         onMessagePageActivated: {
                             dialogWindow.visible = false;

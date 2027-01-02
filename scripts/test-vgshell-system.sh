@@ -725,7 +725,7 @@ check "the browser uses typed public status instead of CLI prose" test "$(cat "$
 check "the provider uses only supported login flags" test ! -e "$tmp/unsupported-login-json"
 check "the authentication address never enters the transcript" test "$(grep -cF 'fixture-secret' "$tmp/out" || true)" == 0
 check "success clears the recovery record" test ! -e "$records/tailscale-account-add"
-check "success asks once" test "$(grep -c -- '^Run this Tailscale transaction as root?' "$tmp/gum.log")" == 1
+check "success asks once" test "$(grep -c -- '^Change Tailscale now?' "$tmp/gum.log")" == 1
 for account_case in refused failed-start missing-address browser-fail cancel cancel-group deadline unauthenticated; do
   fresh; printf '%s' "$user" >"$tmp/operator"
   printf '%s' "$account_case" >"$tmp/login-mode"
@@ -970,7 +970,10 @@ for request in apply:unknown:status-unavailable undo:unknown:status-unavailable 
   rm -f -- "$tmp/sudo.log" "$tmp/gum.log"
   printf '1\n' >"$tmp/gum-answer"
   run_tty "declining $verb with $reading" 1 "$verb" unattended-restart
-  check "$verb requires consent on $reading" test -e "$tmp/gum.log"
+  # Turning it on gives up the passwords, so each direction asks its own question.
+  unattended_question="Let this computer start without any password?"
+  [[ $verb == apply ]] || unattended_question="Ask for your passwords again when the computer starts?"
+  check "$verb asks its own question on $reading" test "$(cat "$tmp/gum.log")" == "$(printf '%s\n' confirm "${confirm_margins[@]}" -- "$(confirm_prompt "$unattended_question")")"
   check "declining $verb on $reading authorizes no sudo" no_sudo
   printf '0\n' >"$tmp/gum-answer"
   # A committed Apply can lack its advisory reading. A contradictory Off
@@ -1444,6 +1447,11 @@ ollama_world 60
 check "an Ollama started after its NVIDIA libraries came reads ready" test "$(step_state service-ollama)" == "ready active"
 ollama_world -60
 check "an Ollama started before its NVIDIA libraries came needs a restart" test "$(step_state service-ollama)" == "needed restart-needed"
+# The step then restarts Ollama alone, so it promises no start with the computer.
+printf '1\n' >"$tmp/gum-answer"
+run_tty "declining the Ollama restart" 1 apply service-ollama
+check "the restart says why it restarts and nothing of a start" test "$(grep -c 'Ollama runs, but it started before' "$tmp/out") $(grep -c 'Ollama starts now' "$tmp/out")" == "1 0"
+rm -f -- "${tmp:?}/gum-answer"
 rm -f -- "${tmp:?}/units/ollama-start"
 check "an Ollama whose start cannot be read reads unknown, never ready" test "$(step_state service-ollama)" == "unknown start-time-unreadable"
 fresh; printf 'someone' >"$tmp/operator"
@@ -1773,7 +1781,7 @@ fresh
 run_tty "apply apple-displays succeeds" 0 apply apple-displays
 hash="$(sha256sum <"$rule_src")"; hash="${hash%% *}"
 check "apply shows the rule's install before asking" grep -qxF -- "sudo $(p install) -m 0644 -o root -g root -T -- $rule_src $rule" < <(shown_commands)
-check "apply asks one question" test "$(cat "$tmp/gum.log")" == "$(printf '%s\n' confirm "${confirm_margins[@]}" -- "$(confirm_prompt "Run these commands as root?")")"
+check "apply asks one question" test "$(cat "$tmp/gum.log")" == "$(printf '%s\n' confirm "${confirm_margins[@]}" -- "$(confirm_prompt "Run these commands as administrator?")")"
 check "apple-displays runs its commands in one sudo session" test "$(sudo_calls)" == "$(session \
   "-- $(p install) -d -m 0755 -o root -g root -- $records" \
   "-- $(p tee) -- $records/.apple-displays" \
@@ -2205,7 +2213,7 @@ check "undo while greetd runs keeps the PAM service and the directories" test "$
   "-- $(p tee) -- $records/.greeter" \
   "-- $(p mv) -fT -- $records/.greeter $records/greeter")"
 check "the kept record names the PAM service, the directories and the boot" test "$(cat "$records/greeter")" == "$(printf 'uid=%s\npam=%s\ngreeter-dir=1\ntheme-dir=1\ncopy-dir=1\nstate-dir=1\ndeferred=%s' "$uid" "$(file_hash "$greeter_pam")" "$boot_a")"
-check "undo while greetd runs says the login screen returns after a restart" test "$(grep -c '^ok system=greeter state=deferred$' "$tmp/out") $(grep -c 'returns to the previous setup after a restart' "$tmp/out")" == "1 1"
+check "undo while greetd runs says the login screen returns after a restart" test "$(grep -c '^ok system=greeter state=deferred$' "$tmp/out") $(grep -c '^The VGS login screen stays until you restart the computer' "$tmp/out")" == "1 1"
 check "a deferred greeter reads needed" test "$(step_state greeter)" == "needed not-set-up"
 rm -f -- "${tmp:?}/sudo.log"
 run "undo again in the same boot keeps them and runs nothing" 0 "" undo greeter
@@ -3187,7 +3195,7 @@ printf 'foreign rule\n' >"$disk_rule"
 check "the disk-bytes-blind control reads foreign bytes ready" test "$(step_state disk-sleep)" == "ready granted"
 control description-missing '[apply:tailscale-operator]=' '[apply:missing]='
 check "the missing-description control fails the step coverage check" test "$(descriptions_complete "$helper" && echo green || echo red)" == red
-control description-unused '  vgs_tui_step "${step_description[$verb:$step]}"' '  vgs_tui_step "$step"'
+control description-unused '  vgs_tui_step "${step_text:-${step_description[$verb:$step]}}"' '  vgs_tui_step "$step"'
 run_tty "the unused-description control runs the step" 0 apply service-bluetooth
 check "the unused-description control fails the popup check" test "$(description_precedes_commands apply service-bluetooth && echo green || echo red)" == red
 control flattened-stdin '      line="sudo$(printf '\'' %q'\'' "$@") <<'\''VGS_SYSTEM_INPUT'\''"$'\''\n'\''"$text"$'\''\n'\'''\''VGS_SYSTEM_INPUT'\''' '      line="sudo$(printf '\'' %q'\'' "$@") <<<$(printf '\''%q'\'' "$text")"'
@@ -3444,7 +3452,7 @@ printf '%s\n' "$dns_wifi" >"$tmp/nm-modify-fails"
 run_tty "the dns-prior-blind mutant's switch stops" 1 apply dns-google
 run_tty "the dns-prior-blind mutant undoes" 0 undo dns-google
 check "the dns-prior-blind mutant fails the stopped-switch undo check" test "$(green_red test "$(dns_profile "$dns_wifi")" == "no - no -")" == red
-control dns-reapply-fatal '      run) sudo -- "$nmcli" device reapply "$device" </dev/null || vgs_tui_warn "$device keeps its earlier DNS servers until it next connects." ;;' '      run) cmd "$nmcli" device reapply "$device" ;;'
+control dns-reapply-fatal '      run) sudo -- "$nmcli" device reapply "$device" </dev/null || vgs_tui_warn "$device keeps its earlier DNS until it connects again." ;;' '      run) cmd "$nmcli" device reapply "$device" ;;'
 dns_fixture
 run_tty "the dns-reapply-fatal mutant applies" 0 apply dns-cloudflare
 printf 'wlan0\n' >"$tmp/nm-reapply-refused"

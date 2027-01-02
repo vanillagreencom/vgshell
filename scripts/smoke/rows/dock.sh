@@ -698,7 +698,7 @@ dock_page() {
   expect_poll "Visibility offers two live modes" 'always edge' dock_page_choices when
   expect_poll "Always show keeps the dock out beside the Settings window" out dock_box
   expect_poll "Position offers the four edges" 'bottom left right top' dock_page_choices position
-  expect_poll "Size is shown as a slider" 48 ipc smoke scopedItemRead window vgs.settings NumberSettingField "Size (px)" Slider value
+  expect_poll "Size is shown as a slider" 48 ipc smoke scopedItemRead window vgs.settings NumberSettingField "Icon size (px)" Slider value
   geometry read_bar_settled "the bar is settled before moving the dock through Settings"
   for index in 1 2 3 0; do
     edge="${positions[index]}"
@@ -728,7 +728,7 @@ dock_page() {
   done
 
   expect "hide the All apps button before adding from Settings" ok dock_page_apply allApps false
-  settings_press --type NavigationRow "Add app" || { fail "the kept apps list has no Add app control"; return 1; }
+  settings_press --type NavigationRow "Add app" || { fail "the pinned apps list has no Add app control"; return 1; }
   dock_ready "Add app opens a picker from Settings" || return 1
   dock_search
   type_keys -k Return || fail "choosing an app to keep failed"

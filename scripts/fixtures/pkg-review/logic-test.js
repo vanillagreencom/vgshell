@@ -218,16 +218,16 @@ function verify(logic) {
   // adds a script whose one printf names a systemctl enable.
   const UXPLAY_INSTALL = 'post_install() {\n  printf "%b" "\\e[1;33m==> NOTE: \\e[0mUxPlay needs the Avahi daemon. Enable it with: systemctl enable --now avahi-daemon\\n"\n}\n';
   const sentenceRows = [
-    ["uxplay", null, UXPLAY_INSTALL, "uxplay adds an install script that only prints a note."],
-    ["1password", ONEPASSWORD_INSTALL, ONEPASSWORD_INSTALL + setgid + "\n", "1password changes its install script, which now lets a program run with raised rights."],
-    ["1password", null, ONEPASSWORD_INSTALL, "1password adds an install script that lets a program run with raised rights and adds or changes a user or group."],
-    ["mixed", null, 'echo "run curl"\nsystemctl enable x\n', "mixed adds an install script that turns on a system service."]
+    ["uxplay", null, UXPLAY_INSTALL, "uxplay adds a script that runs during the install and only shows a note."],
+    ["1password", ONEPASSWORD_INSTALL, ONEPASSWORD_INSTALL + setgid + "\n", "1password changes the script that runs during its install. The script now lets a program run with more rights than yours."],
+    ["1password", null, ONEPASSWORD_INSTALL, "1password adds a script that runs during the install and lets a program run with more rights than yours and adds or changes a user or group."],
+    ["mixed", null, 'echo "run curl"\nsystemctl enable x\n', "mixed adds a script that runs during the install and makes a system service start with the computer."]
   ];
   for (const [name, installed, next, want] of sentenceRows) {
     const change = logic.installScriptChange(installed, next);
     assert.equal(logic.installRiskSentence(name, change.state, change.risks), want, "install sentence: " + name);
   }
-  for (const [line, risky] of riskRows) if (risky) assert.match(logic.installRiskSentence("x", "new", [line]), /^x adds an install script that (?!only prints)[a-z ]+\.$/, "install reason: " + line);
+  for (const [line, risky] of riskRows) if (risky) assert.match(logic.installRiskSentence("x", "new", [line]), /^x adds a script that runs during the install and (?!only shows)[a-z ,-]+\.$/, "install reason: " + line);
 
 
 }

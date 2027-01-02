@@ -4,7 +4,7 @@
   "name": "Displays",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Set each display's mode, scale, orientation and brightness.",
+  "description": "Change the resolution, scale, orientation and brightness of your displays.",
   "license": "MIT",
   "icon": "sun",
   "kinds": ["service", "bar-widget", "panel", "pane"],
@@ -30,12 +30,12 @@
     "automaticHdr": false
   },
   "schema": {
-    "primaryOutput": {"page": "vgs.displays", "type": "string", "label": "Primary display", "optionsFrom": "primaryOutputs", "info": "The login form uses this display.\nIf it is disconnected, off or mirroring, the form uses another display until this one is available.", "group": "Displays"},
-    "vrr": {"page": "vgs.displays", "type": "number", "label": "Variable refresh rate", "description": "Applies to all capable displays", "min": 0, "max": 3, "step": 1, "presets": [{"value": 0, "label": "Off"}, {"value": 1, "label": "On"}, {"value": 2, "label": "Fullscreen only"}, {"value": 3, "label": "Fullscreen game or video"}], "group": "Displays"},
-    "automaticHdr": {"page": "vgs.displays", "type": "boolean", "label": "Automatic HDR", "info": "Turns HDR on only for HDR content on a supported display.", "shownWhen": "hdrDisplay", "group": "Displays"},
-    "brightnessStep": {"page": "vgs.displays", "type": "number", "label": "Key and scroll step", "info": "Each brightness key press or bar scroll changes the level by this amount.", "min": 1, "max": 25, "step": 1, "unit": "%", "group": "Brightness"},
-    "keysTarget": {"page": "vgs.displays", "type": "enum", "label": "Brightness keys change", "options": [{"value": "focused", "label": "Focused display"}, {"value": "all", "label": "All displays"}], "group": "Brightness"},
-    "linked": {"page": "vgs.displays", "type": "boolean", "label": "Link displays", "info": "Changing brightness moves every display by the same amount.", "group": "Brightness"},
+    "primaryOutput": {"page": "vgs.displays", "type": "string", "label": "Primary display", "optionsFrom": "primaryOutputs", "info": "Only the login screen uses this. It asks for your password on this display.\nIf this display is off, not connected or mirrors another one, the login screen uses another display.", "group": "Displays"},
+    "vrr": {"page": "vgs.displays", "type": "number", "label": "Variable refresh rate", "min": 0, "max": 3, "step": 1, "presets": [{"value": 0, "label": "Off"}, {"value": 1, "label": "On"}, {"value": 2, "label": "Fullscreen only"}, {"value": 3, "label": "Fullscreen game or video"}], "group": "Displays"},
+    "automaticHdr": {"page": "vgs.displays", "type": "boolean", "label": "Automatic HDR", "info": "HDR turns on while a full-screen game or video uses it.", "shownWhen": "hdrDisplay", "group": "Displays"},
+    "brightnessStep": {"page": "vgs.displays", "type": "number", "label": "Brightness step", "info": "For the brightness keys, and for scrolling on the icon in the bar.", "min": 1, "max": 25, "step": 1, "unit": "%", "group": "Brightness"},
+    "keysTarget": {"page": "vgs.displays", "type": "enum", "label": "Brightness keys change", "options": [{"value": "focused", "label": "Display in use"}, {"value": "all", "label": "All displays"}], "group": "Brightness"},
+    "linked": {"page": "vgs.displays", "type": "boolean", "label": "Change brightness together", "group": "Brightness"},
     "dimAfterSeconds": {"page": "vgs.power", "type": "number", "label": "Dim displays after", "min": 0, "max": 3600, "step": 10, "unit": "seconds", "allowCustom": true, "presets": [{"value": 0, "label": "Never"}, {"value": 60}, {"value": 120}, {"value": 300}, {"value": 600}], "group": "Dimming"},
     "dimPercent": {"page": "vgs.power", "type": "number", "label": "Dimmed brightness", "min": 1, "max": 90, "step": 1, "unit": "%", "allowCustom": true, "presets": [{"value": 10}, {"value": 20}, {"value": 30}, {"value": 40}, {"value": 50}], "group": "Dimming"}
   },
@@ -55,7 +55,7 @@
     "assignments": {"type": "data", "label": "Display choices"},
     "appleAccess": {"type": "state", "label": "Apple displays", "setup": "optional", "setting": "brightnessStep", "hint": "Allow brightness control for Apple displays", "action": {"label": "Allow", "system": "apple-displays"}},
     "ddcAccess": {"type": "state", "label": "External displays", "setup": "optional", "setting": "brightnessStep", "hint": "Allow brightness control for external displays", "action": {"label": "Allow", "system": "i2c-dev"}},
-    "ddcTool": {"type": "state", "label": "External display support", "group": "Access"},
-    "backlightTool": {"type": "state", "label": "Built-in display support", "group": "Access"}
+    "ddcTool": {"type": "state", "label": "Brightness of external displays", "group": "Access"},
+    "backlightTool": {"type": "state", "label": "Brightness of the built-in display", "group": "Access"}
   }
 }

@@ -92,7 +92,7 @@ FocusScope {
     readonly property bool hotspotIdle: hotspot.pending === "" && !busy
     readonly property bool canToggleHotspot: !unavailable && hotspotIdle && (hotspotActive ||
         (hotspot.state === "inactive" && (!hotspot.saved || hotspotNeedsTools || hotspot.disabledReason === "")))
-    readonly property var dns: network.dns || ({ kind: "pending", provider: "", ready: "", hint: "", disabledReason: "The DNS provider is being read. Wait for the network services to answer." })
+    readonly property var dns: network.dns || ({ kind: "pending", provider: "", ready: "", hint: "", disabledReason: "VGS is still checking your DNS provider." })
     readonly property var dnsChoices: [
         { value: "cloudflare", label: "Cloudflare" },
         { value: "google", label: "Google" },
@@ -199,7 +199,7 @@ FocusScope {
         }
     }
     function answered(reply) {
-        localProblem = reply === "ok" ? "" : reply === "busy" ? "A network change is still in progress." : "The network action is unavailable.";
+        localProblem = reply === "ok" ? "" : reply === "busy" ? "Wait until the current network change is finished." : "The network action is unavailable.";
         return reply;
     }
     function action(kind, row) {
@@ -211,8 +211,8 @@ FocusScope {
         if (provider === dns.provider && provider !== "custom") return;
         if (provider === "default" && dns.ready === "") {
             if (dns.provider !== "default") localProblem = dns.configurationManaged
-                ? "NixOS manages these settings. Remove the DNS lines from your system configuration and rebuild it to use network defaults."
-                : "Finish setting up a DNS provider first. Network default then restores the servers VGS replaced.";
+                ? "NixOS decides this. Remove the DNS lines from your NixOS configuration and rebuild it."
+                : "Finish setting up a DNS provider first. After that, Network default brings back your earlier servers.";
             return;
         }
         const key = provider === "default" ? "dnsDefault" : "dns" + provider;
@@ -430,7 +430,7 @@ FocusScope {
                 anchors.verticalCenter: parent.verticalCenter
                 size: "sm"
                 visible: details === wifiDetails && !root.menuAutoJoin
-                text: "Auto-join"
+                text: "Auto-join networks"
                 checked: !!root.network.wifiAutoconnect
                 enabled: !!root.network.writable && !root.busy
                 onClicked: root.action("autoconnect", { interface: details.device })
@@ -591,8 +591,8 @@ FocusScope {
                 width: parent.width
                 visible: !!root.network.routerAvailable
                 tone: "warning"
-                text: visible ? "You can’t get online because this network’s router was ignored." : ""
-                linkText: visible ? "Use router" : ""
+                text: visible ? "This network is connected, but this computer does not use it for the internet." : ""
+                linkText: visible ? "Use it for the internet" : ""
                 enabled: !!root.network.routerReady
                 onActivated: root.action("use-router", null)
             }
@@ -617,7 +617,7 @@ FocusScope {
                 visible: root.expanded && !!root.network.hasWifi
                 label: "Wi-Fi"
                 inline: true
-                hint: root.network.wifiHardwareEnabled === false ? "The hardware switch blocks Wi-Fi." : ""
+                hint: root.network.wifiHardwareEnabled === false ? "A switch on the computer turned Wi-Fi off. Use that switch to turn it on again." : ""
                 control: Switch {
                     id: radio
                     objectName: "network-radio"
@@ -631,7 +631,7 @@ FocusScope {
                 width: parent.width
                 visible: !root.expanded && !!root.network.hasWifi && root.network.wifiHardwareEnabled === false
                 role: "hint"
-                text: "The hardware switch blocks Wi-Fi."
+                text: "A switch on the computer turned Wi-Fi off. Use that switch to turn it on again."
                 wrapMode: Text.Wrap
             }
             Label {
@@ -703,7 +703,7 @@ FocusScope {
                                     onClicked: { root.currentKey = modelData.key; root.activate(modelData); }
                                     menuEntries: [
                                         MenuItem {
-                                            text: "Auto-join"
+                                            text: "Auto-join networks"
                                             visible: root.expanded && wifiRow.modelData.known
                                             checked: !!root.network.wifiAutoconnect
                                             onTriggered: root.action("autoconnect", wifiRow.modelData)
@@ -773,7 +773,7 @@ FocusScope {
                     visible: root.showHotspot && !root.hotspotActive && !root.hotspotNeedsTools
                     width: parent.width
                     label: "Name"
-                    info: "Devices see this name in their Wi-Fi lists. The name can use up to 32 bytes."
+                    info: "It can have up to 32 characters. Accents and emoji count as more."
                     TextField {
                         id: hotspotName
                         objectName: "network-hotspot-name"
@@ -790,7 +790,7 @@ FocusScope {
                     visible: root.showHotspot && !root.hotspotActive && !root.hotspotNeedsTools
                     width: parent.width
                     label: "Password"
-                    info: "For WPA2, use 8 to 63 characters. Use letters, numbers, spaces or punctuation from a standard English keyboard."
+                    info: "Use 8 to 63 characters that are on an English keyboard."
                     PasswordField {
                         id: hotspotPassword
                         objectName: "network-hotspot-password"
@@ -869,13 +869,13 @@ FocusScope {
                         label: "Provider"
                         inline: true
                         hint: root.dns.disabledReason || root.dns.hint
-                        info: "The DNS provider looks up internet addresses for saved Wi-Fi and wired networks.\nA terminal lets you review changes or enter your own DNS servers.\nNetwork default restores the servers VGS replaced."
+                        info: "DNS finds the address of each website, so the provider can see which sites you open.\nA network that you join later uses its own DNS until you choose again."
                         Select {
                             objectName: "network-dns-provider"
                             model: root.dnsChoices
                             textRole: "label"
                             currentIndex: root.dnsChoices.findIndex(choice => choice.value === root.dns.provider)
-                            placeholderText: root.dns.kind === "pending" ? "Being read" : root.dns.kind === "unavailable" ? "Not available" : root.dns.kind === "partial" ? "Partly applied" : "Set outside VGS"
+                            placeholderText: root.dns.kind === "pending" ? "Checking…" : root.dns.kind === "unavailable" ? "Not available" : root.dns.kind === "partial" ? "On some networks" : "Set outside VGS"
                             disabledReason: root.dns.disabledReason
                             onActivated: index => {
                                 // Select also emits on closed-list arrow navigation. Only
@@ -896,7 +896,7 @@ FocusScope {
                 rowStyle: "settings"
                 Field {
                     width: parent.width
-                    label: "Show disconnected icon"
+                    label: "Show icon when not connected"
                     error: root.saveProblem
                     inline: true
                     control: Switch {

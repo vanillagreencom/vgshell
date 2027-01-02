@@ -4,6 +4,12 @@
 
 - Under AI model in Jarvis Voice settings, Set up local model lists four measured models with their graphics memory and test results. Choose a model that fits and see its download size before you agree. It asks before downloading, shows progress and tests the model on your computer. If it passes, Jarvis Voice uses it. You can keep your previous choice as the first backup or leave out cloud backups. Remove lets you choose one model and shows how much disk space you got back.
 
+- The settings, panels, messages, terminal windows and Jarvis speak in plain words. Explanations that only repeated their setting are gone. Terminal questions about a plugin, a reset or a repair now say what is lost and if it can be undone.
+
+- When Jarvis asks for a yes, the line of Always allow now always shows who receives the content, and the card of a command says if it can use the internet and your local network.
+
+- Dev Tools lists a missing program under a name that you can read, with the name of the plugin that needs it.
+
 - Every list in Settings works in one way: a cross in the entry removes it after a question, and the last row adds one. An entry with several fields opens in place. For plugins, use `EntryList` in place of `RowAction` with `removesItem`, which is gone. A `list` setting takes `noun`, what one entry is called, and `summary`, the fields that a closed entry shows.
 
 - Bluetooth shows the listening mode of connected AirPods Pro 3 and AirPods Max with a Lightning port under My devices, in the flyout and in System Settings, and changes it: Noise cancellation, Transparency, Adaptive on AirPods Pro 3, or Off. When the AirPods refuse a mode, the control goes back to the mode they use. AirPods Pro 3 also show the battery of the left one, the right one and the case, each while it reports. VGS talks to the AirPods only while Bluetooth is open, and does not call them back when they leave.

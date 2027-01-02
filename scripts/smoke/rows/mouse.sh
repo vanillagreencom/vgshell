@@ -82,7 +82,7 @@ slider = next(i for i in items if i["type"] == "Slider" and i["visible"])
 print(next(i["words"] for i in items if i["displayedOwner"] and not i["semanticLabel"] and i["parent"] == slider["parent"]))'; }
 mouse_slider_width() { ipc smoke descendantGeometry window vgs.mouse | py_reply 'import json,sys; r=[i["box"][2] for i in json.load(sys.stdin) if i["type"] == "Slider" and i["visible"]]; print(r[0] if r else "absent")'; }
 # The rows of the Mouse instance under HOST_KEY whose shown message draws
-# the row's Use my Hyprland value link, each as `ends` when the link ends
+# the row's Use Hyprland value link, each as `ends` when the link ends
 # the message's text, else that text, as a JSON list.
 mouse_action_links() { ipc smoke itemValues "$1" vgs.mouse MouseRow hyprlandWords,messageItem.visible,messageItem.plain,messageItem.links | py_reply '
 import json, sys
@@ -96,7 +96,7 @@ mouse_action_count() { mouse_action_links window | py_reply 'import json,sys; pr
 # Where the first drawn link of the Mouse instance under HOST_KEY stands in
 # its row's message: `ends` when it ends the message, else the message.
 mouse_action_place() { mouse_action_links "$1" | py_reply 'import json,sys; r=json.load(sys.stdin); print(r[0] if r else "absent")'; }
-# One click on the Pointer speed row's Use my Hyprland value link.
+# One click on the Pointer speed row's Use Hyprland value link.
 mouse_click_action() {
   local message words
   message="$(ipc smoke readMatchingDescendant window vgs.mouse MouseRow label "Pointer speed" warning | py_reply 'import json,sys; print(json.load(sys.stdin))')" || return 1

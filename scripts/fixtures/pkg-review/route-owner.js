@@ -44,7 +44,7 @@ try{
    const fw=create(f,{choices:review?["Install without review","Stop"]:["Stop"]});
    fs.writeFileSync(path.join(f,"build.json"),JSON.stringify({first,pacman:1}));
    const failed=cp.spawnSync("/usr/bin/script",["-qec",[process.execPath,owner||fw.owner,...args].map(s=>"'"+s.replaceAll("'","'\\''")+"'").join(" "),"/dev/null"],{env:{...fw.env,SHELL:"/usr/bin/bash"},encoding:"utf8",timeout:30000});
-   const asked=fw.calls().filter(c=>c.kind==="offer"&&c.offered.includes("Retry without tests"));
+   const asked=fw.calls().filter(c=>c.kind==="offer"&&c.offered.includes("Try again without tests"));
    assert.equal(failed.status,1,kind+": "+failed.stdout);
    assert.equal(asked.length,kind==="check-only"&&builds?1:0,kind+" retry offer");
    if(asked.length)assert.equal(asked[0].selected,"Stop");

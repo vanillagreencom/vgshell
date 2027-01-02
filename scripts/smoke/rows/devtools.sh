@@ -622,7 +622,7 @@ expect "a refresh answers ok" ok devtools refresh
 expect_poll "the doctor capability reports the fixture's missing command and the core's list" '[["vgs-smoke-devtool"], true]' has_fixture_missing
 expect "the window switches to About for the fixture requirement" '[' select_devtools_tab About
 expect_poll "the VGS section lists the fixture's missing requirement with Install" \
-  "$(texts vgs-smoke-devtool "acme.requires · A command no sandbox has, which a package names" Missing Optional Install)" row_texts vgs-smoke-devtool
+  "$(texts vgs-smoke-devtool "Requires · A command no sandbox has, which a package names" "Not installed" Optional Install)" row_texts vgs-smoke-devtool
 expect_poll "the requirement's row scrolls into view" revealed reveal_row vgs-smoke-devtool
 click_scoped_in "window:Dev Tools" window vgs.devtools ToolRow vgs-smoke-devtool RowAction Install || fail "the click on the requirement's Install failed"
 expect_poll "Install raises the core's notice for the fixture's command" '["acme.requires", ["vgs-smoke-devtool"], ["vgs-smoke-devtool"], false]' notice_shown
@@ -787,7 +787,7 @@ expect "the control copy saw the requirement fixture before the scan change" see
 expect "disabling the requirement fixture under the control copy is allowed" ok ipc shell setPluginEnabled acme.requires false
 expect_poll "the doctor capability drops the disabled fixture" '[null, true]' has_fixture_missing
 expect_poll "the control copy observed the scan change" dropped devtools_control_seen_fixture
-expect "the control copy keeps the disabled fixture's requirement" "$(texts vgs-smoke-devtool "acme.requires · A command no sandbox has, which a package names" Missing Optional Install)" row_texts vgs-smoke-devtool
+expect "the control copy keeps the disabled fixture's requirement" "$(texts vgs-smoke-devtool "Requires · A command no sandbox has, which a package names" "Not installed" Optional Install)" row_texts vgs-smoke-devtool
 devtools_release_control
 rescan "rescan after removing the control copy answers ok"
 

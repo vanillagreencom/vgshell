@@ -358,7 +358,7 @@ Item {
                 does: "keep"
                 iconName: "pin"
                 text: "Pin to dock"
-                disabledReason: menuPlace.item && menuPlace.item.entry === "" ? "This app needs a launcher to open from the dock." : ""
+                disabledReason: menuPlace.item && menuPlace.item.entry === "" ? "VGS cannot find how to open this app, so it cannot be pinned." : ""
             }
             Entry { does: "remove"; iconName: "pin-off"; text: "Unpin from dock" }
             Entry { does: "left"; iconName: dock.vertical ? "arrow-up" : "arrow-left"; text: dock.vertical ? "Move up" : "Move left" }

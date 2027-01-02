@@ -8,7 +8,7 @@ import "DisplaysLogic.js" as Logic
 // it from being ready; under a display the helper could not place,
 // the screen it shows on, picked from the
 // outputs Hyprland reads, and Identify, which shows each screen's name and
-// flashes that display; Link displays; the saved
+// flashes that display; Change brightness together; the saved
 // choices, each with Forget; and, while a
 // step is needed, the access entries that need one (`accessNeeded`), each
 // as one line with its action while offered, or Install for a missing
@@ -305,7 +305,7 @@ FocusScope {
                         textRole: "label"
                         currentIndex: root.primaryIndex
                         placeholderText: root.primaryOutput === "" ? "Automatic" : root.primaryOutput + " (unavailable)"
-                        disabledReason: root.trialState.phase !== "idle" || root.outputDirty ? "Keep or discard the display changes first." : ""
+                        disabledReason: root.trialState.phase !== "idle" || root.outputDirty ? "Save or discard your changes first." : ""
                         Accessible.name: "Primary display"
                         onActivated: index => root.setPrimaryOutput(index === 0 ? "" : root.primaryChoices[index].value)
                     }
@@ -418,7 +418,7 @@ FocusScope {
                     width: parent.width
                     visible: root.vrrShown
                     label: "Variable refresh rate"
-                    warning: root.vrrProblem || (root.hasVrr ? "Applies to all capable displays." : root.vrrUnknown ? "Could not check display support." : "")
+                    warning: root.vrrProblem || (root.hasVrr ? "For every display that supports it." : root.vrrUnknown ? "Could not check display support." : "")
                     warningTone: root.vrrProblem === "" ? "muted" : "warning"
 
                     Select {
@@ -540,7 +540,7 @@ FocusScope {
                 visible: root.trialState.phase === "idle" && root.selected !== null && root.shell !== null && (root.shell.monitors.overridden(root.outputRules)[root.selected.name] === true || root.shell.monitors.overridden(root.outputRules)[root.selectedOutput] === true)
                 role: "hint"
                 color: Theme.color.warning
-                text: "Your " + PageReference.fileReference("Hyprland file", "hypr/hyprland.lua") + " now sets this display differently."
+                text: "This display does not use the settings that you saved here. If your " + PageReference.fileReference("Hyprland config", "hypr/hyprland.lua") + " sets this display, that file wins."
                 wrapMode: Text.Wrap
                 onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
             }
@@ -597,7 +597,7 @@ FocusScope {
                             id: screenField
                             width: entry.width
                             label: entry.modelData.label
-                            warning: "Not placed"
+                            warning: "Choose which display this is"
                             warningTone: "muted"
 
                             Flow {
@@ -613,7 +613,7 @@ FocusScope {
                                     model: root.screenChoices
                                     textRole: "label"
                                     currentIndex: 0
-                                    Accessible.name: "Screen for " + entry.modelData.label
+                                    Accessible.name: "Display for " + entry.modelData.label
                                     onActivated: index => {
                                         const output = root.screenChoices[index].value;
                                         if (output !== "") root.assign(entry.modelData.device, output);
@@ -659,7 +659,6 @@ FocusScope {
                     id: linkRow
                     width: parent.width
                     shell: root.shell
-                    info: root.shell === null ? "" : root.shell.manifest.schema.linked.info
                     onReplied: reply => root.answered(reply)
                 }
             }
@@ -683,7 +682,7 @@ FocusScope {
 
             SectionHeader {
                 width: parent.width
-                text: "Saved choices"
+                text: "Saved display choices"
                 description: root.assignments.error === null ? "" : Logic.savedChoicesText(root.assignments.error)
             }
 

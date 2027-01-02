@@ -143,7 +143,7 @@ expect_poll "the core admits current keys after the question" '[true, true, true
 expect_poll "the welcome is recorded with its link, key row and Connect, Not now" "$welcome_shape_asking" welcome_shape
 expect_poll "the welcome maps" 1 layer_count vgs:notice
 expect_poll "the welcome holds the keyboard" true ipc smoke noticeFocused
-expect_poll "the welcome draws link text, key chips, Connect and Not now without Show command" '{"actions": ["Connect", "Not now"], "busy": false, "focused": "Connect", "hasLinkText": true, "keys": [{"shortcut": "SUPER+SHIFT+T", "text": "picks a theme."}], "keysTitle": "Quick commands", "rowCount": 3, "title": "Welcome to VGS"}' welcome_drawn_shape
+expect_poll "the welcome draws link text, key chips, Connect and Not now without Show command" '{"actions": ["Connect", "Not now"], "busy": false, "focused": "Connect", "hasLinkText": true, "keys": [{"shortcut": "SUPER+SHIFT+T", "text": "picks a theme."}], "keysTitle": "Shortcuts to start with", "rowCount": 3, "title": "Welcome to VGS"}' welcome_drawn_shape
 fit_monitor="$(first_name)" || fail "the first monitor's name is unreadable"
 fit_base_mode="$(first_mode)" || fail "the first monitor's mode is unreadable"
 hold_mode "the nested compositor holds $fit_monitor at 1440x900 for the welcome" "$fit_monitor" 1440x900

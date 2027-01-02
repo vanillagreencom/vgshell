@@ -209,14 +209,14 @@ row_declined() {
   local bin="$1"
   fixture declined
   run_term "$bin" n reset
-  [[ $run_status == 1 ]] && out_holds "vgshell: reset VGS? [y/N] vgshell: refused: declined=reset" \
+  [[ $run_status == 1 ]] && out_holds "Reset VGS? It then starts as if it were new. You can bring the files back from the backup. [y/N] vgshell: refused: declined=reset" \
     && out_has "  $cfg/shell.json" && unchanged && [[ ! -e $dat/backups ]]
 }
 row_confirmed() {
   local bin="$1"
   fixture confirmed
   run_term "$bin" y reset
-  [[ $run_status == 0 ]] && out_holds "vgshell: reset VGS? [y/N] ok reset backup=$dat/backups/" && [[ ! -e $cfg/shell.json ]] && link_kept
+  [[ $run_status == 0 ]] && out_holds "Reset VGS? It then starts as if it were new. You can bring the files back from the backup. [y/N] ok reset backup=$dat/backups/" && [[ ! -e $cfg/shell.json ]] && link_kept
 }
 row_no_terminal() {
   local bin="$1"
@@ -231,6 +231,14 @@ row_restore_no_terminal() {
   backup="$(out_value "ok reset" backup)"
   run_in "$bin" reset restore
   [[ $run_status == 1 ]] && err_first "vgshell: refused: no-terminal=restore" && [[ -d $backup && ! -e $cfg/shell.json ]]
+}
+row_restore_declined() {
+  local bin="$1" backup
+  fixture restore-declined
+  run_in "$tree/bin/vgshell" reset --yes
+  backup="$(out_value "ok reset" backup)"
+  run_term "$bin" n reset restore
+  [[ $run_status == 1 ]] && out_holds "Bring back this backup? [y/N] vgshell: refused: declined=restore" && [[ -d $backup && ! -e $cfg/shell.json ]]
 }
 row_restore_outside() {
   local bin="$1"
@@ -292,6 +300,7 @@ declare -a ROWS=(
   "y on a terminal resets|row_confirmed"
   "no terminal, no --yes and no shell moves nothing|row_no_terminal"
   "restore without a terminal or --yes moves nothing|row_restore_no_terminal"
+  "restore declined on a terminal keeps the backup|row_restore_declined"
   "restore refuses a folder outside the backups|row_restore_outside"
   "restore refuses an empty backups folder|row_restore_none"
   "restore waits for a theme lock another command holds|row_restore_waits"
@@ -315,7 +324,7 @@ declare -a CONTROLS=(
     '      mv -T -- "$dir/$entry" "$1/${reset_classes[i]}/$entry" || refuse 1 "move=failed path=$dir/$entry to=$1/${reset_classes[i]}" "VGS cannot move $dir/$entry into the backup. Check folder access and free space before trying again."' \
     '      [[ -L $dir ]] && { rmdir -- "$1/${reset_classes[i]}"; mv -T -- "$dir" "$1/${reset_classes[i]}"; break; }; mv -T -- "$dir/$entry" "$1/${reset_classes[i]}/$entry"' \
     row_reset_yes
-  "a terminal reset asks first" '  confirm_change reset VGS "VGS keeps your current settings. Open this action again when you are ready." reset' '' row_declined
+  "a terminal reset asks first" '  confirm_change reset reset "Reset VGS? It then starts as if it were new. You can bring the files back from the backup." "VGS keeps your current settings. Open this action again when you are ready."' '' row_declined
   "state moves with the rest" '    config:theme.lock | data:backups' '    state:* | config:theme.lock | data:backups' row_reset_yes
   "the install's own entries stay" ' | data:current | ' ' | ' row_reset_yes
   "restore returns the cache" '    [[ -d $from ]] || continue' '    [[ -d $from && ${reset_classes[i]} != cache ]] || continue' row_restore_yes

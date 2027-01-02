@@ -102,6 +102,21 @@ Item {
         // The registry's KeyCapture, whose start time the timeout case moves back.
         function owner() { return registry.data.find(child => child.began !== undefined); }
 
+        // A shortcut whose default is a key goes back to it. One with no default
+        // loses its key, so its action names a removal, not a key to go back to.
+        function test_the_other_holder_s_action_says_what_it_does_data() {
+            return [{ tag: "a default", keys: ["SUPER+K"], start: "Reset " }, { tag: "no default", keys: [], start: "Remove " }];
+        }
+        function test_the_other_holder_s_action_says_what_it_does(data) {
+            const field = createTemporaryObject(keyField, root, { found: { user: false, hint: "", userBinds: [],
+                resolutions: [{ id: "acme.other", name: "Other", shortcut: "go", reset: true, defaultKeys: data.keys }] } });
+            const all = [field];
+            for (let i = 0; i < all.length; i++) for (const child of all[i].children) all.push(child);
+            const actions = all.filter(item => item instanceof RowAction && item.text.includes("Other"));
+            compare(actions.length, 1);
+            verify(actions[0].text.startsWith(data.start), actions[0].text);
+        }
+
         function test_begin_enters_and_commit_leaves() {
             compare(root.capture.begin(first), "ok");
             compare(root.capture.holder, first);

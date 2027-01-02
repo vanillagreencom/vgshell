@@ -2526,7 +2526,7 @@ function keyConflictResolutions(key, found, config, manifests) {
 function conflictHint(found, names) {
     if (found.suppressed === true) {
         var labels = found.userLabels || [];
-        return labels.length > 0 ? "Taken by your key: " + labels.join("; ") : "Taken by your key in Hyprland.";
+        return labels.length > 0 ? "Your Hyprland config already uses this: " + labels.join("; ") : "Your Hyprland config already uses this.";
     }
     var places = (found.userBinds || []).map(function (row) { return row.place + " line " + row.line; });
     var holders = found.plugins.map(function (p) {
@@ -3073,14 +3073,14 @@ function versionsRead(completion, stdout) {
 // The word and badge tone a requirement in STATE draws with, OPTIONAL when
 // its owner marks it optional, on its Settings Requirements row and on the
 // requirement notice alike, so one tool reads at one urgency in both:
-// Present in the success tone, Missing in the danger tone, Optional in the
-// info tone for a missing optional one, and Outdated in the warning tone,
+// Installed in the success tone, Missing in the danger tone, Optional in the
+// info tone for a missing optional one, and Too old in the warning tone,
 // optional or not.
 function requirementBadge(state, optional) {
     switch (state) {
-    case "present": return { text: "Present", tone: "success" };
+    case "present": return { text: "Installed", tone: "success" };
     case "missing": return optional ? { text: "Optional", tone: "info" } : { text: "Missing", tone: "danger" };
-    case "outdated": return { text: "Outdated", tone: "warning" };
+    case "outdated": return { text: "Too old", tone: "warning" };
     case "unavailable-architecture": return { text: "Not available", tone: "neutral" };
     }
     throw new Error("requirementBadge: no rule for requirement state " + JSON.stringify(state));
@@ -3551,7 +3551,7 @@ function installFailureView(entry) {
 
 // The title of OWNER's notice over VIEW, noticeView's answer: "<OWNER>
 // needs one package" or "<OWNER> needs N packages", counting the entries
-// VIEW draws whose chip reads Missing or Outdated, so the count is the
+// VIEW draws whose chip reads Missing or Too old, so the count is the
 // number of needed entries the user sees and a missing optional package,
 // drawn Optional, is never called needed; "<OWNER> can use N packages"
 // when every entry reads Optional; requirements when no counted entry has
@@ -3570,7 +3570,7 @@ function noticeTitle(owner, view) {
 // the package's or null, `update` while every requirement of the entry is
 // outdated, so its step is an update, `optional` while every one is
 // optional, and `badge` the state requirementBadge draws beside the chip:
-// Outdated for an update, else Missing or Optional. Two requirements one
+// Too old for an update, else Missing or Optional. Two requirements one
 // package provides
 // read as one thing to install, and a package is never merged with a
 // requirement of its name.
@@ -3679,12 +3679,12 @@ function noticeDetected(completion, stdout, stderr) {
 // `welcome.keys`, since the core names no plugin.
 var WELCOME = {
     title: "Welcome to VGS",
-    firstLine: "VGS is a bar and a set of plugins on top of your Hyprland. Turn plugins on and off from the plugins button at the top right of the bar.",
-    connectLine: "Press Connect below to add one line to the top of your hyprland.lua and wire up VGS. That line loads the keys, border colours and blur rules VGS generates. VGS changes nothing else in that file.",
-    notNowLine: "Not now leaves hyprland.lua as it is. VGS asks again the next time Hyprland starts.",
-    settledLine: "VGS adds one line to the top of your hyprland.lua. It loads a file VGS generates. VGS changes nothing else in that file.",
+    firstLine: "VGS adds a bar and many plugins to your Hyprland. Turn plugins on and off with the plugins button at the top right of the bar.",
+    connectLine: "Choose Connect to add one line at the top of your hyprland.lua. Without it, the shortcuts of VGS and its settings for windows, displays, keyboard and mouse do not work. VGS changes nothing else in the file.",
+    notNowLine: "If you choose Not now, VGS changes nothing and asks again the next time Hyprland starts.",
+    settledLine: "VGS loads its settings with one line at the top of your hyprland.lua. It changes nothing else in the file.",
     link: { text: "hyprland.lua", path: "hypr/hyprland.lua" },
-    keysTitle: "Quick commands",
+    keysTitle: "Shortcuts to start with",
     close: "Close"
 };
 // What the welcome-seen marker says: `reading` until its read ends, then
@@ -3879,10 +3879,10 @@ var CORE_TUIS = coreTuiTable({
     },
     "doctor": {
         argv: ["vgshell", "doctor"],
-        title: "Requirements",
+        title: "Needed programs",
         size: "default",
         presentation: "full",
-        entry: { label: "Check requirements", icon: "stethoscope", group: "System" }
+        entry: { label: "Check needed programs", icon: "stethoscope", group: "System" }
     },
     "plugin-add": {
         argv: ["vgshell", "plugin", "add"],
@@ -3900,21 +3900,21 @@ var CORE_TUIS = coreTuiTable({
     },
     "requirements-install": {
         argv: ["vgshell", "pkg", "run", "install"],
-        title: "Install requirements",
+        title: "Install programs",
         size: "default",
         presentation: "full",
         entry: null
     },
     "requirements-update": {
         argv: ["vgshell", "pkg", "run", "update"],
-        title: "Update requirements",
+        title: "Update programs",
         size: "default",
         presentation: "full",
         entry: null
     },
     "requirements-retry": {
         argv: ["vgshell", "pkg", "retry"],
-        title: "Retry requirements without tests",
+        title: "Try again without tests",
         size: "default",
         presentation: "full",
         entry: null
@@ -5147,7 +5147,7 @@ function menuRows(manifests, enabledIds, config) {
     // off. The core command chooses the desktop or terminal presentation.
     var rows = [
         { id: "packages", plugin: "core", label: "Packages", icon: "package", aliases: [], description: "", shortcut: "", provider: "", tui: "", tuiGroup: "" },
-        { id: "packages.review-settings", plugin: "core", label: "Package review settings", icon: "shield-check", aliases: [], description: "Choose how VGS reviews packages before installing or updating them", shortcut: "vgs:package-review-settings", provider: "", tui: "", tuiGroup: "" }
+        { id: "packages.review-settings", plugin: "core", label: "AI review of packages", icon: "shield-check", aliases: [], description: "Choose if an AI checks AUR packages before they are installed or updated", shortcut: "vgs:package-review-settings", provider: "", tui: "", tuiGroup: "" }
     ];
     var conflicts = [];
     var owners = Object.create(null);

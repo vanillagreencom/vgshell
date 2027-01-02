@@ -86,6 +86,18 @@ PY
   expect "the configuration reloads as the Mouse shot found it" ok ipc shell reloadConfig
 }
 
+# The two levels beside an HDR mode, in an unsaved draft: no monitor changes.
+displays_hdr_shot() { # MODE
+  local level="Non-HDR brightness"
+  ! tree_has shell/plugins/vgs.displays/DisplaysLogic.js 'label: "HDR brightness"' || level="HDR brightness"
+  expect "the Displays pane drafts an HDR mode" "" ipc smoke invokeInstanceArgs window vgs.displays setOutputDraft '{"args":[{"cm":"hdr"}]}'
+  expect_poll "the Displays pane shows the levels of the HDR mode" true ipc smoke readMatchingDescendant window vgs.displays FormRow label "$level" visible
+  ipc smoke revealText window vgs.system FormRow "$level" >/dev/null || fail "the HDR levels did not scroll into view"
+  take "system-$1-displays-hdr"
+  click_in "window:System Settings" window vgs.system Button Discard || fail "the HDR draft's Discard could not be clicked"
+  expect_poll "the HDR draft is gone" false ipc smoke readInstance window vgs.displays outputDirty
+}
+
 scene_system() { # MODE
   local status=0 tree_state first_output displays_on=false geometry_failures
   expect "enabling vgs.system for its shot is allowed" ok ipc shell setPluginEnabled vgs.system true
@@ -139,6 +151,7 @@ EOF
       if ((failures == geometry_failures)); then
         park_pointer
         take "system-$1-displays"
+        displays_hdr_shot "$1"
       fi
       shim_hyprctl real
       expect "the System window hides after Displays" ok ipc shell hide window vgs.system

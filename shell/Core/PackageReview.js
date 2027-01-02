@@ -275,20 +275,20 @@ function parseVerdict(text, reviewed) {
 // beside what the line does in words that finish "an install script that".
 var INSTALL_SCRIPT_RISK_ROWS = [
     // chmod u+s, g=rxs, 2755, 4755, 06755
-    [/\bchmod (?:[^;|&]* )?(?:[ugoa]*[+=][rwxXt]*s|0?[234567][01234567]{3}\b)/, "lets a program run with raised rights"],
-    [/\bsetcap\b/, "gives a program extra rights"],
+    [/\bchmod (?:[^;|&]* )?(?:[ugoa]*[+=][rwxXt]*s|0?[234567][01234567]{3}\b)/, "lets a program run with more rights than yours"],
+    [/\bsetcap\b/, "gives a program more rights"],
     [/\b(?:groupadd|useradd|usermod|gpasswd)\b/, "adds or changes a user or group"],
     [/\b(?:curl|wget)\b/, "downloads files"],
     [/\bbase64\b/, "decodes hidden text"],
     [/\| ?(?:sudo )?(?:ba|da|z)?sh\b/, "runs text as commands"],
     // no package owns the root or a home directory
-    [/\brm (?:-\S+ )*(?:\/\*?|~\S*|"?\$HOME\S*|\/home\S*|\/root\S*)(?: |$)/, "deletes the root or a home folder"],
+    [/\brm (?:-\S+ )*(?:\/\*?|~\S*|"?\$HOME\S*|\/home\S*|\/root\S*)(?: |$)/, "deletes the whole system or files in a home folder"],
     // a redirected or tee write to /etc, /root, /home or an authorized_keys file
-    [/(?:>|(?:^|[ ;|&])(?:\/usr\/bin\/)?tee(?: -\S+)* ) ?["']?(?:\/(?:etc|root|home)(?:\/|["' ]|$)|[^ ;|&]*\bauthorized_keys\b)/, "writes system settings or a sign-in key"],
+    [/(?:>|(?:^|[ ;|&])(?:\/usr\/bin\/)?tee(?: -\S+)* ) ?["']?(?:\/(?:etc|root|home)(?:\/|["' ]|$)|[^ ;|&]*\bauthorized_keys\b)/, "changes system settings, files in a home folder or a key for sign-in"],
     // a reverse shell through a shell device redirection
-    [/[<>] ?["']?\/dev\/(?:tcp|udp)\//, "opens a network connection"],
+    [/[<>] ?["']?\/dev\/(?:tcp|udp)\//, "connects to another computer"],
     // persistence by a planted systemd unit
-    [/\bsystemctl (?:--\S+ )*enable\b/, "turns on a system service"]
+    [/\bsystemctl (?:--\S+ )*enable\b/, "makes a system service start with the computer"]
 ];
 var INSTALL_SCRIPT_RISKS = INSTALL_SCRIPT_RISK_ROWS.map(function (row) { return row[0]; });
 // echo or printf over quoted words alone, with no command substitution: it
@@ -355,12 +355,12 @@ function installScriptChange(installedText, newText) {
 function installRiskSentence(name, state, risks) {
     var reasons = [];
     risks.forEach(function (line) {
-        var reason = PRINT_ONLY_LINE.test(line) ? "only prints a note" : INSTALL_SCRIPT_RISK_ROWS.filter(function (row) { return row[0].test(line); })[0][1];
+        var reason = PRINT_ONLY_LINE.test(line) ? "only shows a note" : INSTALL_SCRIPT_RISK_ROWS.filter(function (row) { return row[0].test(line); })[0][1];
         if (reasons.indexOf(reason) < 0) reasons.push(reason);
     });
-    if (reasons.length > 1) reasons = reasons.filter(function (reason) { return reason !== "only prints a note"; });
+    if (reasons.length > 1) reasons = reasons.filter(function (reason) { return reason !== "only shows a note"; });
     var does = reasons.length > 1 ? reasons.slice(0, -1).join(", ") + " and " + reasons[reasons.length - 1] : reasons[0];
-    return name + (state === "new" ? " adds an install script that " : " changes its install script, which now ") + does + ".";
+    return name + (state === "new" ? " adds a script that runs during the install and " : " changes the script that runs during its install. The script now ") + does + ".";
 }
 
 // The build tools whose output classifyInstallFailure reads, each with the

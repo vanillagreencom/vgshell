@@ -25,7 +25,7 @@ import qs.Ui
 //
 // The actions follow the message as its links, each a sentence of its
 // own after it, "The theme sets 0 px. Use theme value" (owner, Slack
-// 1795385366.653319): Use my Hyprland value, which stops VGS from writing
+// 1795385366.653319): Use Hyprland value, which stops VGS from writing
 // the option, after the user's own configured value, and Use theme value,
 // after a user's or Hyprland's value of a value the theme can set. An
 // action's link goes once its edit lands, and the message keeps the keys
@@ -66,7 +66,7 @@ FormRow {
     readonly property bool offersHyprlandValue: messageKind === "config"
     readonly property bool offersThemeValue: themeOffered && source !== "theme" && messageKind !== "overridden"
     readonly property string configWords: "Hyprland config"
-    readonly property string hyprlandWords: "Use my Hyprland value"
+    readonly property string hyprlandWords: "Use Hyprland value"
     readonly property string themeWords: "Use theme value"
     readonly property var actionWords: (offersHyprlandValue ? [hyprlandWords] : []).concat(offersThemeValue ? [themeWords] : [])
 
@@ -76,8 +76,8 @@ FormRow {
 
     function messageText(kind) {
         switch (kind) {
-        case "config": return "Hyprland config sets " + formatValue(hyprlandConfigValue);
-        case "overridden": return "Overridden by your Hyprland config";
+        case "config": return "Your Hyprland config sets " + formatValue(hyprlandConfigValue);
+        case "overridden": return "Your Hyprland config decides this";
         case "user": return "The theme sets " + formatValue(themeValue);
         case "hyprland": return "Set by your Hyprland config";
         case "": return "";

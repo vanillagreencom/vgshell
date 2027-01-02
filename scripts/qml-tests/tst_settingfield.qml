@@ -410,7 +410,7 @@ Item {
                 title: "Tools"
                 Repeater {
                     model: [
-                        { name: "snapper", title: "Snapper", bus: null, state: "present", badge: { text: "Present", tone: "success" }, optional: true, purpose: "Takes a snapshot before each update" },
+                        { name: "snapper", title: "Snapper", bus: null, state: "present", badge: { text: "Installed", tone: "success" }, optional: true, purpose: "Takes a snapshot before each update" },
                         { name: "timeshift", title: "Timeshift", bus: null, state: "missing", badge: { text: "Optional", tone: "info" }, optional: true, purpose: "Takes a snapshot before each update" }
                     ]
                     RequirementRow { required property var modelData; width: toolRows.width; requirement: modelData }
@@ -1206,7 +1206,7 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
         // A plugin's row whose settings hold each control a Settings row
         // draws, in GROUP ("" for none): a slider, a segmented control, a
         // select, a switch, a select with a description and two switches,
-        // the first with its stored key's line under it. A group follows its bar widget's Show on the bar switch, a
+        // the first with its stored key's line under it. A group follows its bar widget's Show in bar switch, a
         // SettingField of its own.
         function controlRow(group) {
             const at = spec => group === "" ? spec : Object.assign({ group: group }, spec);

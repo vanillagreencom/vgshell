@@ -193,8 +193,8 @@ drawn = d["visible"] and d["opacity"] > 0 and d["token"] and d["under"]
 print(("ok" if inside else "outside") if drawn else json.dumps({"layer": l, "point": [x, y], "box": b, "drawn": d}))' "$layer" "$box" "$drawn" "$1" "$2"
 }
 install_words() {
-  words --app-id=org.vgs.tui "--title=VGS · Install requirements" -- "$tui_self" present --presentation full \
-    --record core/requirements-install --run RUN --record-dir "$rt_dir/vgshell/tui" --app-id org.vgs.tui --window-title "VGS · Install requirements" -- "$core_vgshell" pkg run install "$@"
+  words --app-id=org.vgs.tui "--title=VGS · Install programs" -- "$tui_self" present --presentation full \
+    --record core/requirements-install --run RUN --record-dir "$rt_dir/vgshell/tui" --app-id org.vgs.tui --window-title "VGS · Install programs" -- "$core_vgshell" pkg run install "$@"
 }
 # The notice draws one entry per package its step handles, then one per
 # package a later step offers: its name as a chip with each purpose under
@@ -221,7 +221,7 @@ needs_groups='[["vgs-smoke-needs-pkg", 1]]'
 # manager] from the line under its chip, in drawn order; [] when it draws
 # none.
 entry_later() { ipc smoke noticeDrawn | py_reply 'import json,re,sys
-later = [[g[0], m.group(1)] for g in json.load(sys.stdin)["groups"] for m in [re.fullmatch(r"Offered after this step, through (\S+)\.", line) for line in g[1]] if m]
+later = [[g[0], m.group(1)] for g in json.load(sys.stdin)["groups"] for m in [re.fullmatch(r"You can install this next, with (\S+)\.", line) for line in g[1]] if m]
 print(json.dumps(later))'; }
 notice_message_holds() { ipc smoke noticeDrawn | py_reply 'import json,sys; print(str(sys.argv[1] in json.load(sys.stdin)["message"]).lower())' "$1"; }
 rows_hold() { ipc smoke noticeDrawn | py_reply 'import json,sys; print(str(any(sys.argv[1] in r for r in json.load(sys.stdin)["rows"])).lower())' "$1"; }
@@ -590,8 +590,8 @@ old_version_held() { # VERSION
 floor_state() { ipc shell listPlugins | py_reply 'import json,sys; print(json.dumps([r["state"] for p in json.load(sys.stdin)["plugins"] if p["id"]=="acme.floor" for r in p["requirements"] if r["name"]=="vgs-smoke-old"]))'; }
 floor_plugin() { ipc acme.floor invoke "$1" "${2:-}"; }
 update_words() {
-  words --app-id=org.vgs.tui "--title=VGS · Update requirements" -- "$tui_self" present --presentation full \
-    --record core/requirements-update --run RUN --record-dir "$rt_dir/vgshell/tui" --app-id org.vgs.tui --window-title "VGS · Update requirements" -- "$core_vgshell" pkg run update "$@"
+  words --app-id=org.vgs.tui "--title=VGS · Update programs" -- "$tui_self" present --presentation full \
+    --record core/requirements-update --run RUN --record-dir "$rt_dir/vgshell/tui" --app-id org.vgs.tui --window-title "VGS · Update programs" -- "$core_vgshell" pkg run update "$@"
 }
 not_recorded_words() { [[ "$(recorded)" != "$(update_words "$@")" ]] && echo true || echo false; }
 floor_shown='["acme.floor", ["vgs-smoke-old"], ["vgs-smoke-old"]'
@@ -710,7 +710,7 @@ expect "an offer of the outdated command and a missing extra raises the notice" 
 expect_poll "the mixed notice lists both commands" '["acme.floor", ["vgs-smoke-old", "vgs-smoke-extra"], ["vgs-smoke-old", "vgs-smoke-extra"], false]' notice_shown
 expect_poll "the mixed notice offers one step for both" '["Install and update", "Not now"]' drawn actions
 expect "the mixed notice draws both packages" '[["vgs-smoke-old-aur", 1], ["vgs-smoke-extra-git", 1]]' group_shape
-expect "the mixed notice marks one outdated and one optional" '[["Outdated"], ["Optional"]]' group_states
+expect "the mixed notice marks one outdated and one optional" '[["Too old"], ["Optional"]]' group_states
 expect "the mixed notice counts the update, not the optional package" '"Acme Sync needs one update"' drawn title
 expect "the mixed notice's title counts every chip it draws" equal title_counts_chips
 # The mixed notice's two entries are groups of a GroupList with one shown
@@ -789,8 +789,8 @@ else:
     print(json.dumps([p["manager"],p["package"],p["retry"]["state"]]))' "${1:-core/requirements-update}" "$rt_dir/vgshell/tui"; }
 notice_check_origin() { python3 -c 'import json,sys; print(json.loads(open(sys.argv[1]).readline())["run"])' "$notice_check_proof"; }
 retry_words() {
-  words --app-id=org.vgs.tui "--title=VGS · Retry requirements without tests" -- "$tui_self" present --presentation full \
-    --record core/requirements-retry --run RUN --record-dir "$rt_dir/vgshell/tui" --app-id org.vgs.tui --window-title "VGS · Retry requirements without tests" -- "$core_vgshell" pkg retry "$1"
+  words --app-id=org.vgs.tui "--title=VGS · Try again without tests" -- "$tui_self" present --presentation full \
+    --record core/requirements-retry --run RUN --record-dir "$rt_dir/vgshell/tui" --app-id org.vgs.tui --window-title "VGS · Try again without tests" -- "$core_vgshell" pkg retry "$1"
 }
 # The same private exit69 boundary as rows/launcher.sh: an unrelated listed launch
 # caches missing before the retained Retry is pressed. The control shell
@@ -816,9 +816,9 @@ notice_retry_refusal() { # TREE DRAWN LABEL
   expect_poll "$label: the refusal probe ends" false lent tui.probing
   expect "$label: the failed probe keeps missing cached" '"missing"' lent tui.launcher
   expect "$label: the available package result stays retained" '["aur", "vgs-smoke-old-aur", "available"]' notice_package_state
-  expect "$label: the retry action stays available" '["Retry without tests", "Not now"]' drawn actions
+  expect "$label: the retry action stays available" '["Try again without tests", "Not now"]' drawn actions
   expect "$label: the drawn classified cause stays" true notice_message_holds 'vgs-smoke-old-aur failed its package tests. This build was not installed.'
-  expect "$label: the drawn dependency-test trade stays" true notice_message_holds 'including tests for any dependency the helper builds. It does not turn off source checks.'
+  expect "$label: the drawn dependency-test trade stays" true notice_message_holds 'and of other packages that it must build. A package that fails its tests can be broken. The downloaded files are still checked.'
   refusal_line="$(node -e 'process.stdout.write(require(process.argv[1]).load(process.argv[2]).line(process.argv[3]))' "$repo/bin/lib/qml-library.js" "$repo/shell/Commons/Reply.js" 'refused: tui=core/requirements-retry reason=launcher-missing')" || { fail "$label: the refusal display mapping could not be read"; return; }
   expect "$label: the drawing reader detects the retry launch refusal" "$visible" row_drawn "$refusal_line"
   cp -- "$sandbox/notice-launcher.real" "$tree/bin/vgshell-tui.next" && mv -T -- "$tree/bin/vgshell-tui.next" "$tree/bin/vgshell-tui"
@@ -835,14 +835,14 @@ expect_poll "the check-only result settles on its still-owed notice" '["aur", "v
 notice_setup_card acme.floor vgs-smoke-old
 notes_off "failed floor update"
 expect_poll "the returned check-only notice holds the keyboard" true ipc smoke noticeFocused
-expect "the available retry is the notice's single primary action" '["Retry without tests", "Not now"]' drawn actions
+expect "the available retry is the notice's single primary action" '["Try again without tests", "Not now"]' drawn actions
 expect "classified settlement clears the superseded generic failure" null notice_failure
 notice_retry_refusal "$repo" true 'retained retry refusal'
 notice_origin="$(notice_check_origin)" || fail "the check-only origin is unreadable"
 hold_runs
 forget_record
-type_keys -k Return || fail "sending Return for Retry without tests failed"
-expect_poll "Retry without tests passes only its origin run to the core retry" "$(retry_words "$notice_origin")" recorded
+type_keys -k Return || fail "sending Return for Try again without tests failed"
+expect_poll "Try again without tests passes only its origin run to the core retry" "$(retry_words "$notice_origin")" recorded
 expect_poll "the retry hides the notice while its terminal runs" 0 layer_count vgs:notice
 expect "the retry key stays busy until its terminal ends" busy key_idle core/requirements-retry
 type_keys -k Return || fail "sending the duplicate Return while the notice is hidden failed"

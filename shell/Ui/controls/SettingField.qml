@@ -450,7 +450,7 @@ Column {
             id: selection
             width: parent.width
             menu: choicesMenu
-            summary: !root.knownSelection ? "Custom…" : root.selectedTokens.length === 0 ? "None selected"
+            summary: !root.knownSelection ? "Custom…" : root.selectedTokens.length === 0 ? "None"
                 : root.selectedTokens.length > 2 ? root.selectedTokens.length + " selected"
                 : root.selectedTokens.map(token => {
                     const preset = root.spec.presets[root.offerIndex(token)];

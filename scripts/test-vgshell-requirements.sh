@@ -238,10 +238,10 @@ row_requirements_json() {
 row_doctor() {
   req "$1" plain "" "$2" "$rt_empty" -- plugin add --yes "$tmp/src/needs.git"
   REQ_PATH="$tools" req "$1" plain "" "$2" "$rt_empty" -- doctor --json
-  [[ $status == 0 ]] && json_is "$tmp/out" '"acme.needs" not in d["plugins"]' || { why "doctor --json, acme.needs disabled"; return 1; }
+  [[ $status == 0 ]] && json_is "$tmp/out" '"acme.needs" not in d["plugins"] and sorted(d["names"]) == sorted(d["plugins"])' || { why "doctor --json, acme.needs disabled"; return 1; }
   printf '{ "version": 2, "plugins": [ { "id": "acme.needs" } ] }\n' >"$2/vgshell/shell.json"
   REQ_PATH="$tools" req "$1" plain "" "$2" "$rt_empty" -- doctor --json
-  [[ $status == 0 ]] && err_has "availability=unknown package=need-two reason=rpc-unreadable" && json_is "$tmp/out" '[r["state"] for r in d["plugins"]["acme.needs"]] == ["missing"] * 7 and {r["name"]: r["state"] for r in d["core"]}["node"] == "present" and {r["name"]: r["state"] for r in d["core"]}["git"] == "missing" and {r["name"]: r["package"] for r in d["core"]}["python3"] == {"manager": "pacman", "name": "python"}' || { why "doctor --json, acme.needs enabled"; return 1; }
+  [[ $status == 0 ]] && err_has "availability=unknown package=need-two reason=rpc-unreadable" && json_is "$tmp/out" '[r["state"] for r in d["plugins"]["acme.needs"]] == ["missing"] * 7 and {r["name"]: r["state"] for r in d["core"]}["node"] == "present" and {r["name"]: r["state"] for r in d["core"]}["git"] == "missing" and {r["name"]: r["package"] for r in d["core"]}["python3"] == {"manager": "pacman", "name": "python"} and sorted(d["names"]) == sorted(d["plugins"]) and d["names"]["vgs.clock"] == "Clock" and {r["name"]: r["title"] for r in d["plugins"]["vgs.clock"]}["org.freedesktop.NetworkManager"] == "NetworkManager"' || { why "doctor --json, acme.needs enabled"; return 1; }
   REQ_PATH="$tools" req "$1" plain "" "$2" "$rt_empty" -- doctor
   [[ $status == 0 ]] && err_has "availability=unknown package=need-two reason=rpc-unreadable" && out_has "acme.needs missing vgs-need-two (need-two): Second" \
     && out_has "acme.needs missing git (git): Present" && grep -qx "core present node (nodejs): .*" "$tmp/out" \

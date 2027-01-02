@@ -431,8 +431,8 @@ check "nixos without node writes no sudoers rule" no_rule
 # root half, each root's, and drops the credential.
 fresh
 run "install succeeds" 0 "" install
-check "install names the boot cleanup and its line" out_has "  $boot  the boot cleanup: r! /etc/sudoers.d/99-vgs-nopasswd-*"
-check "install names the root half" out_has "  $installed  the part of passwordless sudo that runs as root"
+check "install names the boot cleanup and its line" out_has "  $boot  ends a permission with a time limit when the computer starts: r! /etc/sudoers.d/99-vgs-nopasswd-*"
+check "install names the root half" out_has "  $installed  the part of passwordless sudo that runs as administrator"
 check "install prints its paths last" test "$(tail -n 1 "$tmp/out")" == "ok sudo-grant=installed root-half=$installed boot-cleanup=$boot"
 check "install places the boot cleanup, then the root half, then drops the credential" test "$(sudo_calls)" == "install -m 0644 -o root -g root -T -- $template $boot
 install -m 0755 -o root -g root -T -- $helper $installed
@@ -512,7 +512,7 @@ installed
 start="$("$date_bin" +%s)"
 run_tty "a granted grant succeeds" 0 grant
 check "the duration question starts on the default among the four durations" test "$(cat "$tmp/gum-choose.log")" == "$(printf '%s\n' choose --padding "0 0 0 3" --header "Turn on passwordless sudo for how long?" --selected "15 minutes" "15 minutes" "1 hour" "1 day" Indefinitely)"
-check "the grant asks once, defaulting to no" test "$(cat "$tmp/gum.log")" == "$(printf '%s\n' confirm "${confirm_margins[@]}" --default=false -- "$(confirm_prompt "Enable passwordless sudo for 15 minutes? This is a significant security"$'\n'"risk!")")"
+check "the grant asks once, defaulting to no" test "$(cat "$tmp/gum.log")" == "$(printf '%s\n' confirm "${confirm_margins[@]}" --default=false -- "$(confirm_prompt "Turn on passwordless sudo for 15 minutes? This is a big risk!")")"
 check "the rule is the one grant for the account" grep -qxE -- "vgsuser ALL=\(ALL\) NOTAFTER=[0-9]{14}Z NOPASSWD: ALL" "$rule"
 check "the rule holds one line" test "$(wc -l <"$rule")" == 1
 check "visudo checked the rule that was published" cmp -s -- "$tmp/checked-rule" "$rule"
@@ -697,7 +697,7 @@ fresh
 run_tty "a grant with no root half installs it first" 0 grant
 check "the first grant placed the root half" cmp -s -- "$helper" "$installed"
 check "the first grant placed the boot cleanup" cmp -s -- "$template" "$boot"
-check "the first grant names what it places" out_has "  $installed  the part of passwordless sudo that runs as root"
+check "the first grant names what it places" out_has "  $installed  the part of passwordless sudo that runs as administrator"
 check "the first grant's rule is published" test -e "$rule"
 check "the first grant installs, then reads the listing" test "$(sed -n '3,5p' "$tmp/sudo.log")" == "install -m 0644 -o root -g root -T -- $template $boot
 install -m 0755 -o root -g root -T -- $helper $installed
@@ -1128,9 +1128,9 @@ control() { # NAME NEEDLE REPLACEMENT
   place "$copy"
   installed
 }
-control nixos-write "  printf 'NixOS builds /etc from its configuration, so VGS writes no sudo rule here.\n'
+control nixos-write "  printf 'NixOS builds the system from its configuration, so VGS changes nothing here.\n'
   printf 'WARNING: until %s" "  : >\"\$(rule_path \"\$uid\")\"
-  printf 'NixOS builds /etc from its configuration, so VGS writes no sudo rule here.\n'
+  printf 'NixOS builds the system from its configuration, so VGS changes nothing here.\n'
   printf 'WARNING: until %s"
 run_nixos_dirty "the nixos-write mutant grants" 0 "" grant
 check "the nixos-write mutant changes the tree" tree_changed

@@ -290,7 +290,8 @@ function coreRequirements(file) {
 }
 
 // `vgshell doctor`'s report: the core's rows and every enabled plugin's, in
-// id order, under the configuration SHIPPED and USER make effective.
+// id order, under the configuration SHIPPED and USER make effective. `names`
+// holds each reported plugin's manifest name by id.
 function doctorReport(plugins, shipped, user, core) {
     const effective = configLogic.effectiveConfig(shipped, user);
     const defaultBarId = logic.activeBarId(shipped, "");
@@ -302,8 +303,11 @@ function doctorReport(plugins, shipped, user, core) {
         missing[id] = plugins.get(id).missing;
     }
     const read = systemRead(owners, missing, enabled, true);
-    const report = { core: reportRows(core.requirements, core.missing, read), plugins: {} };
-    for (const id of enabled) report.plugins[id] = reportRows(owners[id].requirements, missing[id], read);
+    const report = { core: reportRows(core.requirements, core.missing, read), plugins: {}, names: {} };
+    for (const id of enabled) {
+        report.plugins[id] = reportRows(owners[id].requirements, missing[id], read);
+        report.names[id] = owners[id].name;
+    }
     return report;
 }
 

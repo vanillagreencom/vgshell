@@ -370,7 +370,7 @@ for item in json.load(sys.stdin):
     print("at" if names[item["currentLink"]:item["currentLink"] + 1] == [words] else "other" if words in names else "none")
     sys.exit(0)
 print("none")' "$1"; }
-# Tab to the message that links Use my Hyprland value, and Right to that
+# Tab to the message that links Use Hyprland value, and Right to that
 # link, following the actual focus rather than a row's place.
 keyboard_source_focus() {
   local words state
@@ -397,7 +397,7 @@ printf '%s\n' 'hl.config({ input = { repeat_rate = 31 } })' >>"$home/.config/hyp
 expect "the Keyboard source config reloads" ok hypr reload config-only
 expect_poll "the mapped row reads the configured repeat rate" 31 keyboard_source_row hyprlandConfigValue
 expect "the mapped row identifies its config warning" '"config"' keyboard_source_row messageKind
-expect "the mapped row offers Use my Hyprland value" true keyboard_source_row offersHyprlandValue
+expect "the mapped row offers Use Hyprland value" true keyboard_source_row offersHyprlandValue
 expect "the mapped row draws its Hyprland config warning" shown keyboard_source_warning
 keyboard_source_focus || { keyboard_restore; return 0; }
 keyboard_editor_keys -k space || { keyboard_restore; return 0; }

@@ -378,7 +378,7 @@ cat >"$probe_theme/theme.json" <<'JSON'
 }
 JSON
 set_appearance "$own_hyprland"
-expect "the shell reloads Use my Hyprland value for borders and radius for the baseline" ok ipc shell reloadConfig
+expect "the shell reloads Use Hyprland value for borders and radius for the baseline" ok ipc shell reloadConfig
 expect_poll "the effective config keeps the user's own borders and radius for the baseline" "$own_hyprland" appearance_members
 expect_poll "with the user's own values the layer writes no border size" no layer_matches '^[[:space:]]*border_size ='
 expect_poll "with the user's own values the layer writes no window rounding" no layer_matches '^[[:space:]]*rounding ='
@@ -405,18 +405,18 @@ expect_poll "the theme border size holds over the user's later line" 4 hypr_opti
 expect_poll "the theme corner radius reaches Hyprland" 8 hypr_option decoration:rounding
 expect "the theme border and radius hold no configuration error" '[]' hypr_reload_errors
 set_appearance "$own_hyprland"
-expect "the shell reloads Use my Hyprland value for borders and radius" ok ipc shell reloadConfig
+expect "the shell reloads Use Hyprland value for borders and radius" ok ipc shell reloadConfig
 expect_poll "the effective config keeps the user's own borders and radius" "$own_hyprland" appearance_members
 # Control run on 2026-09-29: a source_tree copy of the shell whose
 # HyprlandLayer.js forced borders and radius enabled for these values
 # failed the two restore rows below, reading 4 and 8 instead of 1 and 0.
-expect_poll "Use my Hyprland value for the border removes the border size line" no layer_matches '^[[:space:]]*border_size ='
-expect_poll "Use my Hyprland value for the radius removes the window rounding line" no layer_matches '^[[:space:]]*rounding ='
-expect_poll "Use my Hyprland value for the border leaves the user's border size" 7 hypr_option general:border_size
+expect_poll "Use Hyprland value for the border removes the border size line" no layer_matches '^[[:space:]]*border_size ='
+expect_poll "Use Hyprland value for the radius removes the window rounding line" no layer_matches '^[[:space:]]*rounding ='
+expect_poll "Use Hyprland value for the border leaves the user's border size" 7 hypr_option general:border_size
 restore_hypr_lua || fail "hyprland.lua is put back after the user's border size"
 expect "the nested instance reloads without the user's border size" ok hypr reload config-only
 expect_poll "without the user's line the border size is Hyprland's own" 1 hypr_option general:border_size
-expect_poll "Use my Hyprland value for the radius leaves Hyprland's own rounding" 0 hypr_option decoration:rounding
+expect_poll "Use Hyprland value for the radius leaves Hyprland's own rounding" 0 hypr_option decoration:rounding
 expect "the user's own appearance holds no configuration error" '[]' hypr_reload_errors
 set_appearance "$own_motion"
 expect "the shell reloads with window animations on" ok ipc shell reloadConfig

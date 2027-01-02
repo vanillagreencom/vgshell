@@ -63,7 +63,7 @@ Scope {
     }
 
     Component.onCompleted: {
-        registerCoreShortcut("vgs", "package-review-settings", "Open package review settings", () => {
+        registerCoreShortcut("vgs", "package-review-settings", "Open AI review settings", () => {
             const reply = Capabilities.runDetached(["vgshell", "pkg", "review-settings"]);
             if (reply !== "ok") console.warn("package review settings: " + reply);
         });

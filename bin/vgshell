@@ -59,14 +59,14 @@
 # ${XDG_CONFIG_HOME:-~/.config}/vgshell/plugins/<id>. add lands a plugin
 # with a bar widget enabled, its widget in its default bar section, so a
 # running shell builds its code at once, and lands any other plugin
-# disabled; it says which before it asks `vgshell: add <id>? [y/N]`.
+# disabled; it says which before it asks its [y/N] question.
 # Without a url, add asks for one with gum input when stdin is a
 # terminal, the prompt the core floating TUI `core/plugin-add` shows, and
 # otherwise refuses with url=missing and exit 2; an empty answer refuses
 # the same way, a cancelled prompt with cancelled=url and a system without
 # gum with gum=missing. update prints the incoming diff, then asks
-# `vgshell: update <id>? [y/N]` on stderr and fast-forwards only on y or yes;
-# remove asks `vgshell: remove <id>? [y/N]` before it deletes. Any other
+# its [y/N] question on stderr and fast-forwards only on y or yes;
+# remove asks its own before it deletes. Any other
 # answer refuses with declined=<id>. With no terminal on stdin each
 # refuses with no-terminal=<id> instead, unless --yes gives the answer.
 # A refused add installs nothing, a refused update leaves the checkout at
@@ -379,7 +379,7 @@
 # with none running it prints shell=not-running. The shell started after a
 # reset reads reset-backup and offers the restore in its "VGS was reset"
 # notice. On a terminal reset lists what
-# moves and asks `vgshell: reset VGS? [y/N]` on stderr, and any other answer
+# moves and asks its [y/N] question on stderr, and any other answer
 # than y or yes refuses declined=reset with nothing moved; --yes skips both.
 # With no terminal on stdin and no --yes it asks the running shell to show
 # its own question, whose Reset runs `reset --yes`, and prints shell=asked;
@@ -394,7 +394,7 @@
 # configuration, and then puts back the restored theme.json, backgrounds.json
 # and background, so a hand edit and each screen's image stay. It prints
 # `ok restored backup=<folder> aside=<new folder>` and restarts a running
-# shell as reset does. It asks `vgshell: restore <name>? [y/N]` as plugin
+# shell as reset does. It asks its [y/N] question as plugin
 # remove asks, refusing declined=restore or, with no terminal and no --yes,
 # no-terminal=restore. A path outside backups/ is refused
 # backup=<path> reason=outside, and an empty backups/ backup=none.
@@ -1289,10 +1289,10 @@ ask_url() { # KIND
   command -v gum >/dev/null || refuse 1 "gum=missing" "VGS cannot ask for an address because gum is missing. Install gum, then open Add again."
   # shellcheck source=lib/tui.sh
   source "$root/bin/lib/tui.sh" || refuse 1 "library=missing path=$root/bin/lib/tui.sh" "VGS cannot load its terminal prompts. Repair the VGS installation, then try again."
-  url="$(vgs_tui_input --prompt "$1 Git address: " --placeholder "https://")" || status=$?
+  url="$(vgs_tui_input --prompt "Git address of the $1: " --placeholder "https://")" || status=$?
   case "$status" in
     0) ;;
-    130) refuse 1 "cancelled=url" "You cancelled the address prompt. Open Add again when you are ready." ;;
+    130) refuse 1 "cancelled=url" "Canceled. Nothing was added." ;;
     *) refuse 1 "prompt=failed exit=$status" "VGS cannot read the address. Close this task and open Add again." ;;
   esac
   url="${url#"${url%%[![:space:]]*}"}"
@@ -1324,7 +1324,7 @@ plugin_add() { # URL
       *) printf 'vgshell: %s stays off after you install it. Turn it on in the Plugins window when you are ready.\n' "$id" >&2 ;;
     esac
   fi
-  confirm_change add "$id" "VGS leaves the plugin uninstalled. Open Add again when you are ready."
+  confirm_change add "$id" "Add $id? A plugin can do everything on this computer that you can." "VGS leaves the plugin uninstalled. Open Add again when you are ready."
   # Before the move, so the first scan that sees the plugin sees it as it
   # lands.
   landed="$(node "$judge" land "$root/config/shell.json" "$config_home/vgshell/shell.json" "$stage/plugin")" || exit 1
@@ -1363,7 +1363,7 @@ offer_requirements() { # ID
   fi
   # shellcheck source=lib/tui.sh
   source "$root/bin/lib/tui.sh" || refuse 1 "library=missing path=$root/bin/lib/tui.sh" "VGS cannot load its terminal prompts. Repair the VGS installation, then try again."
-  vgs_tui_step 'Install the software that this plugin needs.'
+  vgs_tui_step 'This plugin needs more programs.'
   vgs_tui_commands "${commands[@]}"
   printf 'Install now? [y/N] ' >&2
   read -r answer || answer=""
@@ -1388,19 +1388,19 @@ assume_yes=0
 # moves into place, `update` between the incoming diff and the
 # fast-forward, since new plugin or package code runs as soon as it lands,
 # and `remove` before the plugin directory is deleted.
-# A person answers `vgshell: VERB LABEL? [y/N]` on the terminal, or the caller
-# passes --yes. LABEL names the checkout or plugin, KEPT says what a
-# declined change leaves, and KEY, LABEL when absent, is the value the
-# refusals carry: `reset` and `reset restore` name the verb.
-confirm_change() { # VERB LABEL KEPT [KEY]
-  local answer="" key="${4:-$2}"
+# A person answers `QUESTION [y/N]` on the terminal, or the caller passes
+# --yes. QUESTION is the whole sentence: what happens, what is lost and if it
+# can be undone. KEPT says what a declined change leaves, and KEY is the
+# value the refusals carry, a checkout, a plugin or the verb.
+confirm_change() { # VERB KEY QUESTION KEPT
+  local answer="" key="$2"
   [[ $assume_yes == 1 ]] && return 0
   [[ -t 0 ]] || refuse 1 "no-terminal=$key" "VGS needs your approval before it can $1. Open this action from VGS to answer in a terminal."
-  printf 'vgshell: %s %s? [y/N] ' "$1" "$2" >&2
+  printf '%s [y/N] ' "$3" >&2
   read -r answer || answer=""
   case "$answer" in
     [yY] | [yY][eE][sS]) ;;
-    *) refuse 1 "declined=$key" "$3" ;;
+    *) refuse 1 "declined=$key" "$4" ;;
   esac
 }
 
@@ -1444,7 +1444,7 @@ fast_forward() { # DIR LABEL REVIEW
   case "$3" in
     review)
       git_or_refuse "git=diff path=$dir" -C "$dir" diff --no-ext-diff --no-textconv "$ff_old" "$ff_new"
-      confirm_change update "$label" "VGS keeps the installed version. Open Update again when you are ready."
+      confirm_change update "$label" "Update $label with the changes above?" "VGS keeps the installed version. Open Update again when you are ready."
       if [[ ${4:-} == plugin ]]; then
         prepare_plugin_update "$dir" "$label"
       fi
@@ -1503,7 +1503,7 @@ plugin_update() { # ID
 plugin_remove() { # ID
   local id="$1" dir
   dir="$(installed_dir "$id")" || exit $?
-  confirm_change remove "$id" "VGS keeps the plugin installed. Open Remove again when you are ready."
+  confirm_change remove "$id" "Remove $id? VGS deletes the plugin, with every change that you made in its folder. You cannot undo this. Its settings stay." "VGS keeps the plugin installed. Open Remove again when you are ready."
   rm -rf -- "${dir:?}" || refuse 1 "remove=$dir" "VGS cannot remove the plugin folder. Check access to $dir, then try again."
   echo "ok removed=$id"
   rescan_if_running
@@ -1871,10 +1871,10 @@ offer_theme_apply() { # NAME
   [[ -n $name ]] || return 0
   # shellcheck source=lib/tui.sh
   source "$root/bin/lib/tui.sh" || refuse 1 "library=missing path=$root/bin/lib/tui.sh" "VGS cannot load its terminal prompts. Repair the VGS installation, then try again."
-  vgs_tui_step "Change the desktop appearance to the $name theme."
+  vgs_tui_step "VGS changes the look of your desktop to $name."
   printf -v shown '%q ' vgshell theme apply "$name"
   vgs_tui_commands "${shown% }"
-  vgs_tui_confirm "Apply theme $name now?" --default=false || status=$?
+  vgs_tui_confirm "Use the theme $name now?" --default=false || status=$?
   case "$status" in
     0) ;;
     1 | 130) return 0 ;;
@@ -2275,9 +2275,9 @@ self_repair() {
     refuse 69 "repair=by-hand" "$notice"
   fi
   if [[ $plan == *'"method":"package"'* ]]; then
-    printf 'The package manager reinstalls the version its repository offers. It may be newer than the installed version.\n' >&2
+    printf 'This installs the version that your system offers. It can be newer than yours.\n' >&2
   fi
-  confirm_change restore "$root including edited files" "VGS keeps the current files. Open Repair again when you are ready." repair
+  confirm_change restore repair "Repair VGS? Files of VGS in $root that you changed are replaced. You cannot undo this." "VGS keeps the current files. Open Repair again when you are ready."
   self_lock_hold
   if [[ $plan == *'"method":"curl"'* ]]; then
     running="$(shell_tree)" || exit 1
@@ -2413,7 +2413,7 @@ reset_move_back() { # FOLDER
 # What reset moves, said before its question: each entry, one line each.
 reset_say() {
   local i entry
-  printf 'vgshell: Reset saves these files in a new backup folder inside %s:\n' "$reset_backups" >&2
+  printf 'VGS moves these files into a new backup folder in %s:\n' "$reset_backups" >&2
   for i in "${!reset_classes[@]}"; do
     reset_entries "${reset_classes[i]}" "${reset_dirs[i]}"
     for entry in "${reset_names[@]}"; do printf '  %s/%s\n' "${reset_dirs[i]}" "$entry" >&2; done
@@ -2481,7 +2481,7 @@ restore_step() {
 # Runs STEP, reset's or restore's, under the theme lock: around a running
 # shell's stop and start, after restart's checks, or else alone, followed by
 # shell=not-running. STEP's status is the command's. The shell's Reset and
-# Restore previous settings start this detached, and nothing reports a
+# Bring them back start this detached, and nothing reports a
 # refusal back, while the shell queues `theme follow` at the end of every
 # scan, its first at start; so it waits for another theme command's hold
 # as long as restart waits for the shell to stop, and refuses as KEY
@@ -2516,7 +2516,7 @@ reset_vgs() {
     return 0
   fi
   [[ $assume_yes == 1 ]] || reset_say
-  confirm_change reset VGS "VGS keeps your current settings. Open this action again when you are ready." reset
+  confirm_change reset reset "Reset VGS? It then starts as if it were new. You can bring the files back from the backup." "VGS keeps your current settings. Open this action again when you are ready."
   reset_run reset=vgs reset_step
 }
 
@@ -2544,9 +2544,9 @@ restore_choose() { # PATH
 reset_restore() { # [BACKUP]
   restore_choose "${1:-}"
   if [[ $assume_yes != 1 && -t 0 ]]; then
-    printf 'vgshell: Restore saves your current VGS files in a new backup folder inside %s. It then restores the files from %s.\n' "$reset_backups" "$restore_folder" >&2
+    printf 'VGS first moves your files of today into a new backup folder in %s. Then it brings back the files from %s.\n' "$reset_backups" "$restore_folder" >&2
   fi
-  confirm_change restore "${restore_folder##*/}" "VGS keeps your current settings. Open this action again when you are ready." restore
+  confirm_change restore restore "Bring back this backup?" "VGS keeps your current settings. Open this action again when you are ready."
   reset_run "restore=${restore_folder##*/}" restore_step
 }
 

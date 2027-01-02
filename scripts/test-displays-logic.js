@@ -269,8 +269,8 @@ function verify(logic) {
   const drafted = logic.withOutputDraft([monitorOutput], {}, {}, "DP-2", { mode: { width: 2560, height: 1440, refresh: 60 }, scale: 2.25 });
   same(drafted, { "DP-2": { mode: { width: 2560, height: 1440, refresh: 60 }, position: { x: 10, y: 20 }, scale: 2.25, transform: 0 } }, "a draft carries the display's own position");
   same(logic.dirtyRules(drafted, {}), drafted, "dirty rules are the pending monitor rules");
-  assert.equal(logic.countdownText(12.4), "Keep these display settings? Reverting in 13 s");
-  assert.equal(logic.countdownDetail(12.4), "Reverting in 13 s");
+  assert.equal(logic.countdownText(12.4), "Keep these display settings? Without an answer, the earlier settings come back in 13 s");
+  assert.equal(logic.countdownDetail(12.4), "Without an answer, the earlier settings come back in 13 s");
   const side = Object.assign({}, monitorOutput, { identifier: "DP-3", name: "DP-3", x: 1930, y: 20, scale: 2 });
   const shifted = logic.withOutputDraft([monitorOutput, side], {}, {}, "DP-2", { scale: 1 });
   same(shifted["DP-3"].position, { x: 3850, y: 20 }, "a scale change shifts a neighbour at the right edge by the size delta");
@@ -519,7 +519,7 @@ function verify(logic) {
   same(values.displays.items[1], { id: STUDIO_A, device: KEY_A, label: "Apple Studio Display", backend: "hidraw", state: "ready", percent: 30, outputs: ["DP-2"], assigned: true });
   same(values.assignments, { entries: resolved.assignments, error: null });
   same(values.appleAccess, { tone: "warning", text: "Needs your permission", action: true });
-  same(Object.assign({}, values.ddcAccess, { hint: values.ddcAccess.hint !== "" }), { tone: "warning", text: "DDC access isn't supported on this system", action: false, available: false, hint: true });
+  same(Object.assign({}, values.ddcAccess, { hint: values.ddcAccess.hint !== "" }), { tone: "warning", text: "VGS is not allowed to change the brightness of external displays on this computer", action: false, available: false, hint: true });
   same(values.ddcTool, { tone: "warning", text: "Not installed" });
   same(values.backlightTool, { tone: "ok", text: "Installed" });
   same([logic.toolCommand("ddcTool"), logic.toolCommand("backlightTool"), logic.toolCommand("appleAccess")], ["ddcutil", "brightnessctl", ""],
@@ -582,13 +582,13 @@ function verify(logic) {
   for (const [display, want] of accessKeys) same(logic.accessKey(display), want, "accessKey: " + display.backend + " " + display.state);
   assert.throws(() => logic.accessKey(noAccess("usb")), /backend "usb"/);
   const listTexts = [
-    ["pending", 0, "Reading displays"], ["ready", 0, "No display with brightness control"], ["ready", 2, ""],
+    ["pending", 0, "Checking your displays…"], ["ready", 0, "No display with brightness control"], ["ready", 2, ""],
     ["failed", 0, "Displays could not be read."], ["failed", 2, "Displays could not be read again, so these may be out of date."]
   ];
   for (const [state, count, want] of listTexts) assert.equal(logic.listText(state, count), want, `listText(${state}, ${count})`);
   assert.throws(() => logic.listText("gone", 0), /list state "gone"/);
   const savedTexts = [
-    [null, "These displays or screens are not connected now."],
+    [null, "You matched these displays to their connections yourself. Not all of them have to be connected now."],
     ["refused: assignments=unwritten error=3", "Your choice could not be saved and will be lost when VGS restarts."],
     ["refused: assignments=unparsed", "The saved choices could not be read. Your next choice replaces them."]
   ];

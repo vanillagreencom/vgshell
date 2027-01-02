@@ -145,7 +145,7 @@ Item {
             anchors.centerIn: scroll
             visible: !grid.count
             role: "item"
-            text: "No results"
+            text: "No apps found"
         }
 
         ScrollArea {

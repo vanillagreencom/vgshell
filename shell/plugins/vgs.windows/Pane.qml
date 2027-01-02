@@ -93,7 +93,7 @@ FocusScope {
                 onUseHyprlandValue: root.answer(root.shell.appearance.set("borderWidth", "hyprland"))
                 onUseThemeValue: root.answer(root.shell.appearance.unset("borderWidth"))
                 onOpenHyprlandConfig: root.openHyprlandConfig()
-                info: "Use my Hyprland value also brings back the border colours of " + PageReference.fileReference("your Hyprland config", "hypr/hyprland.lua") + "."
+                info: "Use Hyprland value also brings back the border colours of " + PageReference.fileReference("your Hyprland config", "hypr/hyprland.lua") + "."
                 onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                 SavedSlider {
                     from: root.boundOf("borderWidth", "min")

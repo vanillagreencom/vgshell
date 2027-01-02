@@ -306,12 +306,12 @@ disp_modal_focus() { disp_modal_read PaneLayout | py_reply 'import json,sys; pri
 disp_modal_matches() {
   disp_modal_read "$1" | py_reply 'import json,sys; value=json.load(sys.stdin); print(value.get("loaded") is True and value.get("card") is True and value.get("modal") is True and value.get("centered") is True and value.get("screen")==sys.argv[1])' "$disp_main"
 }
-disp_bottom="$(ipc smoke revealText window vgs.system LinkRow "Link displays")" || { fail "the System page cannot scroll for the modal test"; return 0; }
+disp_bottom="$(ipc smoke revealText window vgs.system LinkRow "Change brightness together")" || { fail "the System page cannot scroll for the modal test"; return 0; }
 [[ $disp_bottom =~ ^[0-9.]+$ ]] || fail "the System page scroll is unavailable: $disp_bottom"
 disp_page_at_bottom() {
-  ipc smoke viewHolding window vgs.system "Link displays" | py_reply 'import json,sys; value=json.load(sys.stdin); print(value["contentY"] > 0 and abs(value["contentY"] - max(0,value["contentHeight"] - value["height"])) < 0.5)'
+  ipc smoke viewHolding window vgs.system "Change brightness together" | py_reply 'import json,sys; value=json.load(sys.stdin); print(value["contentY"] > 0 and abs(value["contentY"] - max(0,value["contentHeight"] - value["height"])) < 0.5)'
 }
-printf '  displays-before-modal=%s\n' "$(ipc smoke viewHolding window vgs.system 'Link displays')"
+printf '  displays-before-modal=%s\n' "$(ipc smoke viewHolding window vgs.system 'Change brightness together')"
 geometry expect_poll "the System page reaches its bottom before the modal test" True disp_page_at_bottom
 disp_scrim_matches() {
   disp_modal_read "$1" | py_reply 'import json,sys; v=json.load(sys.stdin); print(v.get("loaded") is True and v.get("card") is True and v.get("scrim") is True and v.get("inputAll") is True)'
@@ -354,9 +354,9 @@ for disp_layout in PaneLayout PaneNotModal PaneNotCentered PaneVrrOutside PaneNo
     click "$disp_bg_x" "$disp_bg_y" || fail "clicking the trial scrim failed"
     expect "clicking the trial scrim does not activate the sidebar" 0 window_count Plugins
     expect "clicking the trial scrim calls neither Keep nor Revert" 0 ipc smoke popupRead displays-layout-PaneLayout trialActionCalls
-    disp_page_before="$(ipc smoke viewHolding window vgs.system 'Link displays')"
+    disp_page_before="$(ipc smoke viewHolding window vgs.system 'Change brightness together')"
     # Use the blank left gutter. The former bottom-right point landed on
-    # the Link displays switch, not a blank part of the scrolling page.
+    # the Change brightness together switch, not a blank part of the scrolling page.
     disp_wheel_evidence="$(py_dumps "$disp_page_before" "$(surface_box 'window:System Settings')" "$(surface_box vgs:dialog)" "$(disp_modal_read PaneLayout)" "$(ipc smoke descendantGeometry window vgs.displays)" <<'PY'
 import json,sys
 page,window,surface,card,items=[json.loads(a) for a in sys.argv[1:]]
@@ -373,7 +373,7 @@ PY
     read -r disp_wheel_x disp_wheel_y < <(py_reply 'import json,sys; print(*json.load(sys.stdin)["point"])' <<<"$disp_wheel_evidence")
     wheel "$disp_wheel_x" "$disp_wheel_y" -2 || fail "wheeling behind the trial failed"
     sleep 0.2
-    expect "the trial scrim blocks the Settings page wheel" "$disp_page_before" ipc smoke viewHolding window vgs.system 'Link displays'
+    expect "the trial scrim blocks the Settings page wheel" "$disp_page_before" ipc smoke viewHolding window vgs.system 'Change brightness together'
     disp_copy_holding() { ipc smoke popupRead displays-layout-PaneLayout trialState | py_reply 'import json,sys; print(json.load(sys.stdin)["phase"])'; }
     expect "the trial remains holding after background input" holding disp_copy_holding
 
@@ -382,16 +382,16 @@ PY
     expect_poll "control: $disp_layout fails the scrim and full input contract" False disp_scrim_matches "$disp_layout"
     if [[ $disp_layout == PaneMasked ]]; then
       expect "the masked copy hides its disposable body for real-page input" ok ipc smoke popupCall "displays-layout-$disp_layout" hideCopyBody
-      disp_masked_before="$(ipc smoke viewHolding window vgs.system 'Link displays')"
+      disp_masked_before="$(ipc smoke viewHolding window vgs.system 'Change brightness together')"
       hover "$((disp_wheel_x+1))" "$disp_wheel_y" || fail "entering the masked wheel gutter failed"
       hover "$disp_wheel_x" "$disp_wheel_y" || fail "resting on the masked wheel gutter failed"
       geometry expect_poll "control: the masked modal remains mapped before its wheel" True disp_modal_matches "$disp_layout"
       wheel "$disp_wheel_x" "$disp_wheel_y" -2 || fail "the masked modal wheel control failed"
       disp_masked_page_moved() {
-        ipc smoke viewHolding window vgs.system 'Link displays' | py_reply 'import json,sys; before=json.load(open(3)); after=json.load(sys.stdin); print(abs(before["contentY"]-after["contentY"])>=1)' 3<<<"$disp_masked_before"
+        ipc smoke viewHolding window vgs.system 'Change brightness together' | py_reply 'import json,sys; before=json.load(open(3)); after=json.load(sys.stdin); print(abs(before["contentY"]-after["contentY"])>=1)' 3<<<"$disp_masked_before"
       }
       expect_poll "control: a card-only input region lets the same wheel move the page" True disp_masked_page_moved
-      ipc smoke revealText window vgs.system LinkRow 'Link displays' >/dev/null
+      ipc smoke revealText window vgs.system LinkRow 'Change brightness together' >/dev/null
       geometry expect_poll "control: the masked modal retains its real card after scrolling" True disp_modal_matches "$disp_layout"
       printf '  modal-evidence expected-screen=%s copy=%s before-sidebar-action=' "$disp_main" "$disp_layout"
       disp_modal_read "$disp_layout"
@@ -471,7 +471,7 @@ expect_poll "reopening Settings restores one dialog hold" 1 disp_read trialDialo
 expect "the reopened pane reverts the real trial" "" ipc smoke invokeInstance window vgs.displays revertTrial ''
 expect_poll "reverting clears the dialog hold" 0 disp_read trialDialogs
 resume_run_base "displays real trial"
-ipc smoke setViewY window vgs.system "Link displays" 0 >/dev/null || fail "restoring the System page scroll failed"
+ipc smoke setViewY window vgs.system "Change brightness together" 0 >/dev/null || fail "restoring the System page scroll failed"
 expect "the System window restores Displays after the modal test" ok ipc shell summon window vgs.system '{"pane":"vgs.displays"}'
 expect_poll "the arrangement regains keyboard focus after the modal test" '["Arrangement", "Display arrangement"]' disp_focus
 expect "one display hides Primary display" false ipc smoke readMatchingDescendant window vgs.displays FormRow label "Primary display" visible
@@ -500,7 +500,7 @@ expect_poll "the service shows the XDR at 30 %" '["hidraw0", "ready", 30, [], fa
 type_keys -k Up || fail "typing Up on the XDR's slider again failed"
 expect_poll "Up after the outside change raises the XDR to 31" '["hidraw0", "ready", 31, [], false]' disp_item hidraw0
 type_keys -k Tab || fail "typing Tab in the pane failed"
-expect_poll "Tab reaches the XDR's Screen choice" '["Select", "Screen for Apple Pro Display XDR"]' disp_focus
+expect_poll "Tab reaches the XDR's Screen choice" '["Select", "Display for Apple Pro Display XDR"]' disp_focus
 type_keys -k Down || fail "typing Down on the Screen choice failed"
 expect_poll "Down on the Screen choice puts the XDR on the main output" "[\"hidraw0\", \"ready\", 31, [\"$disp_main\"], true]" disp_item hidraw0
 expect_poll "the main bar's widget shows for the XDR" true disp_widget "$disp_main" visible

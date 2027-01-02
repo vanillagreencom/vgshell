@@ -248,7 +248,7 @@ case "$1 $2" in
     if [ "$1" = theme ] && [ -x "$FIX/theme-update" ]; then exec "$FIX/theme-update" "$@"; fi
     for id; do :; done
     [ ! -e "$FIX/busy-$id" ] || { printf "vgshell: refused: theme=%s reason=busy\nanother theme command holds the theme lock\n" "$id" >&2; exit 75; }
-    [ ! -e "$FIX/decline-$id" ] || { printf "vgshell: update %s? [y/N] vgshell: refused: declined=%s\nthe checkout stays at its commit\n" "$id" "$id" >&2; exit 1; }
+    [ ! -e "$FIX/decline-$id" ] || { printf "Update %s with the changes above? [y/N] vgshell: refused: declined=%s\nthe checkout stays at its commit\n" "$id" "$id" >&2; exit 1; }
     [ ! -e "$FIX/offline-$id" ] || { printf "vgshell: refused: fetch=%s\nfatal: unable to access https://example.org/acme.git/: Could not resolve host: example.org\n" "$id" >&2; exit 1; } ;;
   "pkg check")
     case "$5" in *-file) [ ! -e "$FIX/unused-file-source" ] || { echo "[]"; exit 0; } ;; esac
@@ -1713,7 +1713,7 @@ case "$1" in
         # The package owner's retry question follows paru's summary; Stop
         # prints its key (bin/lib/pkg-retry.js afterFailure).
         cat "$FIX/build-recording"
-        printf 'Package tests failed\nThe tests in vgs-fixture-check-only failed. This build was not installed.\nRetry vgs-fixture-check-only without tests?\nvgshell: build-failure=check-only answer=stop package=vgs-fixture-check-only\n' ;;
+        printf 'Package tests failed\nThe tests in vgs-fixture-check-only failed. This build was not installed.\nTry vgs-fixture-check-only again without tests?\nvgshell: build-failure=check-only answer=stop package=vgs-fixture-check-only\n' ;;
       recorded-2.2-cargo)
         # cargo test's own error line inside the failed check()'s output.
         awk '/==> ERROR:/ { print "error: test failed, to rerun pass `--lib`\r" } { print }' "$FIX/build-recording" ;;

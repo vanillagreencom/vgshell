@@ -168,7 +168,7 @@ Scope {
             : "transition";
         if (operation === "phase") return phase;
         if (operation === "read") {
-            const slot = root.descendants(item).find(child => child.label === "Unbind" && child.button !== undefined);
+            const slot = root.descendants(item).find(child => child.label === "Remove shortcut" && child.button !== undefined);
             return root.json({ phase: phase, drawn: bar.drawn, shown: bar.shown, barHeight: bar.height,
                 footerHeight: frame.footerHeight, footerGap: frame.footerGap,
                 viewport: root.windowBox(frame.scrollArea), contentY: frame.scrollArea.contentY,

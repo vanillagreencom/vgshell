@@ -1,6 +1,6 @@
 # Packages
 
-Choose how VGS checks for updates and offers an AI review before a package installs or updates. Open General > Packages in System Settings, or Package review settings in the launcher. Packages and System Settings stay on.
+Choose how VGS checks for updates and offers an AI review before a package installs or updates. Open General > Packages in System Settings, or AI review of packages in the launcher. Packages and System Settings stay on.
 
 ![The Packages page in System Settings](../../../docs/images/plugins/vgs.packages-pane.webp)
 

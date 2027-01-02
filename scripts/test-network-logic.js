@@ -710,7 +710,7 @@ function suite(logic) {
     ];
     assert.deepEqual(Array.from(logic.ordered(rows), row => row.key), ["active", "saved", "a", "z"]);
     assert.equal(rows[0].key, "z");
-    for (const [security, label] of Object.entries({ Wpa3SuiteB192: "WPA3 Enterprise", Sae: "WPA3", Wpa2Eap: "WPA2 Enterprise", Wpa2Psk: "WPA2", WpaEap: "WPA Enterprise", WpaPsk: "WPA", StaticWep: "WEP", DynamicWep: "WEP Enterprise", Leap: "LEAP", Owe: "Enhanced open", Open: "Open", Unknown: "Unknown security" })) assert.equal(logic.securityLabel(security), label);
+    for (const [security, label] of Object.entries({ Wpa3SuiteB192: "WPA3 Enterprise", Sae: "WPA3", Wpa2Eap: "WPA2 Enterprise", Wpa2Psk: "WPA2", WpaEap: "WPA Enterprise", WpaPsk: "WPA", StaticWep: "WEP", DynamicWep: "WEP Enterprise", Leap: "LEAP", Owe: "Open, but encrypted", Open: "Open", Unknown: "Unknown security" })) assert.equal(logic.securityLabel(security), label);
     for (const [reason, security, known, want] of [
         ["NoSecrets", "Wpa2Psk", false, true], ["NoSecrets", "Wpa2Psk", true, true],
         ["WifiAuthTimeout", "Sae", true, true], ["WifiClientFailed", "WpaPsk", true, true],

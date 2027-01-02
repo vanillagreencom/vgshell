@@ -98,7 +98,7 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Clipboard](shell/plugins/vgs.clipboard/README.md) | Find and paste anything you copied earlier. Your history is saved on disk, and Shift+Delete in the Clipboard list clears it, except for pinned entries. |
 | [Clock](shell/plugins/vgs.clock/README.md) | Shows the date and time on the bar. Click to open the calendar. |
 | [Dev Tools](shell/plugins/vgs.devtools/README.md) | Install and update developer tools. |
-| [Displays](shell/plugins/vgs.displays/README.md) | Set each display's mode, scale, orientation and brightness. |
+| [Displays](shell/plugins/vgs.displays/README.md) | Change the resolution, scale, orientation and brightness of your displays. |
 | [Dock](shell/plugins/vgs.dock/README.md) | Open and switch apps from a row of icons at the edge of the screen. |
 | [Fonts](shell/plugins/vgs.fonts/README.md) | Change the font of VGS and of your terminal. |
 | [VGS Components](shell/plugins/vgs.gallery/README.md) | Preview VGS controls in the current theme. |
@@ -113,7 +113,7 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Lock](shell/plugins/vgs.lock/README.md) | Lock your screen. |
 | [Motion](shell/plugins/vgs.motion/README.md) | Change how things move on the screen, and how fast. |
 | [Mouse](shell/plugins/vgs.mouse/README.md) | Change how your mouse and touchpad work. |
-| [Network](shell/plugins/vgs.network/README.md) | Join Wi-Fi and see your network connections. |
+| [Network](shell/plugins/vgs.network/README.md) | Connect to Wi-Fi, share it, and see your network. |
 | [Notifications](shell/plugins/vgs.notifications/README.md) | Read and silence your notifications. |
 | [Packages](shell/plugins/vgs.packages/README.md) | Choose how packages are updated and when an AI checks them first. |
 | [Password prompts](shell/plugins/vgs.polkit/README.md) | Enter your password when an app needs administrator access. |

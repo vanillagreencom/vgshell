@@ -50,7 +50,7 @@ FocusScope {
             hidden: target === null ? "yes" : "no", method: enterprise ? (method.currentIndex === 0 ? "peap" : "ttls") : "psk",
             identity: identity.text, domain: domain.text },
             helper => { helper.write(secret); helper.stdinEnabled = false; }, root.finish);
-        if (reply !== "ok") { pending = false; result = { kind: reply === "busy" ? "busy" : "unavailable" }; notice = reply === "busy" ? "A network change is still in progress." : "The network action is unavailable."; }
+        if (reply !== "ok") { pending = false; result = { kind: reply === "busy" ? "busy" : "unavailable" }; notice = reply === "busy" ? "Wait until the current network change is finished." : "The network action is unavailable."; }
     }
     Pane {
         id: content
@@ -105,7 +105,7 @@ FocusScope {
             width: parent.width
             visible: root.enterprise
             label: "Server domain"
-            hint: "Use the authentication server domain supplied by your network administrator."
+            hint: "Ask the person who runs this network for it."
             TextField { id: domain; objectName: "network-join-domain"; enabled: !root.pending; placeholderText: "auth.example.com" }
         }
         Field {

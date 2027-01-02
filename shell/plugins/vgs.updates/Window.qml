@@ -134,7 +134,7 @@ FocusScope {
                     y: Math.round((layout.titleRowHeight - height) / 2)
                     size: "sm"
                     iconName: "settings"
-                    label: "Package review settings"
+                    label: "AI review of packages"
                     onClicked: root.answered(shell.run.detached(["vgshell", "pkg", "review-settings"]))
                 }
             }

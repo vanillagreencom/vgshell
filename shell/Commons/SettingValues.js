@@ -20,7 +20,7 @@ var PROBLEM_TEXT = {
 // The row labels a plugin's Settings page draws itself, beside its schema
 // rows: the one source the page and the manifest judge read, so no field
 // of a manifest takes one (PluginLogic.pageRowsError).
-var PAGE_LABELS = { enabled: "Enabled", showInBar: "Show in bar", showOnBar: "Show on the bar", moreSettings: "More settings" };
+var PAGE_LABELS = { enabled: "Enabled", showInBar: "Show in bar", showOnBar: "Show in bar", moreSettings: "More settings" };
 
 var CONTROL_OR_SEPARATOR = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 var DATETIME_FIELD = /[dMyhHmszaAt]/;
@@ -125,7 +125,7 @@ var IDLE_STAGE_TEXT = {
         label: "Lock after",
         owner: "locks the screen",
         immediately: "Locks when the screensaver starts",
-        snapshot: "Immediately copies the screensaver's current start time.\nChanging the screensaver time later does not change the lock time.\nChoose Immediately again to copy the new time."
+        snapshot: "The screen locks when the screensaver starts.\nIf you change the time of the screensaver later, the lock keeps the old time until you set it here again."
     },
     displayOff: { label: "Turn displays off after", owner: "turns the displays off" },
     sleep: { label: "Sleep after", owner: "puts the computer to sleep" }

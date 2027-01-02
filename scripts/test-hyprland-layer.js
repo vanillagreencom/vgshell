@@ -2450,9 +2450,9 @@ function verifyAppearanceLayer(layer) {
     const ownRadius = render({ windowRadius: "hyprland" });
     same([block(ownRadius).some(line => /rounding/.test(line)), ownRadius.text.split("\n").includes(UNWRITTEN.radius), ownRadius.appearance.map(row => row.path), recorder(ownRadius)],
         [false, true, ["general.border_size"], "    for _, path in ipairs({ \"general.border_size\" }) do options.start[path] = hl.get_config(path) end"],
-        "Use my Hyprland value for the radius writes no radius, names the member and records no radius");
+        "Use Hyprland value for the radius writes no radius, names the member and records no radius");
     const ownBorders = render({ borderWidth: "hyprland" });
-    same([block(ownBorders).some(line => /border_size|active_border|shadow/.test(line)), ownBorders.text.split("\n").includes(UNWRITTEN.borders)], [false, true], "Use my Hyprland value for the border writes no border, colour or shadow");
+    same([block(ownBorders).some(line => /border_size|active_border|shadow/.test(line)), ownBorders.text.split("\n").includes(UNWRITTEN.borders)], [false, true], "Use Hyprland value for the border writes no border, colour or shadow");
     const moving = block(render({ windowAnimations: true }));
     same(moving.filter(line => /animations = |leaf = "windows"/.test(line)), ["hl.config({ animations = { enabled = true } })", "hl.animation({ leaf = \"windows\", enabled = true, speed = 3.79, bezier = \"vgsEaseOutQuint\" })"], "window animations move with the theme's preset and scale");
     const snappy = block(render({ windowAnimations: true, motionStyle: "snappy", motionSpeed: 2 }));

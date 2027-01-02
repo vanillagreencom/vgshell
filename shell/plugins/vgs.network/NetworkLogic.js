@@ -159,7 +159,7 @@ function securityLabel(security) {
         Wpa3SuiteB192: "WPA3 Enterprise", Sae: "WPA3", Wpa2Eap: "WPA2 Enterprise",
         Wpa2Psk: "WPA2", WpaEap: "WPA Enterprise", WpaPsk: "WPA",
         StaticWep: "WEP", DynamicWep: "WEP Enterprise", Leap: "LEAP",
-        Owe: "Enhanced open", Open: "Open", Unknown: "Unknown security"
+        Owe: "Open, but encrypted", Open: "Open", Unknown: "Unknown security"
     };
     return Object.prototype.hasOwnProperty.call(labels, security) ? labels[security] : labels.Unknown;
 }
@@ -426,10 +426,10 @@ function stateText(value) {
     const words = {
         absent: "NetworkManager is not installed on this computer.",
         stopped: "NetworkManager is not running on this computer.",
-        unmanaged: "NetworkManager does not manage this device.",
-        denied: "NetworkManager denied access to network changes.",
+        unmanaged: "VGS does not control this connection.",
+        denied: "You are not allowed to change networks on this computer.",
         limited: "Connected with limited internet access.",
-        portal: "Connected. This network needs a browser sign-in.",
+        portal: "Connected. Sign in to this network to use the internet.",
         connected: "Connected", "radio-off": "Wi-Fi is off.",
         offline: "Not connected", unavailable: "NetworkManager did not answer."
     };
@@ -445,7 +445,7 @@ function ethernetState(managed, connected, link) {
 }
 
 function ethernetText(state) {
-    const words = { connected: "Connected", disconnected: "Not connected", "no-cable": "Cable not connected", unmanaged: "Not managed by NetworkManager" };
+    const words = { connected: "Connected", disconnected: "Not connected", "no-cable": "Cable not connected", unmanaged: "VGS does not control this connection" };
     return Object.prototype.hasOwnProperty.call(words, state) ? words[state] : words.disconnected;
 }
 

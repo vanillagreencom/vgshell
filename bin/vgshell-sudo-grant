@@ -709,7 +709,7 @@ nixos_status() {
 
 # The security.sudo.extraRules snippet that grants account COMMAND.
 nixos_snippet() { # COMMAND
-  printf 'Add this rule to your system configuration, then run nixos-rebuild switch:\n'
+  printf 'Add this to your system configuration, then run nixos-rebuild switch:\n'
   printf 'security.sudo.extraRules = [\n'
   printf '  {\n'
   printf '    users = [ "%s" ];\n' "$account"
@@ -724,38 +724,38 @@ nixos_grant() { # [DURATION]
   resolve_account "$uid"
   if [[ $duration == indefinite ]]; then
     printf 'ok sudo-grant=skipped=nixos-config until=indefinite\n'
-    printf 'NixOS builds /etc from its configuration, so VGS writes no sudo rule here.\n'
-    printf 'WARNING: until you remove the rule, ANY process running as %s can run ANY command as root WITHOUT a password.\n' "$account"
-    printf 'Anything with access to your account gets full root for that time.\n'
+    printf 'NixOS builds the system from its configuration, so VGS changes nothing here.\n'
+    printf 'WARNING: until you remove it, EVERY program that you run can change the WHOLE computer WITHOUT your password.\n'
+    printf 'So can anybody who gets into your account.\n'
     nixos_snippet "NOPASSWD: ALL"
-    printf 'The rule stays in the configuration, across restarts, until you remove it.\n'
-    printf 'Remove it and run nixos-rebuild switch to end it.\n'
+    printf 'It stays, also after a restart, until you remove it from the configuration.\n'
+    printf 'To end it, remove it and run nixos-rebuild switch.\n'
     return
   fi
   deadline_for_minutes "$((10#$duration))"
   printf 'ok sudo-grant=skipped=nixos-config minutes=%s until=%s\n' "$((10#$duration))" "$(iso "$deadline")"
-  printf 'NixOS builds /etc from its configuration, so VGS writes no sudo rule here.\n'
-  printf 'WARNING: until %s, ANY process running as %s can run ANY command as root WITHOUT a password.\n' "$(iso "$deadline")" "$account"
-  printf 'Anything with access to your account gets full root for that time.\n'
+  printf 'NixOS builds the system from its configuration, so VGS changes nothing here.\n'
+  printf 'WARNING: until %s, EVERY program that you run can change the WHOLE computer WITHOUT your password.\n' "$(iso "$deadline")"
+  printf 'So can anybody who gets into your account.\n'
   nixos_snippet "NOTAFTER=$deadline NOPASSWD: ALL"
-  printf 'sudo refuses the rule after %s.\n' "$(iso "$deadline")"
-  printf 'The rule stays in the configuration until you remove it.\n'
-  printf 'Remove it and run nixos-rebuild switch to end it early or once it expired.\n'
+  printf 'It stops working after %s.\n' "$(iso "$deadline")"
+  printf 'It stays in the configuration until you remove it.\n'
+  printf 'To end it, remove it and run nixos-rebuild switch.\n'
 }
 
 nixos_revoke() {
   printf 'ok sudo-grant=skipped=nixos-config\n'
-  printf 'VGS wrote no rule on NixOS. Remove the rule from security.sudo.extraRules and run nixos-rebuild switch.\n'
+  printf 'On NixOS this comes from your configuration, so VGS changed nothing. Remove it from security.sudo.extraRules, then run nixos-rebuild switch.\n'
 }
 
 nixos_install() {
   printf 'ok sudo-grant=skipped=nixos-config\n'
-  printf 'Nothing is installed because NixOS sudo rules come from its configuration. Run vgshell sudo grant to print the rule.\n'
+  printf 'On NixOS this comes from your configuration, so nothing was installed. Run vgshell sudo grant to see what to add.\n'
 }
 
 nixos_uninstall() {
   printf 'ok sudo-grant=skipped=nixos-config\n'
-  printf 'Nothing is removed because NixOS sudo rules come from its configuration. Run vgshell sudo grant to print the rule.\n'
+  printf 'On NixOS this comes from your configuration, so nothing was removed. Run vgshell sudo grant to see what to remove.\n'
 }
 
 # Drops any cached sudo credential now and again when this command ends.
@@ -914,7 +914,7 @@ choose_duration() { # DURATION
   answer="$(vgs_tui_choose --header "Turn on passwordless sudo for how long?" --selected "$(duration_label "$1")" "${labels[@]}")" || status=$?
   case "$status" in
     0) ;;
-    1) refuse 1 "declined=grant" "No change made." ;;
+    1) refuse 1 "declined=grant" "Nothing was changed." ;;
     *) exit "$status" ;;
   esac
   for i in "${!labels[@]}"; do
@@ -933,7 +933,7 @@ confirm_grant() { # QUESTION
   VGS_TUI_UNATTENDED='' vgs_tui_confirm "$1" --default=false || answer=$?
   case "$answer" in
     0) ;;
-    1) refuse 1 "declined=grant" "No change made." ;;
+    1) refuse 1 "declined=grant" "Nothing was changed." ;;
     *) exit "$answer" ;;
   esac
 }
@@ -950,21 +950,20 @@ boot_template() {
 # boot_template, and then the root half through sudo, which asks for the
 # password.
 place_root_half() {
-  printf 'Passwordless sudo places, as root:\n'
-  printf '  %s  the boot cleanup: %s\n' "$boot_file" "$boot_rule"
-  printf '  %s  the part of passwordless sudo that runs as root\n' "$installed"
-  printf 'sudo asks for your password.\n'
+  printf 'Passwordless sudo adds these files, as administrator:\n'
+  printf '  %s  ends a permission with a time limit when the computer starts: %s\n' "$boot_file" "$boot_rule"
+  printf '  %s  the part of passwordless sudo that runs as administrator\n' "$installed"
+  printf 'You have to enter your password.\n'
   sudo install -m 0644 -o root -g root -T -- "$template" "$boot_file" </dev/null || refuse 1 "install=boot-cleanup path=$boot_file"
   sudo install -m 0755 -o root -g root -T -- "$self" "$installed" </dev/null || refuse 1 "install=root-half path=$installed"
 }
 
 user_grant() { # [DURATION]
-  local duration="${1:-$default_duration}" user half=absent label template malformed_path
+  local duration="${1:-$default_duration}" half=absent label template malformed_path
   [[ $duration == indefinite ]] || duration="$((10#$duration))"
   needs_no_update
   # shellcheck source=lib/tui.sh
   source "$lib_dir/tui.sh" || refuse 1 "library=missing path=$lib_dir/tui.sh"
-  user="$(id -un)" || refuse 1 "user=unknown"
   cold_sudo
   if [[ -e $installed || -L $installed ]]; then half="$(root_half_state)"; fi
   boot_template
@@ -977,31 +976,31 @@ user_grant() { # [DURATION]
   listed_grant
   # A rule in the grant's name that VGS cannot read goes as a grant does.
   if [[ $state == active || $state == malformed ]]; then
-    vgs_tui_step "Revoking passwordless sudo"
+    vgs_tui_step "Turning off passwordless sudo"
     root_half __disable "$uid"
     [[ $reply_status == 0 && $reply == revoked ]] || refuse 1 "revoke=failed exit=$reply_status reply=$(printf '%q' "$reply")"
     printf 'ok sudo-grant=revoked\n'
-    printf 'Sudo asks for your password again.\n'
+    printf 'Administrator commands ask for your password again.\n'
     return
   fi
   choose_duration "$duration"
   if [[ $duration == indefinite ]]; then
-    vgs_tui_warn "WARNING: until you turn it off, ANY process running as $user can run"
-    vgs_tui_warn "ANY command as root WITHOUT a password. Anything with access to your"
-    vgs_tui_warn "account gets full root for that time."
+    vgs_tui_warn "WARNING: until you turn it off, EVERY program that you run can change"
+    vgs_tui_warn "the WHOLE computer WITHOUT your password, and so can anybody"
+    vgs_tui_warn "who gets into your account."
     vgs_tui_warn ""
     vgs_tui_warn "It stays on after a restart. Click the lock in the bar to turn it off."
-    confirm_grant "Enable passwordless sudo until you turn it off? This is a significant security risk!"
+    confirm_grant "Turn on passwordless sudo until you turn it off? This is a big risk!"
     confirm_grant "Passwordless sudo stays on after a restart, until you turn it off. Turn it on anyway?"
   else
     label="$(duration_label "$duration")"
-    vgs_tui_warn "WARNING: for $label, ANY process running as $user can run"
-    vgs_tui_warn "ANY command as root WITHOUT a password. Anything with access to your"
-    vgs_tui_warn "account gets full root for that time."
+    vgs_tui_warn "WARNING: for $label, EVERY program that you run can change"
+    vgs_tui_warn "the WHOLE computer WITHOUT your password, and so can anybody"
+    vgs_tui_warn "who gets into your account."
     vgs_tui_warn ""
-    vgs_tui_warn "The grant ends by itself after $label, and at the next boot if the"
-    vgs_tui_warn "machine restarts first. Click the lock in the bar to end it early."
-    confirm_grant "Enable passwordless sudo for $label? This is a significant security risk!"
+    vgs_tui_warn "It ends by itself after $label, or when the computer restarts."
+    vgs_tui_warn "Click the lock in the bar to end it early."
+    confirm_grant "Turn on passwordless sudo for $label? This is a big risk!"
   fi
   root_half __enable "$uid" "$duration"
   enabled_reply "$duration"
@@ -1070,13 +1069,13 @@ auto_change() { # ACTION EXPECTED
 
 user_auto_on() {
   local state
-  vgs_tui_warn "Any program running as you outside confinement can start a full Arch system update without a password."
-  vgs_tui_warn "This access stays on after a restart until you turn it off."
-  vgs_tui_warn "Only VGS checks the schedule, power, locks and sleep protection."
-  vgs_tui_warn "Trust the administrator, repositories, packages and their scripts."
-  vgs_tui_text "This access covers system packages only. AUR packages and VGS install only when you press Install or Update all."
-  vgs_tui_text "Turning it on starts no upgrade. Sudo may ask for your password."
-  confirm_grant "Allow passwordless system updates until you turn them off?"
+  vgs_tui_warn "Any program you run can start a full system update at any time without your password."
+  vgs_tui_warn "This stays after a restart, until you turn it off."
+  vgs_tui_warn "VGS updates only at the time that you chose and not on battery. Another program does not have to keep to that."
+  vgs_tui_warn "Updates run scripts as administrator. Allow this only if you trust the places that your packages come from."
+  vgs_tui_text "This is only for system packages. AUR packages and VGS itself wait until you install them."
+  vgs_tui_text "Nothing is updated now. You may have to enter your password."
+  confirm_grant "Allow system updates without your password until you turn this off?"
   unchanged=0
   if ! vgs_tui_split "$auto_log" vgs-sudo-grant auto_change __auto-on auto-access=published; then
     # The root half already explained a refusal. A failed sudo call may
@@ -1102,7 +1101,7 @@ begin_auto_log() {
 }
 
 user_auto_off() {
-  vgs_tui_text "Remove your Auto update grant. Sudo may ask for your password."
+  vgs_tui_text "This takes back the permission for system updates. You may have to enter your password."
   auto_change __auto-off auto-access=inactive
   printf 'auto-access=inactive\n'
 }
@@ -1119,7 +1118,7 @@ user_uninstall() {
     trusted_path "$target" && [[ -x $target ]] && cmp -s -- "$self" "$target" ||
       refuse 1 "uninstall=helper path=$target"
   fi
-  confirm_grant "Remove all accounts’ VGS sudo grants, including Auto update, and the installed helper?"
+  confirm_grant "Turn off passwordless sudo and the daily system updates for every user of this computer? This also removes the helper program that VGS installed for them. Each user can set them up again."
   vgs_tui_commands "sudo -k -- $target __uninstall $uid"
   reply="$(sudo -k -- "$target" __uninstall "$uid" </dev/null)" ||
     refuse 1 "uninstall=failed path=$target"

@@ -463,58 +463,58 @@ declare -A logind_property=([power-key]=HandlePowerKey [lid-switch]=HandleLidSwi
 declare -A logind_default=([power-key]=poweroff [lid-switch]=suspend)
 action_value=
 declare -A step_description=(
-  [apply:power-key]='Apply the saved power button choice through the login service. Reload its configuration without restarting the service.'
-  [undo:power-key]='Remove the power button choice VGS installed and reload the login service. The remaining system configuration takes effect.'
-  [apply:lid-switch]='Apply the saved lid choice through the login service. Docking and inhibitors can still change how the lid acts.'
-  [undo:lid-switch]='Remove the lid choice VGS installed and reload the login service. The remaining system configuration takes effect.'
-  [apply:apple-displays]='Give this desktop access to Apple display controls. This lets VGS change their brightness.'
-  [undo:apple-displays]='Remove the Apple display access rule that VGS added. This removes the brightness access from that rule.'
-  [apply:disk-sleep]='Allow hard disks to sleep after 30 minutes without disk activity. This installs a disk rule and applies it to connected hard disks.'
-  [undo:disk-sleep]='Remove the disk sleep rule that VGS installed. This leaves the timer already set on each disk unchanged.'
-  [apply:wake-sources]='Allow keyboards, mice and the power button to wake the computer. Connecting a device to any USB port can also wake it.'
-  [undo:wake-sources]='Remove the wake rule that VGS added. USB devices return to the remaining system wake rules.'
-  [apply:i2c-dev]='Enable brightness controls for external displays. This lets VGS change their brightness.'
-  [undo:i2c-dev]='Remove the display control access that VGS enabled during this start of the computer. This removes that access to external display controls.'
-  [apply:service-bluetooth]='Start Bluetooth and enable it when the computer starts. This lets VGS connect your Bluetooth devices.'
-  [undo:service-bluetooth]='Undo the Bluetooth service changes that VGS made. This restores when the service starts.'
-  [apply:service-avahi]='Start Avahi now and at startup so VGS can find TVs on this network.'
-  [undo:service-avahi]='Restore the Avahi service settings that VGS changed.'
-  [apply:service-tailscaled]='Start Tailscale and enable it when the computer starts. This lets VGS connect this computer to your private network.'
-  [undo:service-tailscaled]='Undo the Tailscale service changes that VGS made. This restores when the service starts.'
-  [apply:service-cups]='Start the print service and enable it when the computer starts. This lets VGS manage your printers and print jobs.'
-  [undo:service-cups]='Undo the print service changes that VGS made. This restores when the service starts.'
-  [apply:service-sshd]='Start the SSH server and enable it when the computer starts. This lets other computers sign in to this one over SSH.'
-  [apply:service-ollama]='Run Ollama and start it when the computer starts. This lets Jarvis use an AI model on this computer.'
-  [undo:service-ollama]='Undo the Ollama service changes that VGS made. This restores when the service starts.'
-  [undo:service-sshd]='Undo the SSH server changes that VGS made. This restores when the service starts.'
-  [apply:tailscale-operator]='Tailscale lets only the administrator change it. This lets VGS connect and disconnect for you without a password.'
-  [undo:tailscale-operator]='Restore the Tailscale access setting that VGS changed. Your account will need its previous permission to connect and disconnect.'
-  [apply:tailscale-account-add]='Add a Tailscale account and let your login control it. If sign-in fails or you cancel here, VGS restores the previous account and connection setting.'
+  [apply:power-key]='The power button then does what you chose in Power.'
+  [undo:power-key]='The power button then does what it did before VGS.'
+  [apply:lid-switch]='Closing the lid then does what you chose in Power. With another display connected, or while an app blocks it, closing the lid can do nothing.'
+  [undo:lid-switch]='Closing the lid then does what it did before VGS.'
+  [apply:apple-displays]='VGS can then change the brightness of Apple displays.'
+  [undo:apple-displays]='This takes back the permission to change the brightness of Apple displays.'
+  [apply:disk-sleep]='Hard disks then stop after 30 minutes without use. They start again when a program needs them.'
+  [undo:disk-sleep]='VGS does not stop hard disks any more. A disk keeps its timer until you switch the computer off.'
+  [apply:wake-sources]='Keyboards, mice and the power button can then wake the computer. Connecting a USB device can wake it too.'
+  [undo:wake-sources]='After a restart, what can wake the computer is as it was before VGS.'
+  [apply:i2c-dev]='VGS can then change the brightness of external displays.'
+  [undo:i2c-dev]='This takes back the permission to change the brightness of external displays. It can come back when the computer restarts.'
+  [apply:service-bluetooth]='Bluetooth starts now and with the computer.'
+  [undo:service-bluetooth]='Bluetooth then starts as it did before VGS. If VGS started it, it stops now or at the next restart.'
+  [apply:service-avahi]='Avahi, which finds TVs and other devices, starts now and with the computer.'
+  [undo:service-avahi]='Avahi then starts as it did before VGS. If VGS started it, it stops now or at the next restart.'
+  [apply:service-tailscaled]='Tailscale starts now and with the computer.'
+  [undo:service-tailscaled]='Tailscale then starts as it did before VGS. If VGS started it, it stops now or at the next restart.'
+  [apply:service-cups]='Printing starts now and with the computer.'
+  [undo:service-cups]='Printing then starts as it did before VGS. If VGS started it, it stops now or at the next restart.'
+  [apply:service-sshd]='Other computers can then sign in to this one over SSH, with a user name of this computer and its password or key. SSH starts now and with the computer.'
+  [apply:service-ollama]='Ollama starts now and with the computer. Jarvis can then use an AI model on this computer.'
+  [undo:service-ollama]='Ollama then starts as it did before VGS. If VGS started it, it stops now or at the next restart.'
+  [undo:service-sshd]='SSH then starts as it did before VGS. If VGS started it, it stops now or at the next restart.'
+  [apply:tailscale-operator]='Only an administrator can change Tailscale now. After this, you and every program that you run can too, without a password.'
+  [undo:tailscale-operator]='This takes back the permission to change Tailscale without a password. What was set before VGS comes back.'
+  [apply:tailscale-account-add]='Signs this computer in to a Tailscale account that you can then change without a password. If you cancel or it fails, Tailscale goes back to how it was.'
   [undo:tailscale-account-add]='An account add has no setup change to undo. Sign out of the account from the Tailscale card.'
-  [apply:greeter]='Set VGS as the login screen for the next start of the computer. This lets you sign in through VGS when the computer starts.'
-  [undo:greeter]='Undo the login screen changes that VGS made. This removes the VGS login screen setup and restores how the computer starts.'
-  [apply:vpn-kill-switch]='Let VGS block all traffic outside the VPN when the VPN drops. This installs a firewall service that keeps the block in place even when VGS is not running.'
-  [undo:vpn-kill-switch]='Remove the VPN kill switch that VGS installed. Traffic is no longer blocked when the VPN drops.'
-  [apply:bandwhich-capture]='Give the network monitor access to connection details. This lets VGS show which applications use your network.'
-  [undo:bandwhich-capture]='Remove the network monitor access that VGS granted. This stops that access to application connection details.'
-  [apply:reboot-notice]='CachyOS will no longer show reboot notices after package updates.'
-  [undo:reboot-notice]='CachyOS will show reboot notices after package updates again.'
-  [apply:vgs-quickshell-repository]='Enable the VGS software repository. This supplies the VGS engine and its updates.'
-  [undo:vgs-quickshell-repository]='Disable the VGS software repository that VGS enabled. This stops engine updates from that repository.'
-  [apply:dns-cloudflare]='Use Cloudflare to look up addresses on every Wi-Fi and wired network this computer knows now. A network you join later uses its own DNS until you choose Cloudflare again.'
-  [undo:dns-cloudflare]='Return address lookups to the network default. Each network gets back the DNS servers it had before VGS changed them.'
-  [apply:dns-google]='Use Google to look up addresses on every Wi-Fi and wired network this computer knows now. A network you join later uses its own DNS until you choose Google again.'
-  [undo:dns-google]='Return address lookups to the network default. Each network gets back the DNS servers it had before VGS changed them.'
-  [apply:dns-custom]='Use the DNS servers you typed on every Wi-Fi and wired network this computer knows now. A network you join later uses its own DNS until you choose them again.'
-  [undo:dns-custom]='Return address lookups to the network default. Each network gets back the DNS servers it had before VGS changed them.'
-  [apply:airplay-send-ports]='Let devices on private networks send AirPlay traffic to this computer on three UDP ports. These firewall rules stay after you stop mirroring.'
-  [undo:airplay-send-ports]='Remove the AirPlay firewall rules that VGS added.'
-  [apply:airplay-ports]='Let devices on private networks send AirPlay to this computer. These firewall rules stay after you turn off AirPlay.'
-  [undo:airplay-ports]='Remove the firewall rules VGS added for receiving AirPlay.'
+  [apply:greeter]='You then see the VGS login screen when the computer starts.'
+  [undo:greeter]='The computer then starts as it did before VGS.'
+  [apply:vpn-kill-switch]='VGS can then block traffic outside the VPN when the VPN drops, also while VGS is not running.'
+  [undo:vpn-kill-switch]='If the VPN drops, your traffic then goes out without it.'
+  [apply:bandwhich-capture]='VGS can then show which apps use the network. Every user of this computer can then read the network traffic.'
+  [undo:bandwhich-capture]='VGS can then no longer show which apps use the network.'
+  [apply:reboot-notice]='CachyOS then shows no restart message after updates. VGS still asks for a restart when an update needs one.'
+  [undo:reboot-notice]='CachyOS then shows its restart message after updates again.'
+  [apply:vgs-quickshell-repository]='Your system then also gets software and updates from VGS.'
+  [undo:vgs-quickshell-repository]='Your system then no longer gets software and updates from VGS.'
+  [apply:dns-cloudflare]='Cloudflare then finds the addresses of websites on every Wi-Fi and wired network that is saved now. A network that you join later uses its own DNS until you choose again.'
+  [undo:dns-cloudflare]='Every network gets back the DNS that it had before VGS, unless you changed it since.'
+  [apply:dns-google]='Google then finds the addresses of websites on every Wi-Fi and wired network that is saved now. A network that you join later uses its own DNS until you choose again.'
+  [undo:dns-google]='Every network gets back the DNS that it had before VGS, unless you changed it since.'
+  [apply:dns-custom]='Your own DNS servers then find the addresses of websites on every Wi-Fi and wired network that is saved now. A network that you join later uses its own DNS until you choose again.'
+  [undo:dns-custom]='Every network gets back the DNS that it had before VGS, unless you changed it since.'
+  [apply:airplay-send-ports]='Your firewall then lets in what sharing with AirPlay needs, from devices on every local network that you join. This stays after you stop sharing.'
+  [undo:airplay-send-ports]='Your firewall then no longer lets in what sharing with AirPlay needs.'
+  [apply:airplay-ports]='Your firewall then lets in AirPlay to this computer, from devices on every local network that you join. This stays after you turn AirPlay off.'
+  [undo:airplay-ports]='Your firewall then no longer lets in AirPlay to this computer.'
   [apply:unattended-restart]='The computer then starts without the disk password and without your password. Anyone who has it can read your files, and can start another system on it. Your disk password still works.'
   [undo:unattended-restart]='The computer then asks for the disk password and for your password again.'
-  [apply:wifi-hotspot]='Set up a separate Wi-Fi interface for the hotspot. If UFW is active, allow hotspot clients to get an address, look up names and reach the network.'
-  [undo:wifi-hotspot]='Remove the separate hotspot interface and the UFW rules VGS added for it. This stops the hotspot.'
+  [apply:wifi-hotspot]='Sets up the hotspot. If the firewall UFW is on, it lets devices on the hotspot reach your network and the internet.'
+  [undo:wifi-hotspot]='Stops the hotspot, and takes back what the firewall let through for it.'
 )
 capture_caps=cap_sys_ptrace,cap_dac_read_search,cap_net_raw,cap_net_admin
 
@@ -2126,7 +2126,7 @@ apply_service() { # STEP
   unit_of "$1"
   program systemctl systemctl
   if [[ $1 == service-ollama ]] && systemctl is-active --quiet "$unit" && ollama_stale; then
-    step_note='Ollama runs, but it started before its graphics card support was installed. It restarts to find it.'
+    step_text='Ollama runs, but it started before its graphics card support was installed. It restarts to find it.'
     cmd "$systemctl" restart "$unit"
     return
   fi
@@ -2322,7 +2322,7 @@ greetd_runs_vgs() {
   systemctl is-active --quiet greetd.service || return 1
   [[ -z ${record[deferred]+set} || ${record[deferred]} == "$boot" ]]
 }
-greeter_deferred_text="greetd still runs the VGS login screen, so /etc/pam.d/vgs-greeter and its directories stay; the login screen returns to the previous setup after a restart, and undo then removes them."
+greeter_deferred_text="The VGS login screen stays until you restart the computer. To remove its last files, turn it off once more after the restart."
 
 undo_greeter() {
   local rm rmdir systemctl file dir entry key keep="" reload="" text
@@ -2558,7 +2558,7 @@ dns_reload() { # RESOLVED
   for device in "${dns_devices[@]}"; do
     case "$mode" in
       show) cmd "$nmcli" device reapply "$device" ;;
-      run) sudo -- "$nmcli" device reapply "$device" </dev/null || vgs_tui_warn "$device keeps its earlier DNS servers until it next connects." ;;
+      run) sudo -- "$nmcli" device reapply "$device" </dev/null || vgs_tui_warn "$device keeps its earlier DNS until it connects again." ;;
       *) refuse 1 "internal=mode value=$mode" ;;
     esac
   done
@@ -2628,7 +2628,7 @@ dns_ask_servers() {
   local python typed parsed answer=0 status=0
   program python python3
   source "$lib_dir/tui.sh" || refuse 1 "library=missing path=$lib_dir/tui.sh"
-  typed="$(vgs_tui_input --header 'The DNS servers to use: IPv4 and IPv6 addresses, separated by spaces.' --placeholder '1.1.1.1 2606:4700:4700::1111')" || answer=$?
+  typed="$(vgs_tui_input --header 'The addresses of your DNS servers, with a space between them.' --placeholder '1.1.1.1 2606:4700:4700::1111')" || answer=$?
   case "$answer" in
     0) ;;
     2) exit 2 ;;
@@ -2645,6 +2645,8 @@ dns_ask_servers() {
 
 # A note the plan sets for confirm_and_run to print before its commands.
 step_note=""
+# What the plan does in place of the step's own description, or "".
+step_text=""
 
 apply_dns() { # STEP
   local provider="${1#dns-}" install nmcli text pending uuid saved servers made_dir="" recorded_dropin="" new4 new6 replaced=""
@@ -2688,7 +2690,7 @@ apply_dns() { # STEP
     fi
   done
   step_note=""
-  [[ -z $replaced ]] || step_note="These networks have DNS servers of their own, which VGS replaces and undo puts back. $replaced."
+  [[ -z $replaced ]] || step_note="VGS replaces the DNS servers of these networks. Network default brings them back. $replaced."
   record_put dns "$text$pending"
   [[ -e $resolved_conf_dir ]] || cmd "$install" -d -m 0755 -o root -g root -- "$resolved_conf_dir"
   [[ $dest_state == own && $sum == "$dns_dropin_sum" ]] || put_text "$dns_dropin" "$dns_dropin_text"
@@ -2913,7 +2915,7 @@ hotspot_verify_added() {
   local tries=0 code
   if [[ $mode == show ]]; then
     cmd "$iw" dev "$hotspot_interface" del
-    step_note="VGS runs the iw del command only if it cannot identify the interface it adds. It then stops before any firewall change."
+    step_note='The command with "del" runs only if something goes wrong. VGS then stops and does not change the firewall.'
     return 0
   fi
   while :; do
@@ -3058,15 +3060,15 @@ confirm_and_run() { # VERB STEP
   fi
   # shellcheck source=lib/tui.sh
   source "$lib_dir/tui.sh" || refuse 1 "library=missing path=$lib_dir/tui.sh"
-  vgs_tui_step "${step_description[$verb:$step]}"
+  vgs_tui_step "${step_text:-${step_description[$verb:$step]}}"
   [[ -z $step_note ]] || vgs_tui_text "$step_note"
-  vgs_tui_text 'These commands run as root:'
+  vgs_tui_text 'These commands run as administrator:'
   vgs_tui_commands "${commands[@]}"
   # A root command is never answered for the user, unattended or not.
-  VGS_TUI_UNATTENDED='' vgs_tui_confirm "Run these commands as root?" || answer=$?
+  VGS_TUI_UNATTENDED='' vgs_tui_confirm "Run these commands as administrator?" || answer=$?
   case "$answer" in
     0) ;;
-    1) refuse 1 "declined=$verb step=$step" "No change made." ;;
+    1) refuse 1 "declined=$verb step=$step" "Nothing was changed." ;;
     *) exit "$answer" ;;
   esac
   vgs_tui_sudo_session start || refuse 1 "sudo=not-authorized"
@@ -3126,12 +3128,12 @@ tailscale_transaction() { # apply|undo STEP
   commands+=("sudo$(printf ' %q' "$rm" -f -- "$record_dir/tailscale-account-add")")
   source "$lib_dir/tui.sh" || refuse 1 "library=missing path=$lib_dir/tui.sh"
   vgs_tui_step "${step_description[${verb}:${step}]}"
-  vgs_tui_text 'This transaction runs these commands as root. The browser runs as your own login.'
+  vgs_tui_text 'These commands run as administrator. Your browser does not.'
   vgs_tui_commands "${commands[@]}"
-  VGS_TUI_UNATTENDED="" vgs_tui_confirm 'Run this Tailscale transaction as root?' || answer=$?
+  VGS_TUI_UNATTENDED="" vgs_tui_confirm 'Change Tailscale now?' || answer=$?
   case "$answer" in
     0) ;;
-    1) refuse 1 "declined=$verb step=$step" "No change made." ;;
+    1) refuse 1 "declined=$verb step=$step" "Nothing was changed." ;;
     *) return "$answer" ;;
   esac
   vgs_tui_sudo_session start || refuse 1 "sudo=not-authorized"
@@ -3155,7 +3157,7 @@ tailscale_transaction() { # apply|undo STEP
 # authorization is always fresh, never joined to an outer session's, since
 # Apply and Off change how the computer unlocks.
 unattended_transaction() { # apply|undo
-  local verb="$1" python lib answer=0 result=0 key commands=()
+  local verb="$1" python lib answer=0 result=0 key question commands=()
   program python python3
   lib="$lib_dir/unattended-restart.py"
   key="$verb:unattended-restart"
@@ -3172,20 +3174,22 @@ unattended_transaction() { # apply|undo
   commands=("sudo$(printf ' %q' "$python" -I "$lib" "$verb" "$uid")"
     "Read the root mapping with findmnt and cryptsetup luksUUID, then cryptsetup luksDump.")
   if [[ $verb == apply ]]; then
+    question="Let this computer start without any password?"
     commands+=("Ask once with systemd-ask-password and pass the answer to systemd-cryptenroll --unlock-key-file=/dev/stdin --tpm2-device=auto --tpm2-pcrs=7:sha256."
       "Test the new key with cryptsetup open --test-passphrase --token-only. Mark the key with cryptsetup token import and sync the disk.")
   else
+    question="Ask for your passwords again when the computer starts?"
     commands+=("Check the disk passphrase with cryptsetup open --test-passphrase on the recovery slot."
       "Remove only the verified VGS key with systemd-cryptenroll --wipe-slot=<verified slot> and sync the disk.")
   fi
   source "$lib_dir/tui.sh" || refuse 1 "library=missing path=$lib_dir/tui.sh"
   vgs_tui_step "${step_description[$key]}"
-  vgs_tui_text 'This transaction runs as root:'
+  vgs_tui_text 'This runs as administrator:'
   vgs_tui_commands "${commands[@]}"
-  VGS_TUI_UNATTENDED="" vgs_tui_confirm "Run this disk unlock change as root?" || answer=$?
+  VGS_TUI_UNATTENDED="" vgs_tui_confirm "$question" || answer=$?
   case "$answer" in
     0) ;;
-    1) refuse 1 "declined=$verb step=unattended-restart" "No change made." ;;
+    1) refuse 1 "declined=$verb step=unattended-restart" "Nothing was changed." ;;
     *) exit "$answer" ;;
   esac
   unset VGS_TUI_SUDO_SESSION

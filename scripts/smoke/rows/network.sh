@@ -675,7 +675,7 @@ net_wifi_autojoin() { net_snapshot | py_reply 'import json,sys; print(json.dumps
 net_wifi_autojoin_click() {
   click_item 'scoped:System Settings' window vgs.network DeviceRow 'VGS Smoke Wi-Fi' IconButton 'More actions' || return 1
   expect_poll "the saved network menu opens" '[null]' net_menu_selection window || return 1
-  net_click_entry 'Auto-join'
+  net_click_entry 'Auto-join networks'
 }
 if net_autojoin="$(net_wifi_autojoin)" && [[ $net_autojoin == true || $net_autojoin == false ]]; then
   if [[ $net_autojoin == true ]]; then net_inverted=false; else net_inverted=true; fi
@@ -1522,10 +1522,10 @@ expect_poll "radio-off has its own state" '"radio-off"' net_state
 expect_poll "the Wi-Fi device offers Auto-join with the radio off" true ipc smoke readMatchingDescendant window vgs.network Switch objectName network-autojoin visible
 net_autojoin="$(net_wifi_autojoin)" || return 1
 if [[ $net_autojoin == true ]]; then net_inverted=false; else net_inverted=true; fi
-ipc smoke revealScopedText window vgs.system NavigationRow wlan0 Switch 'Auto-join' >/dev/null || fail "the device setting did not scroll into view"
-click_scoped_in 'window:System Settings' window vgs.network NavigationRow wlan0 Switch 'Auto-join' || fail "the device switch did not take the click"
+ipc smoke revealScopedText window vgs.system NavigationRow wlan0 Switch 'Auto-join networks' >/dev/null || fail "the device setting did not scroll into view"
+click_scoped_in 'window:System Settings' window vgs.network NavigationRow wlan0 Switch 'Auto-join networks' || fail "the device switch did not take the click"
 expect_poll "the device switch writes Auto-join with Wi-Fi off" "$net_inverted" net_wifi_autojoin
-click_scoped_in 'window:System Settings' window vgs.network NavigationRow wlan0 Switch 'Auto-join' || fail "the device switch could not be restored"
+click_scoped_in 'window:System Settings' window vgs.network NavigationRow wlan0 Switch 'Auto-join networks' || fail "the device switch could not be restored"
 expect_poll "the device switch restores Auto-join" "$net_autojoin" net_wifi_autojoin
 expect "radio on restores the fake radio" ok ipc vgs.network invoke action '{"kind":"radio"}'
 expect_poll "the radio is on" True net_radio
@@ -1540,11 +1540,11 @@ device_reply systemctl 1 "" show --property=LoadState --property=ActiveState Net
 expect "the failed service probe refreshes" ok net_refresh
 expect_poll "the failed service probe reports unavailable" '"unavailable"' net_state
 expect "Network opens with the service unavailable" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
-expect_poll "the disconnected icon field stays visible" true ipc smoke readMatchingDescendant window vgs.network Field label "Show disconnected icon" visible
-ipc smoke revealText window vgs.system Field "Show disconnected icon" >/dev/null || fail "the disconnected icon setting did not scroll into view"
-click_scoped_in 'window:System Settings' window vgs.network Field "Show disconnected icon" Switch "" || fail "the disconnected icon switch did not take the click"
+expect_poll "the disconnected icon field stays visible" true ipc smoke readMatchingDescendant window vgs.network Field label "Show icon when not connected" visible
+ipc smoke revealText window vgs.system Field "Show icon when not connected" >/dev/null || fail "the disconnected icon setting did not scroll into view"
+click_scoped_in 'window:System Settings' window vgs.network Field "Show icon when not connected" Switch "" || fail "the disconnected icon switch did not take the click"
 expect_poll "the disconnected icon setting changes without NetworkManager" false ipc smoke readMatchingDescendant window vgs.network Switch objectName network-show-disconnected checked
-click_scoped_in 'window:System Settings' window vgs.network Field "Show disconnected icon" Switch "" || fail "the disconnected icon switch could not be restored"
+click_scoped_in 'window:System Settings' window vgs.network Field "Show icon when not connected" Switch "" || fail "the disconnected icon switch could not be restored"
 expect_poll "the disconnected icon setting is restored" true ipc smoke readMatchingDescendant window vgs.network Switch objectName network-show-disconnected checked
 expect "System closes after the failed probe" ok ipc shell hide window vgs.system
 net_unit $'LoadState=not-found\nActiveState=inactive'
@@ -1896,7 +1896,7 @@ PYROUTE
   net_route_start="$(device_calls nmcli | py_reply 'import json,sys; print(len(json.load(sys.stdin)))')" || return 1
   expect_poll "$1: the router is offered" true net_route_offer visible
   expect_poll "$1: the action is ready" true net_route_offer enabled
-  click_in vgs:panel panel vgs.network RowAction 'Use router' || { fail "$1: the router action could not be pressed"; return 1; }
+  click_in vgs:panel panel vgs.network RowAction 'Use it for the internet' || { fail "$1: the router action could not be pressed"; return 1; }
   expect_poll "$1: the write reaches the barrier" held net_route_waiting || return 1
   expect "$1: only the active route is added" '[["device", "modify", "wlan0", "+ipv4.routes", "0.0.0.0/0 10.110.0.1"]]' net_route_calls
 }
@@ -1913,11 +1913,11 @@ net_route_close() {
 }
 net_route_reply "$net_route_lease"
 net_route_open "Disabled connectivity checks" || return 1
-expect "the notice explains why the user can’t get online" '"You can’t get online because this network’s router was ignored."' net_route_offer text
-expect "the notice offers one action" '"Use router"' net_route_offer linkText
+expect "the notice says that the network is not used for the internet" '"This network is connected, but this computer does not use it for the internet."' net_route_offer text
+expect "the notice offers one action" '"Use it for the internet"' net_route_offer linkText
 net_expect_fixture "the router action can check connectivity" full || return 1
 expect_poll "the earlier connectivity check ends" false net_probe_running
-net_route_press "Use router" || return 1
+net_route_press "Use it for the internet" || return 1
 net_checks_before="$(net_native_checks)"
 net_route_reply "$net_route_after"
 touch "$devices_dir/network-route-release"

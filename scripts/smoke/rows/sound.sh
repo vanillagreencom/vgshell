@@ -667,7 +667,7 @@ expect_poll "the default microphone starts unmuted" false snd_muted vgs-smoke-mi
 snd_mic_toggle XF86AudioMicMute -k XF86AudioMicMute
 snd_mic_toggle SUPER+M -M logo -k m -m logo
 printf '%s\n' "hl.bind(\"XF86AudioMicMute\", hl.dsp.exec_cmd(\"touch $sandbox/sound-user-mic\"), { description = \"Smoke user mic mute\" })" >>"$home/.config/hypr/hyprland.lua"
-snd_user_hint='"Taken by your key: Smoke user mic mute"'
+snd_user_hint='"Your Hyprland config already uses this: Smoke user mic mute"'
 snd_free_binds='[["M", "vgs.sound:mic-mute-alt"], ["XF86AUDIOLOWERVOLUME", "vgs.sound:volume-down"], ["XF86AUDIOMUTE", "vgs.sound:mute"], ["XF86AUDIORAISEVOLUME", "vgs.sound:volume-up"]]'
 expect "the nested instance reloads with the occupied microphone default without configuration errors" '[]' hypr_reload_errors
 expect_poll "the occupied microphone default is suppressed" "$snd_free_binds" snd_binds

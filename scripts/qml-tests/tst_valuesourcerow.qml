@@ -7,7 +7,7 @@ import qs.Unit
 // ValueSourceRow: the row reads Hyprland's own value, the user's configured
 // value and an override for its path from what the `hyprland` capability
 // lends; a configured value is a warning that links the Hyprland
-// configuration and offers Use my Hyprland value, and outranks an override,
+// configuration and offers Use Hyprland value, and outranks an override,
 // which outranks the theme's line; a row the theme can set says Set by
 // theme in muted text with no action, offers Use theme value after a
 // user's or Hyprland's value, and links the configuration after
@@ -176,7 +176,7 @@ Item {
             verify(row.warning.indexOf(row.formatValue(10)) !== -1, "the line names the configured value");
             compare(linkSignals(), ["openHyprlandConfig", "useHyprlandValue", "useThemeValue"]);
             row.source = "theme";
-            compare(linkSignals(), ["openHyprlandConfig", "useHyprlandValue"], "over the theme's value only Use my Hyprland value");
+            compare(linkSignals(), ["openHyprlandConfig", "useHyprlandValue"], "over the theme's value only Use Hyprland value");
         }
 
         function test_an_override_warns_without_an_action() {

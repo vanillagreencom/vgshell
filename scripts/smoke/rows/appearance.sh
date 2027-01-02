@@ -22,7 +22,7 @@
 # In the Windows section it reads the corner radius Set by theme, clicks the
 # slider to about 24, adds a user line `rounding = 10` after the VGS loading line,
 # reads that the section's value holds over it and that the row names the
-# user's 10, clicks the line's Use my Hyprland value link and reads the setting, the layer's
+# user's 10, clicks the line's Use Hyprland value link and reads the setting, the layer's
 # radius group and VGS's rounding gone, Hyprland's 10 shown and the keys on
 # the slider, then Use theme value. A section a click on the sidebar opens
 # shows no focus ring. In the Motion
@@ -225,7 +225,7 @@ expect_poll "the window corner leaves a flyout to the UI corner" 0 ipc smoke the
 expect_poll "group tabs take half of it" 6 ipc smoke themeValue hyprland.window.groupRadius
 expect_poll "Hyprland's window rounding is the user's 12" 12 hypr_int decoration:rounding
 expect_poll "Hyprland's group tabs take half the radius times the highest scale" ok app_groupbar
-expect "Use my Hyprland value is refused for the control radius" refused app_refused '{"key":"controlRadius","value":"hyprland"}'
+expect "Use Hyprland value is refused for the control radius" refused app_refused '{"key":"controlRadius","value":"hyprland"}'
 expect "a refused value leaves the user file as it was" '{"windowRadius": 12}' app_saved
 expect "the card shape reads Rounded with nothing stored" rounded app_source cardShape
 expect "a card shape outside Rounded and Square is refused" refused app_refused '{"key":"cardShape","value":"round"}'
@@ -355,7 +355,7 @@ expect_poll "the section's radius holds over the user's later line" "$app_radius
 expect_poll "the row names the user's own rounding" 10 app_row vgs.windows "Corner radius" hyprlandConfigValue
 expect_poll "the row warns of the user's own line" '"config"' app_row vgs.windows "Corner radius" messageKind
 app_click_action vgs.windows "Corner radius" hyprlandWords
-expect_poll "Use my Hyprland value keeps the user's own radius in the file" '{"windowRadius": "hyprland"}' app_saved
+expect_poll "Use Hyprland value keeps the user's own radius in the file" '{"windowRadius": "hyprland"}' app_saved
 expect_poll "the layer writes no radius group" no app_layer_has '^[[:space:]]*rounding ='
 expect_poll "Hyprland's rounding is the user's 10" 10 hypr_int decoration:rounding
 expect_poll "the row reads Set by your Hyprland config" '"hyprland"' app_row vgs.windows "Corner radius" messageKind

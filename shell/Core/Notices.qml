@@ -279,8 +279,8 @@ Singleton {
     property bool restart: false
     // What the restart notice draws, in the consent slot's form.
     readonly property var restartView: ({
-        title: "Restart to update",
-        message: "New plugin windows open after the restart; open windows keep working.",
+        title: "Restart VGS to finish the update",
+        message: "Some windows of VGS open only after the restart. Your apps stay open.",
         lines: [],
         actions: [{ label: "Restart", role: "accept" }, { label: "Not now", role: "cancel" }],
         failure: "",
@@ -294,7 +294,7 @@ Singleton {
     // the action that cannot change anything, holds the keyboard first.
     readonly property var resetView: ({
         title: "Reset VGS?",
-        message: "Your settings, installed plugins and themes move to a backup, and VGS restarts as on a fresh install. You can restore them afterwards.",
+        message: "VGS starts again as if it were new. Everything that it saved, such as your settings, plugins and themes, goes to a backup. You can bring it back afterwards.",
         lines: [],
         actions: [{ label: "Cancel", role: "cancel", focused: true }, { label: "Reset", role: "accept", variant: "danger" }],
         failure: "",
@@ -306,12 +306,12 @@ Singleton {
     property string resetBackup: ""
     readonly property string resetMarker: Paths.stateDir + "/reset-backup"
     // What the "VGS was reset" notice draws, in the consent slot's form.
-    // Keep these, which leaves the fresh state, holds the keyboard.
+    // Keep the fresh start, which leaves the fresh state, holds the keyboard.
     readonly property var resetDoneView: ({
         title: "VGS was reset",
-        message: "Your previous settings, plugins and themes are in a backup. Restore them, or keep this fresh start.",
+        message: "Your earlier settings, plugins and themes are in a backup. Bring them back, or keep the fresh start. VGS does not ask again, but the backup stays.",
         lines: [],
-        actions: [{ label: "Restore previous settings", role: "accept" }, { label: "Keep these", role: "cancel", focused: true }],
+        actions: [{ label: "Bring them back", role: "accept" }, { label: "Keep the fresh start", role: "cancel", focused: true }],
         failure: "",
         busy: false
     })
@@ -861,7 +861,7 @@ Singleton {
         Quickshell.execDetached([Quickshell.shellDir + "/../bin/vgshell", "reset", "--yes"]);
     }
 
-    // Restore previous settings: `vgshell reset restore --yes <folder>`,
+    // Bring them back: `vgshell reset restore --yes <folder>`,
     // detached for the same reason.
     function restoreReset() {
         if (!showingResetDone) return;
@@ -881,7 +881,7 @@ Singleton {
     // Not now, Escape or Close: the shown notice goes, and the offers its
     // owner suggests with no press rest; a press never rests. The
     // restart notice goes until another refused first build raises it, and
-    // the reset question until the next ask. Keep these on the "VGS was
+    // the reset question until the next ask. Keep the fresh start on the "VGS was
     // reset" notice removes the marker, so the notice does not come back;
     // the backup folder stays for `vgshell reset restore`.
     function dismiss() {
@@ -1083,7 +1083,7 @@ Singleton {
         }
     }
 
-    // Keep these: the marker goes. A removal that fails offers the restore
+    // Keep the fresh start: the marker goes. A removal that fails offers the restore
     // again at the next start.
     Process {
         id: resetForget

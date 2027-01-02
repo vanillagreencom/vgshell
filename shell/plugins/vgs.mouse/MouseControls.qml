@@ -38,7 +38,7 @@ Column {
     }
 
     // The row of one setting: Hyprland's own value while VGS sets none, so
-    // the row reads the user's own after Use my Hyprland value, else the
+    // the row reads the user's own after Use Hyprland value, else the
     // setting's.
     component MouseRow: ValueSourceRow {
         property string setting: ""

@@ -1389,13 +1389,13 @@ check "the unconfirmed update prints the incoming diff" grep -q '^+.*"version": 
 check "an update without a terminal leaves the checkout at its commit" test "$(head_of "$plugin")" == "$before"
 on_terminal n plugin update acme.probe
 check "an update declined on a terminal is refused" test "$term_status" == 1
-check "the declined update names its refusal" grep -qF "vgshell: refused: declined=acme.probe" "$tmp/out"
+check "the declined update asks its question and names its refusal" grep -qF "Update acme.probe with the changes above? [y/N] vgshell: refused: declined=acme.probe" "$tmp/out"
 check "a declined update leaves the checkout at its commit" test "$(head_of "$plugin")" == "$before"
 check "a declined update runs no post-merge hook" test ! -e "$hooks/post-merge.marker"
 
 # The must-fail control: a copy of vgshell that never asks fast-forwards both
 # without a terminal and on a terminal that answers no.
-ask='      confirm_change update "$label" "VGS keeps the installed version. Open Update again when you are ready."'
+ask='      confirm_change update "$label" "Update $label with the changes above?" "VGS keeps the installed version. Open Update again when you are ready."'
 check "the update asks once in bin/vgshell" test "$(grep -c -x -F -- "$ask" "$repo/bin/vgshell")" == 1
 noask="$tmp/noask"; mkdir -p "$noask/bin"
 grep -v -x -F -- "$ask" "$repo/bin/vgshell" >"$noask/bin/vgshell" || true

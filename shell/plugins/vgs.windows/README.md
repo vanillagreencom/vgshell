@@ -18,4 +18,4 @@ It also gives you a key that locks a window group, and tells you whether the gro
 
 Open System Settings and choose Windows under Appearance. Change Corner radius and Border width, or use Use theme value to restore the theme's choice.
 
-A value you set applies over your own Hyprland config. Where your config sets another value, the row shows it and offers Use my Hyprland value, which makes VGS stop setting it. The group lock key needs `hyprland.lua`; with a classic `hyprland.conf` it changes nothing.
+A value you set applies over your own Hyprland config. Where your config sets another value, the row shows it and offers Use Hyprland value, which makes VGS stop setting it. The group lock key needs `hyprland.lua`; with a classic `hyprland.conf` it changes nothing.

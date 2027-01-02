@@ -188,7 +188,7 @@ scale_and_phase() { echo "$(scale_of "$1") $(trial_phase)"; }
 pane_says_file() { ipc smoke itemTexts window vgs.displays DisplayedText | py_reply '
 import json, sys
 texts = [t for item in json.load(sys.stdin) for t in item]
-print("yes" if "Your Hyprland file now sets this display differently." in texts else "no: " + json.dumps(texts)[:300])'; }
+print("yes" if "This display does not use the settings that you saved here. If your Hyprland config sets this display, that file wins." in texts else "no: " + json.dumps(texts)[:300])'; }
 layer_has_rule() { grep -q -E 'hl\.monitor[[:space:]]*\(' "$hypr_layer" && echo yes || echo no; }
 hold_file_state() { [[ -e $mode_hold_file ]] && echo present || echo absent; }
 disabled_of() { hypr -j monitors all | py_reply 'import json,sys; rows=[m for m in json.load(sys.stdin) if m["name"]==sys.argv[1]]; print(str(rows[0]["disabled"]).lower() if rows else "absent")' "$1"; }

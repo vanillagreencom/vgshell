@@ -1,7 +1,7 @@
-# A Saved footer expiring after Unbind's pointer target was sampled must
+# A Saved footer expiring after Remove shortcut's pointer target was sampled must
 # not move the button away from that point. VGS-2527's traced failure at
 # tmp/coords2527-repeat-03 used a 600x329 Plugins window: the footer's
-# expiry grew the viewport, clamped its scroll and moved Unbind before
+# expiry grew the viewport, clamped its scroll and moved Remove shortcut before
 # the native press. Hold the real confirmation timer, sample once, then
 # expire it before the original hover and one click at that saved point.
 # The saved user file, not a handler readback, must hold null afterwards.
@@ -20,7 +20,7 @@ else:
     print(json.dumps(fit))'
 }
 kcs_overflow() {
-  ipc smoke viewHolding window vgs.settings Unbind | py_reply 'import json,sys
+  ipc smoke viewHolding window vgs.settings "Remove shortcut" | py_reply 'import json,sys
 d=json.load(sys.stdin)
 print("overflowing" if d["contentHeight"] > d["height"] else json.dumps(d))'
 }
@@ -28,7 +28,7 @@ kcs_expire_click() {
   local frame rect point x y
   expect "Saved expiry: the real confirmation clock is held" holding ipc smoke savedFooter window vgs.settings hold || return
   expect_poll "Saved expiry: the footer is fully drawn with its clock held" held ipc smoke savedFooter window vgs.settings phase || return
-  ipc smoke revealText window vgs.settings IconButton Unbind >/dev/null || return
+  ipc smoke revealText window vgs.settings IconButton "Remove shortcut" >/dev/null || return
   # This is the sole target sample. The same reading proves there is
   # enough scroll and footer room for the old collapse to miss the button.
   frame="$(ipc smoke savedFooter window vgs.settings read)" || return
@@ -66,13 +66,13 @@ expect_poll "Saved expiry: the key field has the keyboard again" true settings_k
 geometry expect_poll "Saved expiry: Plugins has fitted the saved key" fitted kcs_fit_ready
 # The existing floating-window resize dispatcher is exercised by
 # rows/settings.sh; read its actual size before the coordinate sequence.
-# The reveal leaves Unbind a third down the viewport, so a short window
+# The reveal leaves Remove shortcut a third down the viewport, so a short window
 # keeps the scroll past the button's height when the page loses a line.
 expect "Saved expiry: Plugins takes the overflowing fixture size" ok hypr dispatch 'hl.dsp.window.resize({ x = 600, y = 249, relative = false, window = "title:^Plugins$" })'
 geometry expect_poll "Saved expiry: the compositor reports the fixture size" '[[600, 249]]' window_of Plugins size
 geometry expect_poll "Saved expiry: the Keys viewport overflows" overflowing kcs_overflow
 coordinate_observation "Saved expiry" kcs_expire_click
-expect_poll "Saved expiry: the sampled Unbind click stores null" null settings_key
+expect_poll "Saved expiry: the sampled Remove shortcut click stores null" null settings_key
 
 expect "Saved expiry: the confirmation fixture is released" ok ipc smoke savedFooter window vgs.settings release
 key_reset "Saved expiry end"

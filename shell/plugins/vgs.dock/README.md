@@ -30,10 +30,10 @@ Turn off **All apps button** to hide the button and keep the shortcut.
 
 Set the icon size from 32 to 80 pixels or turn off the background. To change the glass style, open [Appearance > Glass](../vgs.glass/README.md).
 
-Under **Motion**, turn on **Icons grow under the pointer** to enlarge the icon and its neighbours. Set **Grown size** from 110% to 200% of the usual size. The default is 120%.
+Under **Motion**, turn on **Icons grow under the pointer** to enlarge the icon and its neighbours. Set **Size under the pointer** from 110% to 200% of the usual size. The default is 120%.
 
-**Bounce while apps start** makes the icon bounce until a new window appears or the animation ends. Reduced motion turns off both effects.
+**Icons bounce while apps start** makes the icon bounce until a new window appears or the animation ends. Reduced motion turns off both effects.
 
-Under **Kept apps**, choose **Add app** and pick an app to keep it without opening it. Remove an app with the control on its row.
+Under **Pinned apps**, choose **Add app** and pick an app to pin it without opening it. Remove an app with the control on its row.
 
 Change **All apps** and **Minimize window** shortcuts under **Keys**.

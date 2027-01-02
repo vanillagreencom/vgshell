@@ -1516,7 +1516,7 @@ function verifyAppearance(judge) {
     assert.deepEqual(plain(plainResult.theme), { motion: true, motionStyle: "smooth", motionSpeed: 1, windowRadius: 0, borderWidth: 2, controlRadius: 0, interfaceFont: "Inter Variable" }, "the theme's own values");
     assert.equal(over(accepted({ motion: { scale: 2 } }), {}).appearance.theme.motionSpeed, 0.5, "a theme's speed is 1 / its scale");
     const own = over(shipped, { windowRadius: "hyprland", borderWidth: "hyprland", windowAnimations: true, controlRadius: 4 }).appearance;
-    assert.deepEqual(plain([own.sources.windowRadius, own.sources.borderWidth, own.sources.windowAnimations, own.sources.controlRadius]), ["hyprland", "hyprland", "user", "user"], "Use my Hyprland value is its own source");
+    assert.deepEqual(plain([own.sources.windowRadius, own.sources.borderWidth, own.sources.windowAnimations, own.sources.controlRadius]), ["hyprland", "hyprland", "user", "user"], "Use Hyprland value is its own source");
     assert.deepEqual(plain(own.hyprland), { radius: false, borders: false, motion: true, glass: false, glow: false, surfaceBlur: false }, "the layer leaves the groups the user keeps and writes the motion the user chose");
     // Glass: the main switch and each surface's saved choice, else its
     // default. The layer writes window glass while the windows row takes
@@ -1643,7 +1643,7 @@ function verifyAppearance(judge) {
         [{ glassSurfaces: { tooltips: "on" } }, "controls", ready, { on: false, style: "dark", drawable: false, themed: true }]
     ]) assert.deepEqual(plain(judge.glassFor(values, surface, context)), want, "glassFor(" + JSON.stringify(values) + ", " + surface + ", " + JSON.stringify(context) + ")");
     assert.throws(() => judge.glassFor({}, "desk", dark), /glass surface "desk" unknown/, "an unknown surface is a programming error");
-    assert.deepEqual(plain(over(shipped, { windowRadius: "hyprland" }).values), plain(shipped.values), "Use my Hyprland value leaves the shell's surfaces on the theme");
+    assert.deepEqual(plain(over(shipped, { windowRadius: "hyprland" }).values), plain(shipped.values), "Use Hyprland value leaves the shell's surfaces on the theme");
     // A member the judge refuses is left out, listed by key, and shows as
     // Set by theme.
     const refused = over(shipped, { windowRadius: 40, controlRadius: "hyprland", motion: "yes", motionStyle: "bouncy", motionSpeed: 3, windowAnimations: false, corner: 4, borderWidth: -1, glassStyle: "frosted", glassSurfaces: { desk: "on" }, windowGlow: "on" });

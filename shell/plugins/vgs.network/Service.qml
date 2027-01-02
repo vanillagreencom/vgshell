@@ -138,30 +138,30 @@ Item {
         const steps = providers.map(provider => dnsSteps["dns-" + provider]);
         // SystemSteps has no readings before its first report.
         if (steps.some(step => step === undefined))
-            return { kind: "pending", provider: "", ready: "", hint: "", disabledReason: "The DNS provider is being read. Wait for the network services to answer." };
+            return { kind: "pending", provider: "", ready: "", hint: "", disabledReason: "VGS is still checking your DNS provider." };
         const unavailable = steps.find(step => !["ready", "needed", "nixos"].includes(step.state));
         if (unavailable !== undefined) {
             const reason = unavailable.reason;
             const causes = {
                 "resolved-inactive": "Start the system DNS service before changing providers.",
                 "resolv-conf-not-stub": "This computer bypasses its system DNS service. Restore that service as the default before changing DNS providers here.",
-                "foreign-dropin": "Remove DNS settings made outside VGS before changing providers here.",
+                "foreign-dropin": "The file /etc/systemd/resolved.conf.d/60-vgs-dns.conf is not from VGS. Remove it first.",
                 "networkmanager-missing": "Install NetworkManager before changing DNS providers.",
-                "networkmanager-inactive": "Start NetworkManager before changing DNS providers.",
-                "no-profile": "Connect to a Wi-Fi or wired network first. VGS needs a saved network to change its DNS provider."
+                "networkmanager-inactive": "Start NetworkManager first.",
+                "no-profile": "Connect to a Wi-Fi or wired network first."
             };
             return { kind: "unavailable", provider: "", ready: "", hint: "", disabledReason: causes[reason] || "The DNS provider could not be read. Check the network services and try again." };
         }
         // probe_all preserves the reason when needed becomes nixos. The
         // same status actions open core configuration guidance there.
         const configurationManaged = steps.some(step => step.state === "nixos");
-        const guidance = configurationManaged ? "NixOS manages DNS. Set a provider to see its setup instructions for NixOS." : "";
+        const guidance = configurationManaged ? "NixOS decides DNS. Choose a provider to see what to add to your configuration." : "";
         const ready = steps.findIndex(step => step.state === "ready");
         if (ready >= 0) return { kind: "ready", provider: providers[ready], ready: providers[ready], configurationManaged: configurationManaged, hint: guidance, disabledReason: "" };
         if (steps.some(step => step.reason === "foreign"))
-            return { kind: "foreign", provider: "", ready: "", configurationManaged: configurationManaged, hint: ["DNS servers are set outside VGS", guidance].filter(Boolean).join(". "), disabledReason: "" };
+            return { kind: "foreign", provider: "", ready: "", configurationManaged: configurationManaged, hint: ["If you choose a provider, it replaces your own DNS servers until you go back to the network default", guidance].filter(Boolean).join(". "), disabledReason: "" };
         if (steps.some(step => step.reason === "partial"))
-            return { kind: "partial", provider: "", ready: "", configurationManaged: configurationManaged, hint: ["DNS is set for only some saved networks. Set a provider again to apply it to all saved networks.", guidance].filter(Boolean).join(" "), disabledReason: "" };
+            return { kind: "partial", provider: "", ready: "", configurationManaged: configurationManaged, hint: ["Some saved networks do not use your DNS provider. Choose it again to change them all.", guidance].filter(Boolean).join(" "), disabledReason: "" };
         return { kind: "default", provider: "default", ready: "", configurationManaged: configurationManaged, hint: guidance, disabledReason: "" };
     }
     readonly property var snapshot: ({ state: state, access: access, text: Logic.summary({ state: state, wifi: wifiRows, ethernet: wiredRows }),

@@ -276,7 +276,7 @@ esac
   write(world,"build.json",{first:{status:0},makepkg:{[target]:{status:4,transcript:"makepkg-check-only"}}});
   const result=tty(world,["run","upgrade","--manager","aur"]);
   assert.equal(result.status,1,"skip-check-only: "+result.stdout+result.stderr);
-  assert.ok(offers(world).some(call=>call.offered.includes("Retry without tests")),"skip-check-only: the retry without tests is offered");
+  assert.ok(offers(world).some(call=>call.offered.includes("Try again without tests")),"skip-check-only: the retry without tests is offered");
   assert.equal(keyed(result,"package-result").filter(line=>line.includes("bad")).length,1,"skip-check-only: the skip is still a result line");
  }
  // A pending base that only skipped packages need is skipped too and named
@@ -616,7 +616,7 @@ esac
  // A check-only failure retries through the same hook and tree store,
  // without asking the VGS review question a second time.
  {
-  const world=create(path.join(scratch,"immediate-retry"),{choices:["Install without review","Retry without tests"]}),target="vgs-fixture-check-only";
+  const world=create(path.join(scratch,"immediate-retry"),{choices:["Install without review","Try again without tests"]}),target="vgs-fixture-check-only";
   write(world,"build.json",{first:{transcript:"paru-check-only",status:1},retry:{status:0}});
   const result=tty(world,["run","install","--manager","aur",target]);
   assert.equal(result.status,0,result.stdout+result.stderr);
@@ -630,7 +630,7 @@ esac
  // same tree, so its stored verdict asks no second review. OWNER, when
  // given, is a control's copy of bin/vgshell-pkg.
  function upgradeRetry(folder="upgrade-retry",owner=undefined){
-  const world=create(path.join(scratch,folder),{choices:["Review","Retry without tests"]}),target="vgs-fixture-check-only";
+  const world=create(path.join(scratch,folder),{choices:["Review","Try again without tests"]}),target="vgs-fixture-check-only";
   if(owner!==undefined)world.owner=owner;
   write(world,"dependency-world.json",{pending:[target,"vgs-fixture-check-pass"]});
   write(world,"build.json",{first:{transcript:"paru-2.2-batch-install",status:1},retry:{status:0}});
@@ -646,7 +646,7 @@ esac
  // fresh fetch, flagged and skipped there, is refused, and the check
  // failure keeps its outcome beside the skip's result line.
  {
-  const target="vgs-fixture-check-only",world=create(path.join(scratch,"retry-skipped"),{choices:["Review","Retry without tests","Review","@skip"]});
+  const target="vgs-fixture-check-only",world=create(path.join(scratch,"retry-skipped"),{choices:["Review","Try again without tests","Review","@skip"]});
   write(world,"dependency-world.json",{pending:[target,"vgs-fixture-check-pass"],flagOnRepeat:true});
   write(world,"build.json",{first:{transcript:"paru-2.2-batch-install",status:1},retry:{status:0}});
   write(world,"change-tree-on-repeat","");
@@ -656,7 +656,7 @@ esac
   assert.equal(calls.length,2,"retry-skipped: the build and its retry");
   assert.ok(calls.every(call=>call.args.includes("--makepkg")),"retry-skipped: each call builds through the guard");
   assert.equal(agents(world).length,2,"retry-skipped: the retry's fresh tree is reviewed");
-  assert.deepEqual(offers(world).map(call=>call.choice),["Review","Retry without tests","Review","Skip "+target],"retry-skipped: questions");
+  assert.deepEqual(offers(world).map(call=>call.choice),["Review","Try again without tests","Review","Skip "+target],"retry-skipped: questions");
   assert.deepEqual(refusedBases(result),[target],"retry-skipped: the guard refuses the skipped retry");
   assert.equal(world.calls().filter(call=>call.kind==="makepkg"&&call.args.includes("--nocheck")).length,0,"retry-skipped: no test-skipping makepkg runs");
   assert.equal(keyed(result,"package-result").filter(line=>line.includes(target)).length,1,"retry-skipped: one skip result line");

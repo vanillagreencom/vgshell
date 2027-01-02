@@ -172,8 +172,8 @@ BindField {
             }
             RowAction {
                 required property var modelData
-                text: "Reset " + modelData.name + " to " + (modelData.defaultKeys.length === 0 ? "Unbound"
-                    : modelData.defaultKeys.map(key => ShortcutLabels.shortcutText(key).text).join(" or "))
+                text: modelData.defaultKeys.length === 0 ? "Remove the shortcut of " + modelData.name
+                    : "Reset " + modelData.name + " to " + modelData.defaultKeys.map(key => ShortcutLabels.shortcutText(key).text).join(" or ")
                 visible: root.editable
                 disabledReason: root.liveReason
                 onClicked: root.resetHolder(modelData.id, modelData.shortcut)

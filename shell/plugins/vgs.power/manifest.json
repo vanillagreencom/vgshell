@@ -140,7 +140,7 @@
       "purpose": "Changes Wake on LAN"
     },
     {
-      "dbus": { "bus": "system", "name": "org.bluez", "label": "Bluetooth service" },
+      "dbus": { "bus": "system", "name": "org.bluez", "label": "Bluetooth" },
       "packages": { "pacman": "bluez", "apt": "bluez", "dnf": "bluez", "nix": "bluez" },
       "optional": true,
       "purpose": "Lets only Bluetooth keyboards and mice wake the computer"

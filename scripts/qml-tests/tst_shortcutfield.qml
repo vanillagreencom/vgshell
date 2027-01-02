@@ -176,7 +176,7 @@ Item {
 
         function test_idle_tools_build_on_hover_and_release_on_hide() {
             const keyboard = buttonLabelled(field, "Type the keys");
-            const clear = buttonLabelled(field, "Unbind");
+            const clear = buttonLabelled(field, "Remove shortcut");
             const tools = keyboard.parent;
             compare(tools.opacity, 0, "an idle row shows its keys alone");
             compare(keyboard.button, null);
@@ -188,7 +188,7 @@ Item {
             compare(tools.opacity, 1);
             verify(waitForPolish(root.Window.window));
             compare(keyboard.button.tooltip, "Type the keys");
-            compare(clear.button.tooltip, "Unbind");
+            compare(clear.button.tooltip, "Remove shortcut");
             compare(box(field).width, width);
             waitForItemPolished(keyboard.parent);
             mouseClick(keyboard.button);
@@ -229,7 +229,7 @@ Item {
             compare(box(readOnly).focusPolicy, Qt.NoFocus);
             mouseClick(box(readOnly));
             compare(JSON.stringify(capture.calls), "[]");
-            compare(buttonLabelled(readOnly, "Unbind"), null);
+            compare(buttonLabelled(readOnly, "Remove shortcut"), null);
         }
 
         function test_unbound_keeps_the_bound_box_width_and_clear_slot() {
@@ -237,7 +237,7 @@ Item {
             field.keys = [];
             waitForItemPolished(box(field).parent);
             compare(box(field).width, width);
-            const clear = buttonLabelled(field, "Unbind");
+            const clear = buttonLabelled(field, "Remove shortcut");
             verify(clear !== null && clear.visible);
             compare(clear.enabled, false);
             compare(clear.opacity, 0);
@@ -246,7 +246,7 @@ Item {
 
         function test_unbound_uses_chip_text_size_and_placeholder_colour() {
             field.keys = [];
-            const prompt = displayedTextItems(field).find(item => displayedText(item) === "Unbound") || null;
+            const prompt = displayedTextItems(field).find(item => displayedText(item) === "None") || null;
             verify(prompt !== null);
             compare(prompt.font.pixelSize, Theme.text.kbd.size);
             compare(prompt.color, Qt.color(Theme.textField.placeholder));
@@ -443,7 +443,7 @@ Item {
         }
 
         function test_clear_unbinds() {
-            press(field, "Unbind");
+            press(field, "Remove shortcut");
             compare(JSON.stringify(root.events), '["cleared"]');
         }
 

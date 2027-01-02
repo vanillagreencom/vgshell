@@ -136,7 +136,7 @@ function toolsView(requirements) {
     return { tools: lacking.concat(installed), text: installed.length + " of " + tools.length + " installed" };
 }
 // The word a tool's state reads as in that list, plain text.
-var TOOL_WORDS = { present: "Installed", missing: "Not installed", outdated: "Outdated", "unavailable-architecture": "Not available" };
+var TOOL_WORDS = { present: "Installed", missing: "Not installed", outdated: "Too old", "unavailable-architecture": "Not available" };
 // The command the core reads and stores a plugin's keys with
 // (PluginLogic.secretRequest).
 var KEY_TOOL = "secret-tool";

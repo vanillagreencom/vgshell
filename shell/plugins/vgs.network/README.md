@@ -15,10 +15,10 @@ Network joins Wi-Fi and shows your Wi-Fi and Ethernet connections. It has a bar 
 - Shows the same addresses for an Ethernet device when you open its row.
 - Chooses Cloudflare, Google, the network default or your own DNS servers in System Settings. Each change opens a terminal for review and confirmation. On NixOS, the terminal shows the system configuration instructions.
 - Sign in opens a network's sign-in page, such as on hotel or airport Wi-Fi.
-- If you can’t get online because the Wi-Fi network’s router was ignored, **Use router** adds a route for this visit and keeps your saved settings. If the network supplies a new default route during the same visit, both routes can stay active until you disconnect.
+- If a Wi-Fi network is connected but this computer does not use it for the internet, **Use it for the internet** adds a route for this visit and keeps your saved settings. If the network supplies a new default route during the same visit, both routes can stay active until you disconnect.
 - Share QR code joins another device to a saved network. VGS does not keep the QR code.
 - Says why when the network service is missing, stopped or refuses access.
 
 ## Setup
 
-Show disconnected icon keeps the network icon in the bar while disconnected. When the tool for details or for sharing is missing, Network offers to install it.
+**Show icon when not connected** keeps the network icon in the bar without a connection. When the tool for details or for sharing is missing, Network offers to install it.

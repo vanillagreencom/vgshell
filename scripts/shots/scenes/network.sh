@@ -141,7 +141,7 @@ scene_network() { # MODE
     else
       # The before revision has no DNS field. Frame the same bottom part
       # of Network, where the field is added above the Bar section.
-      ipc smoke revealText window vgs.system Field 'Show disconnected icon' >/dev/null || fail "DNS before: Network's last field did not scroll into view"
+      ipc smoke revealText window vgs.system Field 'Show icon when not connected' >/dev/null || fail "DNS before: Network's last field did not scroll into view"
     fi
     park_pointer
     take "network-$1-dns-$dns_case"
@@ -317,7 +317,7 @@ GENERAL.CON-UUID:"
   expect_poll "the $2's network is joined" True network_shot_joined
   if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-router"'; then
     expect_poll "the $2 offers the ignored router" true ipc smoke readMatchingDescendant "$3" vgs.network Callout objectName network-router visible
-    expect "the $2 offers the router action" '"Use router"' ipc smoke readMatchingDescendant "$3" vgs.network Callout objectName network-router linkText
+    expect "the $2 offers the router action" '"Use it for the internet"' ipc smoke readMatchingDescendant "$3" vgs.network Callout objectName network-router linkText
   fi
   park_pointer
   if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-router"'; then

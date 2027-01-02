@@ -254,7 +254,7 @@ function suite(ctx, check) {
         [reachView.run.args, laterOf(reachView)], [["gum"], [["aur", "agent-browser-bin"]]]);
     // noticeTitle: [name, view, want as the verb, the count and the noun
     // the title reads]. The count is the number of entries the view draws
-    // whose chip reads Missing or Outdated, its later ones included, so an
+    // whose chip reads Missing or Too old, its later ones included, so an
     // outdated optional entry counts and a missing optional one does not; a
     // view of missing optional entries alone counts them all under "can
     // use".
@@ -278,7 +278,7 @@ function suite(ctx, check) {
         ["a notice with no package counts requirements, its optional ones left out", ctx.noticeView(needs, allMissing, {}, { id: "acme.needs", commands: allMissing, required: ["vgs-one"] }, null), ["needs", 2, "requirement"]],
         ["a notice of a required package and an optional one counts the required one", ctx.noticeView(needs, ["vgs-one", "vgs-two"], {}, { id: "acme.needs", commands: ["vgs-one", "vgs-two"], required: ["vgs-one", "vgs-two"] }, ARCH), ["needs", 1, "package"]],
         ["a notice of an optional package alone needs nothing", optionalView, ["can use", 1, "package"]],
-        ["a notice counts an outdated optional package, drawn Outdated, and leaves out a missing optional one", mixedView, ["needs", 2, "update"]],
+        ["a notice counts an outdated optional package, drawn Too old, and leaves out a missing optional one", mixedView, ["needs", 2, "update"]],
     ];
     for (const [name, view, want] of titleRows) {
         const read = titleReads(ctx.noticeTitle("Owner", view));
@@ -291,15 +291,15 @@ function suite(ctx, check) {
     // Each chip's state reads in the tone its Requirements row draws
     // (requirementBadge): a missing required tool Missing in the danger
     // tone, a missing optional one Optional in the info tone, and an
-    // outdated one Outdated in the warning tone, optional or not.
+    // outdated one Too old in the warning tone, optional or not.
     const badgeOf = e => [e.chip === undefined ? e.name : e.chip, e.badge.text, e.badge.tone];
     check("requirementRows: each row's badge reads its state in its tone", ctx.requirementRows(needs, ["vgs-one", "vgs-two"], {}).map(badgeOf),
-        [["vgs-one", "Missing", "danger"], ["vgs-two", "Optional", "info"], ["vgs-bare", "Present", "success"], ["sh", "Present", "success"], ["vgs-nix", "Present", "success"]]);
+        [["vgs-one", "Missing", "danger"], ["vgs-two", "Optional", "info"], ["vgs-bare", "Installed", "success"], ["sh", "Installed", "success"], ["vgs-nix", "Installed", "success"]]);
     check("noticeView: a missing required package's chip reads Missing in the danger tone, a missing optional one Optional in the info tone",
         ctx.noticeView(needs, ["vgs-one", "vgs-two"], {}, { id: "acme.needs", commands: ["vgs-one", "vgs-two"], required: ["vgs-one", "vgs-two"] }, ARCH).drawn.map(badgeOf),
         [["one", "Missing", "danger"], ["two-git", "Optional", "info"]]);
-    check("noticeView: an outdated package's chip reads Outdated in the warning tone, optional or not", mixedView.drawn.map(badgeOf),
-        [["old", "Outdated", "warning"], ["pi", "Outdated", "warning"], ["vox", "Optional", "info"]]);
+    check("noticeView: an outdated package's chip reads Too old in the warning tone, optional or not", mixedView.drawn.map(badgeOf),
+        [["old", "Too old", "warning"], ["pi", "Too old", "warning"], ["vox", "Optional", "info"]]);
     // noticeUnchanged names an optional package the install left missing
     // as optional, so the notice says so rather than reporting a failure.
     check("noticeUnchanged: an install that left an optional package missing names it optional",
@@ -480,7 +480,7 @@ function suite(ctx, check) {
     const themes = ctx.hyprlandSection({}, binder("vgs.themes", "themes", "SUPER+SHIFT+T"));
     const keyhintsUnbound = ctx.hyprlandSection({ plugins: [{ id: "vgs.keyhints", keys: { toggle: null } }] }, binder("vgs.keyhints", "toggle", "SUPER+SLASH"));
     const keyhintsMoved = ctx.hyprlandSection({ plugins: [{ id: "vgs.keyhints", keys: { toggle: "SUPER+SHIFT+K" } }] }, binder("vgs.keyhints", "toggle", "SUPER+SLASH"));
-    const QUESTION = "Let VGS manage its Hyprland settings?";
+    const QUESTION = "Connect VGS to Hyprland?";
     const CONNECT = [{ label: "Connect", role: "accept", answer: "connect" }, { label: "Not now", role: "cancel", answer: "decline" }];
     const CLOSE = [{ label: "Close", role: "cancel", answer: "close" }];
     const LINK = { text: "hyprland.lua", path: "hypr/hyprland.lua" };
@@ -497,7 +497,7 @@ function suite(ctx, check) {
         failure: view.failure,
         busy: view.busy
     });
-    const welcome = (lineCount, keys, asking, failure, busy, link) => ({ welcome: true, title: "Welcome to VGS", message: "", lineCount, link: link === undefined ? LINK : link, keys, keysTitle: "Quick commands", actions: asking ? CONNECT : CLOSE, failure: failure || "", busy: busy === true });
+    const welcome = (lineCount, keys, asking, failure, busy, link) => ({ welcome: true, title: "Welcome to VGS", message: "", lineCount, link: link === undefined ? LINK : link, keys, keysTitle: "Shortcuts to start with", actions: asking ? CONNECT : CLOSE, failure: failure || "", busy: busy === true });
     const question = { welcome: false, title: QUESTION, message: "", lineCount: 1, link: LINK, keys: [], keysTitle: "", actions: CONNECT, failure: "", busy: false };
     const keyLine = (shortcut, text) => ({ shortcut, text });
     const keyHintsLine = keyLine("SUPER+SLASH", "shows every key VGS adds.");
@@ -708,8 +708,8 @@ const CONTROLS = [
     ["a missing package left by an install says whether it is optional", "return r.package.name !== row.package.name || r.optional;", "return false;"],
     ["a missing required tool draws in the danger tone", "{ text: \"Missing\", tone: \"danger\" }", "{ text: \"Missing\", tone: \"warning\" }"],
     ["a missing optional tool draws Optional in the info tone", "optional ? { text: \"Optional\", tone: \"info\" } : ", "false ? { text: \"Optional\", tone: \"info\" } : "],
-    ["an outdated tool draws in the warning tone", "{ text: \"Outdated\", tone: \"warning\" }", "{ text: \"Outdated\", tone: \"danger\" }"],
-    ["a notice entry reads Outdated for an update", "requirementBadge(g.architecture !== undefined ? \"unavailable-architecture\" : g.update ? \"outdated\" : \"missing\", g.optional)", "requirementBadge(g.architecture !== undefined ? \"unavailable-architecture\" : \"missing\", g.optional)"],
+    ["an outdated tool draws in the warning tone", "{ text: \"Too old\", tone: \"warning\" }", "{ text: \"Too old\", tone: \"danger\" }"],
+    ["a notice entry reads Too old for an update", "requirementBadge(g.architecture !== undefined ? \"unavailable-architecture\" : g.update ? \"outdated\" : \"missing\", g.optional)", "requirementBadge(g.architecture !== undefined ? \"unavailable-architecture\" : \"missing\", g.optional)"],
     ["a group is optional only while each requirement is", "            held.optional = held.optional && row.optional;\n", ""],
     ["a view lists only the packages its press handles", "entries.filter(function (e) { return e.manager === pressed.manager; })", "entries"],
     ["a press updates only a package of its own manager", "e.manager === group.manager && e.chip === name && e.update", "e.chip === name && e.update"],

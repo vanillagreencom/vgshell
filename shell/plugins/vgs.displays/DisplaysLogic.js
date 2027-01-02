@@ -54,14 +54,14 @@ var SCALE_CANDIDATES = [1, 1.25, 4 / 3, 1.5, 1.6, 5 / 3, 1.75, 2, 2.25, 2.5, 3];
 var COLOUR_KEYS = ["cm", "bitdepth", "sdrbrightness", "sdrsaturation"];
 var HDR_MODES = ["hdr", "hdredid"];
 var COLOUR_MODE_LABELS = {
-    auto: "Automatic", srgb: "Standard (sRGB)", wide: "Wide (BT.2020)", edid: "As the display reports",
-    hdr: "HDR", hdredid: "HDR, as the display reports", dcip3: "DCI-P3", dp3: "Display P3", adobe: "Adobe RGB"
+    auto: "Automatic", srgb: "Standard (sRGB)", wide: "Wide (BT.2020)", edid: "The display's own",
+    hdr: "HDR", hdredid: "HDR, the display's own", dcip3: "DCI-P3", dp3: "Display P3", adobe: "Adobe RGB"
 };
 var DEPTH_CHOICES = [{ value: 8, label: "8-bit" }, { value: 10, label: "10-bit" }];
 // The HDR levels, each a multiplier Hyprland applies to SDR content on an
 // HDR display. Hyprland takes any one above zero; the slider offers half
 // to double.
-var SDR_LEVELS = [{ key: "sdrbrightness", label: "HDR brightness" }, { key: "sdrsaturation", label: "HDR saturation" }];
+var SDR_LEVELS = [{ key: "sdrbrightness", label: "Non-HDR brightness" }, { key: "sdrsaturation", label: "Non-HDR saturation" }];
 var SDR_FROM = 0.5;
 var SDR_TO = 2;
 var SDR_STEP = 0.05;
@@ -457,11 +457,11 @@ function dirtyRules(draft, saved) {
 }
 
 function countdownText(seconds) {
-    return "Keep these display settings? Reverting in " + Math.max(0, Math.ceil(seconds)) + " s";
+    return "Keep these display settings? " + countdownDetail(seconds);
 }
 
 function countdownDetail(seconds) {
-    return "Reverting in " + Math.max(0, Math.ceil(seconds)) + " s";
+    return "Without an answer, the earlier settings come back in " + Math.max(0, Math.ceil(seconds)) + " s";
 }
 
 // VALUE as a refusal shows it: JSON, cut to 60 characters.
@@ -872,7 +872,7 @@ function screenChoices(displays, outputs) {
     displays.forEach(function (d) {
         if (!d.assigned) d.outputs.forEach(function (name) { helperLit[name] = true; });
     });
-    var choices = [{ label: "No screen", value: "" }];
+    var choices = [{ label: "None", value: "" }];
     outputGroups(outputs).forEach(function (g) {
         if (g.names.some(function (name) { return helperLit[name] === true; })) return;
         choices.push({ label: groupLabel(g), value: g.identifier });
@@ -1063,9 +1063,9 @@ function stepState(step, texts) {
     switch (state) {
     case "ready": return { tone: "ok", text: "Allowed", action: false };
     case "needed": return { tone: "warning", text: "Needs your permission", action: true };
-    case "nixos": return { tone: "warning", text: "Needs your NixOS configuration", action: true };
+    case "nixos": return { tone: "warning", text: "Needs a change in your NixOS configuration", action: true };
     case "absent": return { hidden: true };
-    case "denied": return { tone: "warning", text: texts.denied, action: false, available: false, hint: "The system holds this access, and VGS leaves it as it is" };
+    case "denied": return { tone: "warning", text: texts.denied, action: false, available: false, hint: "An administrator of this computer can allow it" };
     case "unknown": return { tone: "warning", text: "Access could not be checked", action: false, available: false, hint: "VGS checks again each time you open Settings" };
     }
     throw new Error("displays: step state " + JSON.stringify(state) + " is not one of " + STEP_STATES.join(", "));
@@ -1120,10 +1120,10 @@ function statusValues(resolved, backends, runs, steps, missing, assignmentsError
         displays: { state: listState, items: resolved === null ? [] : displaysValue(resolved, runs) },
         assignments: { entries: resolved === null ? [] : resolved.assignments, error: assignmentsError },
         appleAccess: stepState(steps === null ? null : steps["apple-displays"], {
-            denied: "Apple display access is blocked on this system"
+            denied: "VGS is not allowed to change the brightness of Apple displays on this computer"
         }),
         ddcAccess: stepState(steps === null ? null : steps["i2c-dev"], {
-            denied: "DDC access isn't supported on this system"
+            denied: "VGS is not allowed to change the brightness of external displays on this computer"
         }),
         ddcTool: toolState(missing, TOOL_COMMANDS.ddcTool, true),
         backlightTool: toolState(missing, TOOL_COMMANDS.backlightTool, backends !== null && backends.backlight.state === "missing")
@@ -1171,7 +1171,7 @@ function accessKey(display) {
 // last good items, so the line says they may be out of date.
 function listText(state, count) {
     switch (state) {
-    case "pending": return count === 0 ? "Reading displays" : "";
+    case "pending": return count === 0 ? "Checking your displays…" : "";
     case "ready": return count === 0 ? "No display with brightness control" : "";
     case "failed": return count === 0 ? "Displays could not be read." : "Displays could not be read again, so these may be out of date.";
     }
@@ -1182,7 +1182,7 @@ function listText(state, count) {
 // refusal or null. A write failure leaves the choice in force until VGS
 // restarts; any other refusal is a file the service did not read.
 function savedChoicesText(error) {
-    if (error === null) return "These displays or screens are not connected now.";
+    if (error === null) return "You matched these displays to their connections yourself. Not all of them have to be connected now.";
     if (error.indexOf("refused: assignments=unwritten ") === 0) return "Your choice could not be saved and will be lost when VGS restarts.";
     return "The saved choices could not be read. Your next choice replaces them.";
 }

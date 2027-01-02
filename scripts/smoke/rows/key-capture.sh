@@ -10,7 +10,7 @@
 # SUPER+SHIFT+T names the Themes plugin, whose shortcut asks for the same key,
 # with Settings' reference to that plugin's Keys section. A user-config
 # clash keeps its file link and three existing actions without that reference,
-# and the field's Unbind button, clicked, stores null; Themes ends the row
+# and the field's Remove shortcut button, clicked, stores null; Themes ends the row
 # enabled or disabled as the row found it, since the themes row leaves
 # Black current and an enabled Themes draws it. The control starts a tree whose key capture owner
 # sends no enter: Hyprland stays in its default map, the user bind takes
@@ -151,10 +151,10 @@ expect "enabling Themes, whose shortcut asks for SUPER+SHIFT+T, is allowed" ok i
 kc_loaded "enabling Themes" vgs.themes:themes "65 t"
 kc_capture "SUPER+SHIFT+T" SUPER+SHIFT+T "$sandbox/key-capture-none" -M logo -M shift -k t -m shift -m logo
 expect_poll "the field names the Themes shortcut and links its Settings Keys" '"Also used by Themes (themes). [Settings/Keys](page:vgs.themes/Settings/Keys)"' settings_key_field conflict
-kc_reveal_unbind() { local at; at="$(ipc smoke revealText window vgs.settings IconButton Unbind)" || return; [[ $at != absent ]] && echo shown || echo absent; }
-expect "the Unbind button is scrolled into view" shown kc_reveal_unbind
-click_in window:Plugins window vgs.settings IconButton Unbind || fail "the click on the field's Unbind button failed"
-expect_poll "the Unbind button stores null for the shortcut" null settings_key
+kc_reveal_unbind() { local at; at="$(ipc smoke revealText window vgs.settings IconButton "Remove shortcut")" || return; [[ $at != absent ]] && echo shown || echo absent; }
+expect "the Remove shortcut button is scrolled into view" shown kc_reveal_unbind
+click_in window:Plugins window vgs.settings IconButton "Remove shortcut" || fail "the click on the field's Remove shortcut button failed"
+expect_poll "the Remove shortcut button stores null for the shortcut" null settings_key
 key_reset "key capture end"
 
 # The control: no enter request. The user bind takes the keys.

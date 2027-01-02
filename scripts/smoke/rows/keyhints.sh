@@ -161,7 +161,7 @@ unset kh_record_reader
 hypr_lua_save keyhints
 kh_lua
 expect "the nested instance reloads with the Key Hints harness bind without configuration errors" '[]' hypr_reload_errors
-kh_user_hint='"Taken by your key: Smoke keyhints t"'
+kh_user_hint='"Your Hyprland config already uses this: Smoke keyhints t"'
 
 kh_voice_before="$(plugin_enabled vgs.voice)" || kh_voice_before=unread
 kh_themes_before="$(plugin_enabled vgs.themes)" || kh_themes_before=unread

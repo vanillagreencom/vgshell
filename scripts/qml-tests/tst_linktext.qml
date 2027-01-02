@@ -471,7 +471,7 @@ Item {
         // a position past the new text logs a QTextCursor warning, which
         // fails this file.
         function test_a_shorter_text_is_measured_with_its_own_run() {
-            changing.text = "Overridden by your Hyprland config";
+            changing.text = "Your Hyprland config decides this";
             changing.text = "Set by your Hyprland config";
             changing.text = "Hyprland config sets 10 px";
             compare(changing.run, [0, 15]);

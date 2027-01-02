@@ -168,6 +168,25 @@ Item {
             explainedLabel.marksHelp = true;
         }
 
+        // A row whose help goes keeps its plain label: no dots, no Tab stop
+        // and nothing to open.
+        function test_only_a_label_with_help_is_dotted_and_opens_data() {
+            return [
+                { tag: "with help", info: "A condition for this setting.", dotted: true },
+                { tag: "without help", info: "", dotted: false }
+            ];
+        }
+        function test_only_a_label_with_help_is_dotted_and_opens(data) {
+            const row = createTemporaryQmlObject("import qs.Ui; FormRow { y: 860; width: 420; label: 'Sensitivity'; info: 'Help that goes.'; Switch { size: 'sm' } }", root);
+            const help = labelOf(row);
+            tryVerify(() => help.underlined.length > 0, 1000, "the label starts with its dots");
+            row.info = data.info;
+            tryCompare(help.underlined, "length", data.dotted ? 1 : 0, 1000, "the dotted underline");
+            compare(help.activeFocusOnTab, data.dotted, "the Tab stop");
+            mouseClick(help, Theme.space.xs, help.height / 2);
+            compare(help.infoOpen, data.dotted, "a click opens the help");
+        }
+
         function test_the_label_stands_left_and_the_control_right() {
             for (const row of [plain, filled])
                 compare(row.height, Theme.row.height);

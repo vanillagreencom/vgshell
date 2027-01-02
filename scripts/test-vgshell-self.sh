@@ -854,6 +854,7 @@ rm -- "$repair_checkout/$repair_file"
 printf 'edited\n' >"$repair_checkout/config/shell.json"
 inst_env=()
 INST_BIN="$repair_checkout/bin/vgshell" on_terminal n self repair
+check "the repair question says what is lost before its refusal" grep -qF "Repair VGS? Files of VGS in $repair_checkout that you changed are replaced. You cannot undo this. [y/N] vgshell: refused: declined=repair" "$tmp/out"
 check "declining checkout repair keeps edited files" test "$(cat "$repair_checkout/config/shell.json")" == edited
 check "declining checkout repair keeps missing files absent" test ! -e "$repair_checkout/$repair_file"
 INST_BIN="$repair_checkout/bin/vgshell" on_terminal y self repair

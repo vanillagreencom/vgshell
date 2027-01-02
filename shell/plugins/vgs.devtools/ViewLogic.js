@@ -204,8 +204,8 @@ function shaped(name, value) {
         return isObject(value) && isObject(value.mise) && typeof value.mise.present === "boolean" && isObject(value.sections)
             && Array.isArray(value.other) && TOOL_SECTIONS.every(function (s) { return s.key === "other" || Array.isArray(value.sections[s.key]); });
     case "requirements":
-        return isObject(value) && Array.isArray(value.core) && isObject(value.plugins)
-            && Object.keys(value.plugins).every(function (id) { return Array.isArray(value.plugins[id]); });
+        return isObject(value) && Array.isArray(value.core) && isObject(value.plugins) && isObject(value.names)
+            && Object.keys(value.plugins).every(function (id) { return Array.isArray(value.plugins[id]) && typeof value.names[id] === "string"; });
     case "vgs":
         return isObject(value) && hasOwn(value, "version") && hasOwn(value, "method") && hasOwn(value, "behind") && hasOwn(value, "error");
     case "updates":
@@ -240,18 +240,20 @@ function readAnswer(name, code, stdout, stderr) {
 }
 
 // The missing requirements of a doctor report, the core's first and then
-// each plugin's in id order: { owner, name, purpose, optional, package },
-// `owner` "core" or the plugin id, `package` { manager, name } or null.
+// each plugin's in id order: { owner, ownerName, name, title, purpose,
+// optional, package }, `owner` "core" or the plugin id, `name` the command
+// or service that Install takes, `ownerName` and `title` their names for a
+// person, `package` { manager, name } or null.
 function missingRequirements(report) {
     var out = [];
-    function add(owner, rows) {
+    function add(owner, ownerName, rows) {
         rows.forEach(function (row) {
             if (row.state !== "missing") return;
-            out.push({ owner: owner, name: row.name, purpose: row.purpose, optional: row.optional === true, package: row.package === undefined ? null : row.package });
+            out.push({ owner: owner, ownerName: ownerName, name: row.name, title: row.title, purpose: row.purpose, optional: row.optional === true, package: row.package === undefined ? null : row.package });
         });
     }
-    add("core", report.core);
-    Object.keys(report.plugins).sort().forEach(function (id) { add(id, report.plugins[id]); });
+    add("core", "VGS", report.core);
+    Object.keys(report.plugins).sort().forEach(function (id) { add(id, report.names[id], report.plugins[id]); });
     return out;
 }
 
@@ -532,12 +534,12 @@ function requirementRow(requirement, index) {
         key: "vgs/requirement/" + index + "/" + requirement.owner + "/" + requirement.name,
         section: "vgs",
         id: requirement.name,
-        name: requirement.name,
+        name: requirement.title,
         icon: "package",
         brand: "",
         tile: "neutral",
-        secondary: (requirement.owner === "core" ? "VGS" : requirement.owner) + " · " + requirement.purpose,
-        chips: [{ text: "Missing", tone: requirement.optional ? "neutral" : "warning" }],
+        secondary: requirement.ownerName + " · " + requirement.purpose,
+        chips: [{ text: "Not installed", tone: requirement.optional ? "neutral" : "warning" }],
         channels: [],
         actions: [],
         lines: [],

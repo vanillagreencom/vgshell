@@ -2333,6 +2333,7 @@ PY
       esac
     }
     displays_listed() { echo 3; }
+    displays_hdr_shot() { :; }
     window_panes() { echo "[\"vgs.displays\"]"; }
     for scenario in reload stale blocked; do
       failures=0

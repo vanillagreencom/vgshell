@@ -13,4 +13,4 @@ Mouse sets pointer speed, scrolling and touchpad options. It is for anyone who w
 
 ## Setup
 
-A setting you change here applies over your own Hyprland config. Where your config sets another value, the row shows it and offers Use my Hyprland value, which makes VGS stop setting it.
+A setting you change here applies over your own Hyprland config. Where your config sets another value, the row shows it and offers Use Hyprland value, which makes VGS stop setting it.

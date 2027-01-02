@@ -871,7 +871,7 @@ function suite(ctx, configLogic, check) {
         ["two configuration screens, each a More settings row", { tui: { configure: Object.assign({ entry: { label: "Configure", icon: "wrench", group: "Acme", settings: true } }, fix), tune: Object.assign({ entry: { label: "Tune", icon: "wrench", group: "Acme", settings: true } }, fix) } }, "tui.tune.entry page-row=duplicate-label"],
         ["a configuration screen a status entry opens beside another", { tui: { configure: Object.assign({ entry: { label: "Configure", icon: "wrench", group: "Acme", settings: true } }, fix), tune: Object.assign({ entry: { label: "Tune", icon: "wrench", group: "Acme", settings: true } }, fix) },
             status: { fixing: { type: "state", label: "Fixing", action: { label: "Tune", tui: "tune" } } } }, ""],
-        ["each page label the page draws itself", { schema: { again: { type: "boolean", label: "Show on the bar", group: "Other" } }, settings: { again: false } }, "schema.again page-row=page-label"]
+        ["each page label the page draws itself", { schema: { again: { type: "boolean", label: "Show in bar", group: "Other" } }, settings: { again: false } }, "schema.again page-row=page-label"]
     ]) {
         const judged = ctx.validateManifest(withPageRows(keys), "/p");
         check("pageRows: " + name, judged.ok ? "" : refusal === "" ? judged.error : judged.error.slice(0, refusal.length), refusal);

@@ -4,7 +4,7 @@
 # compiles acme.drift before the core changes and leaves acme.drift-b
 # unbuilt. The core watcher sees the sandbox copy's qs.Ui/qmldir
 # modification, while the new DriftMark.qml file alone would not count,
-# and raises Restart to update without a plugin rescan. A rescan after that
+# and raises Restart VGS to finish the update without a plugin rescan. A rescan after that
 # change holds the manifest map, so the open panel keeps its old snapshot
 # and the unbuilt copy is refused with `refused: restart=owed`, not built
 # against the changed core. The owed notice waits while a floating TUI is
@@ -336,7 +336,7 @@ printf 'DriftMark 1.0 DriftMark.qml\n' >>"$drift_qmldir"
 expect_poll "the core watcher raises restart debt without a rescan" true drift_owed
 expect "the restart notice was raised once" "$((owed_logs + 1))" log_lines 'notices: restart=owed'
 expect_poll "the restart notice is the one notice surface" 1 layer_count vgs:notice
-expect_poll "the restart notice names the action" '"Restart to update"' drift_drawn title
+expect_poll "the restart notice names the action" '"Restart VGS to finish the update"' drift_drawn title
 expect "the restart notice offers Restart and Not now" '["Restart", "Not now"]' drift_drawn actions
 expect "the restart notice draws no Show command row" '[]' drift_drawn rows
 expect "no row of the notice's body draws a command" '[]' drift_drawn rows
@@ -403,7 +403,7 @@ expect_run_end "the second core TUI's run ends" core/doctor
 expect_log "the check after repair reads a Qt match" 1 'notices: restart-compatibility=match$'
 expect "repair presents the same debt without raising it again" "$((owed_logs + 2))" log_lines 'notices: restart=owed'
 expect_poll "the restart notice is one surface again" 1 layer_count vgs:notice
-expect_poll "the same Restart to update notice returns" '"Restart to update"' drift_drawn title
+expect_poll "the same Restart VGS to finish the update notice returns" '"Restart VGS to finish the update"' drift_drawn title
 expect "the returned notice offers Restart and Not now" '["Restart", "Not now"]' drift_drawn actions
 expect_poll "the restart notice holds the keyboard" true ipc smoke noticeFocused
 expect_poll "Restart holds the keyboard first" '"Restart"' drift_drawn focused
@@ -422,7 +422,7 @@ expect_poll "the third core TUI's run is live" busy key_idle core/doctor
 printf '%s\n' match >"$drift_engine_state"
 release_runs
 expect_run_end "the third core TUI's run ends" core/doctor
-expect_poll "the restart notice returns after the second repair" '"Restart to update"' drift_drawn title
+expect_poll "the restart notice returns after the second repair" '"Restart VGS to finish the update"' drift_drawn title
 expect_poll "the returned notice holds the keyboard" true ipc smoke noticeFocused
 expect_poll "Restart holds the keyboard again" '"Restart"' drift_drawn focused
 
@@ -508,7 +508,7 @@ drift_restore_fonts
 rm -- "${drift_db:?}/db.lck"
 expect_poll "the core watcher raises restart debt once the package lock goes" true drift_owed
 expect_poll "the restart notice after the transaction is the one notice surface" 1 layer_count vgs:notice
-expect_poll "the restart notice after the transaction names the action" '"Restart to update"' drift_drawn title
+expect_poll "the restart notice after the transaction names the action" '"Restart VGS to finish the update"' drift_drawn title
 expect_poll "the restart notice maps the shell's font copies and no bundled font file" copies drift_copies
 expect "the restart notice maps no fallback face the shell did not map before" none drift_faces "$drift_faces_before"
 
@@ -556,7 +556,7 @@ rm -- "${drift_fonts:?}/InterVariable.ttf"
 cat -- "$drift_fonts/JetBrainsMono-Variable.ttf" >"$drift_fonts/InterVariable.ttf"
 expect_poll "the core watcher raises restart debt for the rewritten font" true drift_owed
 expect_poll "the restart notice after the rewrite is the one notice surface" 1 layer_count vgs:notice
-expect_poll "the restart notice after the rewrite names the action" '"Restart to update"' drift_drawn title
+expect_poll "the restart notice after the rewrite names the action" '"Restart VGS to finish the update"' drift_drawn title
 drift_text="$(drift_message)" || fail "the restart notice's message is unreadable"
 drift_read_poll "the restart notice first drawn after the rewrite reads as its message" notice-rewritten "$drift_text"
 expect "the restart notice maps the start's font copies and no bundled font file" copies drift_copies

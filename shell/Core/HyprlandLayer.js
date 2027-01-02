@@ -14,8 +14,8 @@
 var REGENERATE = "vgshell hypr render";
 
 var CONSENT = {
-    title: "Let VGS manage its Hyprland settings?",
-    message: "One line at the top of hyprland.lua loads the keys, border colours and blur rules VGS generates. VGS changes no other line of that file.",
+    title: "Connect VGS to Hyprland?",
+    message: "VGS adds one line at the top of your hyprland.lua and changes nothing else in it. Without it, the shortcuts of VGS and its settings for windows, displays, keyboard and mouse do not work.",
     connect: "Connect",
     decline: "Not now"
 };

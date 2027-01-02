@@ -530,7 +530,7 @@ Item {
                     GroupList {
                         rowStyle: "settings"
                         width: settingsGroup.width
-                        FormRow { label: "Show on the bar"; width: parent.width; Switch { size: "sm"; checked: true } }
+                        FormRow { label: "Show in bar"; width: parent.width; Switch { size: "sm"; checked: true } }
                         Field { label: "Refresh"; inline: true; hint: "How often the forecast loads"; width: parent.width; Select { width: parent.width; model: ["Every 15 minutes", "Every hour"] } }
                         Field {
                             label: "Weather key"
