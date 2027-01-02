@@ -1026,6 +1026,28 @@ Item {
             compare(root.calls[root.calls.length - 1], ["pollSeconds", 60]);
         }
 
+        function test_device_labels_values_and_copy_actions_share_their_baseline() {
+            const body = openPane();
+            const section = findIn(body, "tailscale-device-section");
+            const texts = displayedTextItems(section);
+            const text = words => texts.find(item => displayedText(item) === words);
+            const baseline = item => item.mapToItem(section, 0, item.baselineOffset).y;
+            for (const [label, value, action] of [
+                ["Name", "desk", ""],
+                ["Tailscale address", "100.64.0.1", "tailscale-self-address"],
+                ["DNS name", "desk.tail-fixture.ts.net", "tailscale-self-dns"]
+            ]) {
+                const name = find(section, item => item instanceof InfoButton && item.title === label)?.labelItem;
+                const reading = text(value);
+                verify(name !== undefined && reading !== undefined, label + " shows its value");
+                fuzzyCompare(baseline(reading), baseline(name), 0.01, label + " and its value share a baseline");
+                if (action !== "") {
+                    const copy = findIn(section, action);
+                    fuzzyCompare(baseline(copy), baseline(name), 0.01, label + " and Copy share a baseline");
+                }
+            }
+        }
+
         function test_the_pane_shows_its_lists_in_open_sections() {
             compare(named("tailscale-network-devices").expanded, false, "the flyout opens its devices closed");
             const body = openPane();

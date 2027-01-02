@@ -2,6 +2,7 @@ import QtQuick
 import QtTest
 import Quickshell.Hyprland
 import qs.Core
+import qs.Commons
 import qs.Ui as Ui
 
 // Test the shipped Keyboard components through the normal QML test
@@ -149,6 +150,21 @@ Item {
             editor.answer(true);
             compare([list.rows.map(row => row.key), held()], [[us, it], it]);
         }
+        function test_add_layout_follows_the_layout_row_spacing() {
+            setSources("us,de", ",nodeadkeys");
+            buildEditor();
+            const list = root.descendant(editor, "inputSources");
+            const add = root.descendant(editor, "addInputSource").focusItem;
+            const [first, last] = list.rows.map(row =>
+                root.descendant(list, item => item.modelData === row.key && item.control !== undefined));
+            const top = item => item.mapToItem(editor, 0, 0).y + Theme.inkAbove(item);
+            const bottom = item => item.mapToItem(editor, 0, item.height).y - Theme.inkBelow(item);
+            const layoutsGap = top(last) - bottom(first);
+            const addGap = top(add) - bottom(last);
+            verify(layoutsGap > 0 && addGap >= layoutsGap - 1,
+                "the Add layout gap (" + addGap + ") follows the layout gap (" + layoutsGap + ")");
+        }
+
         function test_add_keeps_selected_variant() {
             buildEditor();
             const addRow = root.descendant(editor, "addInputSource");

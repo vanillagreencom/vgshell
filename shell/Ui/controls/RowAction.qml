@@ -83,6 +83,7 @@ T.Button {
 
     implicitWidth: implicitContentWidth
     implicitHeight: implicitContentHeight
+    baselineOffset: contentItem.y + label.y + label.baselineOffset
     padding: 0
     hoverEnabled: !lockState.locked
     PointerCursor { enabled: !lockState.locked }

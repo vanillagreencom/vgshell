@@ -137,18 +137,36 @@ Column {
             id: layoutSource
             setting: "layouts"
             labelColumn: false
-            EntryList {
-                id: sourceList
-                objectName: "inputSources"
-                // The row's, past the column it keeps for one control.
+            GroupList {
                 width: layoutSource.width
-                rows: Logic.sourceRows(root.sources, root.catalog)
-                onActed: (key, action) => {
-                    if (action.key === "system") root.useSystemLayout();
-                    else if (action.key === "remove") root.saveSources(Logic.removeSource(root.sources, placeOf(key)));
-                    else root.moveSource(key, action.key === "up" ? -1 : 1);
+                rowStyle: "settings"
+                EntryList {
+                    id: sourceList
+                    objectName: "inputSources"
+                    width: parent.width
+                    attached: true
+                    rows: Logic.sourceRows(root.sources, root.catalog)
+                    onActed: (key, action) => {
+                        if (action.key === "system") root.useSystemLayout();
+                        else if (action.key === "remove") root.saveSources(Logic.removeSource(root.sources, placeOf(key)));
+                        else root.moveSource(key, action.key === "up" ? -1 : 1);
+                    }
+                    onAsked: question => root.question = question
                 }
-                onAsked: question => root.question = question
+
+                Disclosure {
+                    id: addRow
+                    objectName: "addInputSource"
+                    width: parent.width
+                    iconName: "plus"
+                    text: "Add layout"
+                    Loader {
+                        width: parent.width
+                        active: addRow.expanded
+                        visible: active
+                        sourceComponent: root.layoutEditor
+                    }
+                }
             }
         }
         KeyboardRow {
@@ -164,19 +182,6 @@ Column {
             role: "hint"
             text: root.catalogStatus.state === "failed" ? "VGS could not read the list of keyboard layouts. Restart VGS to read it again." : "Loading the keyboard layouts…"
             wrapMode: Text.Wrap
-        }
-        Disclosure {
-            id: addRow
-            objectName: "addInputSource"
-            width: parent.width
-            iconName: "plus"
-            text: "Add layout"
-            Loader {
-                width: parent.width
-                active: addRow.expanded
-                visible: active
-                sourceComponent: root.layoutEditor
-            }
         }
     }
 

@@ -263,13 +263,29 @@ Item {
         : controlFirstLine > 0 ? Math.max(Theme.row.height, slotLead + slot.height, labelLead + textHeight)
         : Math.max(Theme.row.height, slot.height, textHeight + (messageHeight > 0 ? Theme.field.gap : 0)))
     readonly property bool centred: beside && controlFirstLine === 0
+    // Text in a reading shares the label's baseline. A row of several
+    // controls can expose its first text baseline through baselineOffset.
+    readonly property real controlBaseline: {
+        const children = slot.visibleChildren;
+        if (children.length !== 1) return 0;
+        const control = children[0];
+        if (control instanceof Label && control.lineCount === 1
+            || control instanceof Row && control.baselineOffset > 0)
+            return control.y + control.baselineOffset;
+        return 0;
+    }
+    readonly property bool sharesBaseline: centred && labelHeight > 0 && labelText.lineCount === 1
+        && messageHeight === 0 && controlBaseline > 0
+    readonly property real labelBaseline: labelText.labelItem.baselineOffset
     readonly property real labelTop: !centred ? labelLead
+        : sharesBaseline ? Math.max(labelText.topForCapCenter(boxHeight), controlBaseline - labelBaseline)
         : messageHeight === 0 && labelText.lineCount <= 1 ? labelText.topForCapCenter(boxHeight)
         : Math.round((boxHeight - (textHeight - textAbove - textBelow)) / 2 - textAbove)
-    readonly property real slotTop: centred ? Math.round((boxHeight - slot.height) / 2) : slotLead
+    readonly property real slotTop: sharesBaseline ? labelTop + labelBaseline - controlBaseline
+        : centred ? Math.round((boxHeight - slot.height) / 2) : slotLead
     readonly property real stateTop: beside || (labelHeight > 0 && valueExtent === 0) ? labelTop + labelHeight : slotTop + controlInk + Theme.field.gap
     readonly property real messageTop: stateTop + stateHeight + stateGap
-    readonly property real ownHeight: Math.max(boxHeight, warning === "" && stateLine === "" ? 0 : stateTop + messageHeight) + subTextRoom
+    readonly property real ownHeight: Math.max(boxHeight, slotTop + slot.height, warning === "" && stateLine === "" ? 0 : stateTop + messageHeight) + subTextRoom
     // The first line of a control that wraps into lines, 0 beside a control of one box.
     readonly property real controlFirstLine: {
         for (const child of slot.children) {

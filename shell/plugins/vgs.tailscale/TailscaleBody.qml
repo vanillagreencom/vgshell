@@ -751,8 +751,10 @@ FocusScope {
                     inline: true
                     Row {
                         spacing: Theme.stack.inline
-                        Label { anchors.verticalCenter: parent.verticalCenter; text: root.tailscale.device.address; role: "body" }
+                        baselineOffset: addressCopy.y + addressCopy.baselineOffset
+                        Label { anchors.baseline: addressCopy.baseline; text: root.tailscale.device.address; role: "body" }
                         RowAction {
+                            id: addressCopy
                             objectName: "tailscale-self-address"
                             text: copier.confirming && root.copiedKey === "self" ? "Copied" : "Copy"
                             onClicked: root.copy("self", root.tailscale.device.address)
@@ -766,8 +768,10 @@ FocusScope {
                     visible: root.tailscale.device.dnsName !== ""
                     Row {
                         spacing: Theme.stack.inline
-                        Label { anchors.verticalCenter: parent.verticalCenter; text: root.tailscale.device.dnsName; role: "body" }
+                        baselineOffset: dnsCopy.y + dnsCopy.baselineOffset
+                        Label { anchors.baseline: dnsCopy.baseline; text: root.tailscale.device.dnsName; role: "body" }
                         RowAction {
+                            id: dnsCopy
                             objectName: "tailscale-self-dns"
                             text: copier.confirming && root.copiedKey === "self-dns" ? "Copied" : "Copy"
                             onClicked: root.copy("self-dns", root.tailscale.device.dnsName)
