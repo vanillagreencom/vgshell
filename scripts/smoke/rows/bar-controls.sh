@@ -10,6 +10,32 @@
 set -euo pipefail
 
 bar_font_family() { ipc smoke readInstance "$(bar_key)" vgs.bar fontFamily; }
+# Compare every left press with the result on its own plugin. A held
+# button's recovery may finish after another press has reached the bar.
+bc_accounting() { # LOG
+  python3 - "$1" <<'PY'
+from collections import Counter
+import re,sys
+presses, results = Counter(), Counter()
+with open(sys.argv[1]) as log:
+    for line in log:
+        match = re.search(r"bar: (press|clicked|missed|drag|empty|unowned) plugin=(\S+)", line)
+        if not match: continue
+        kind, plugin = match.groups()
+        (presses if kind == "press" else results)[plugin] += 1
+print("balanced" if presses and presses == results else "unbalanced")
+PY
+}
+bc_accounting_controls() { # RESULT_PATTERNS...
+  local pattern log="$sandbox/bar-accounting-control.log"
+  expect "each bar press has one result" balanced bc_accounting "$instance_log"
+  for pattern in "$@"; do
+    # Lose one real result, leaving the corresponding press in the log.
+    awk -v pattern="$pattern" '!removed && $0 ~ pattern { removed=1; next } { print } END { if (!removed) exit 1 }' "$instance_log" >"$log" || return 1
+    expect "control: a missing $pattern result leaves a press unanswered" unbalanced bc_accounting "$log"
+  done
+}
+bc_measures='downMs=[0-9]+ dx=[0-9]+ dy=[0-9]+ bx=[0-9]+ by=[0-9]+ dw=-?[0-9]+$'
 expect "the bar API names the family of the bar role" '"JetBrains Mono"' bar_font_family
 # A click on Clock opens the calendar panel on
 # this month, Left and Right and its month buttons switch the month, a
@@ -1102,6 +1128,7 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
       [[ $start == "$failures" ]] || return 1
     done
     expect "the owner's thirty clicks give thirty press lines" 30 log_lines 'bar: press '
+    expect_poll "the thirty presses give thirty clicks" 30 log_lines 'bar: clicked '
     [[ $start == "$failures" ]]
   }
   # Hold at the starting point after a drag out and back, or through
@@ -1161,10 +1188,12 @@ else:
     expect_poll "the Jarvis menu closes" false ipc smoke readInstance "$key" vgs.jarvis frameMenuOpen
     expect_poll "the menu releases its grab" True bc_owner_grabs
     wheel "$x" "$y" 1 || return 1
-    expect "right click and wheel add no press line" 30 log_lines 'bar: press '
+    middle_click "$x" "$y" || return 1
+    expect "right and middle clicks and wheel add no press line" 30 log_lines 'bar: press '
     # Between the left and centre sections of this 3008 px bar.
     click 2200 634 || return 1
     expect_poll "the gap reports one press without a plugin" 1 log_lines 'bar: press plugin=none$'
+    expect_poll "the gap reports an empty bar press" 1 log_lines 'bar: empty plugin=none reason=empty$'
     [[ $start == "$failures" ]] || return 1
     bc_owner_hold drag "$x" "$y" || return 1
     expect_poll "the Jarvis drag ends" false ipc smoke readInstance "$key" vgs.jarvis frameDragging
@@ -1178,7 +1207,7 @@ else:
     bc_owner_hold withdraw "$x" "$y" || return 1
     expect "withdrawal adds one Jarvis press" 12 log_lines 'bar: press plugin=vgs\.jarvis$'
     expect "the gap, drag and withdrawal add three lines" 33 log_lines 'bar: press '
-    expect_poll "withdrawal logs the taken press" 1 log_lines 'bar: missed plugin=vgs\.jarvis reason=taken$'
+    expect_poll "withdrawal logs the taken press" 1 log_lines "bar: missed plugin=vgs\.jarvis reason=taken $bc_measures"
     expect "withdrawal logs only one missed click" 1 log_lines 'bar: missed plugin=vgs\.jarvis '
     expect "withdrawal never toggles Jarvis" 11 log_lines 'summon host: toggle vgs\.jarvis (summon|hide|raise|refused|ignored) '
     [[ $start == "$failures" ]] && bc_owner_free "after withdrawal"
@@ -1256,21 +1285,37 @@ else:
   }
   # A release on another button in the same widget leaves its first
   # button. A release beyond the widget starts a drag instead. Neither
-  # press should open a surface or add a second missed-click line.
+  # press should open a surface or add a second result.
   bc_owner_miss() { # ID REASON X Y END_X
-    local id="$1" reason="$2" presses misses reasons toggles start="$failures"
+    local id="$1" reason="$2" presses misses reasons toggles result changed before after start="$failures"
     local press="bar: press plugin=${id/./\\.}$" miss="bar: missed plugin=${id/./\\.} " toggle="summon host: toggle ${id/./\\.} (summon|hide|raise|refused|ignored) "
     read_count presses "$id presses before $reason" log_lines "$press" || return 1
     read_count misses "$id misses before $reason" log_lines "$miss" || return 1
-    read_count reasons "$id $reason misses before the press" log_lines "${miss}reason=$reason$" || return 1
+    result="${miss}reason=$reason $bc_measures"
+    if [[ $reason == drag ]]; then
+      before="$(bc_owner_layout_order)" || return 1
+      result="bar: drag plugin=${id/./\\.} changed=(true|false) $bc_measures"
+    fi
+    read_count reasons "$id $reason results before the press" log_lines "$result" || return 1
     read_count toggles "$id decisions before $reason" log_lines "$toggle" || return 1
     drag "$3" "$4" "$5" "$4" || return 1
-    expect_poll "$id logs the $reason press" "$((reasons + 1))" log_lines "${miss}reason=$reason$"
+    expect_poll "$id logs the $reason press" "$((reasons + 1))" log_lines "$result"
     expect "$id logs one press" "$((presses + 1))" log_lines "$press"
-    expect "$id logs one missed click" "$((misses + 1))" log_lines "$miss"
+    if [[ $reason == drag ]]; then
+      changed=true
+      after="$(bc_owner_layout_order)" || return 1
+      if [[ $before == "$after" ]]; then changed=false; fi
+      expect "$id reports the actual order change" "$((reasons + 1))" log_lines "bar: drag plugin=${id/./\\.} changed=$changed $bc_measures"
+      expect "$id logs no missed click for a drag" "$misses" log_lines "$miss"
+    else
+      expect "$id logs one missed click" "$((misses + 1))" log_lines "$miss"
+    fi
     expect "$id stays closed" closed bc_state "$id"
     expect "$id receives no toggle" "$toggles" log_lines "$toggle"
     [[ $start == "$failures" ]]
+  }
+  bc_owner_layout_order() {
+    ipc shell listShellConfig | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["bar"]["layout"], sort_keys=True))'
   }
   bc_owner_misses() {
     local key="bar:$bc_first" x y end
@@ -1280,7 +1325,8 @@ else:
     bc_owner_miss vgs.sysmon left "$x" "$y" "$end" || return 1
     read -r x y end < <(ipc smoke instanceGeometry "$key" vgs.jarvis | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w/2),int(y+h/2),int(x+w)+2)') || return 1
     [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ && $end =~ ^[0-9]+$ ]] || return 1
-    bc_owner_miss vgs.jarvis drag "$x" "$y" "$end" && bc_owner_free "after a release outside the icon"
+    bc_owner_miss vgs.jarvis drag "$x" "$y" "$end" && bc_owner_free "after a release outside the icon" || return 1
+    bc_accounting_controls 'bar: clicked ' 'bar: empty ' 'bar: missed .*reason=taken ' 'bar: missed .*reason=left ' 'bar: drag '
   }
   # The rest of VGS-2941: what a press does while a panel, a menu or a list
   # of the bar is open. Hyprland admits no layer to an xdg_popup's grab, so
@@ -1661,7 +1707,7 @@ else:
     else
       read -r x y end < <(ipc smoke instanceGeometry "$key" vgs.clock | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w/2),int(y+h/2),int(x+w)+2)') || return 1
       [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ && $end =~ ^[0-9]+$ ]] || return 1
-      read_count ends "taken Clock presses before the lock" log_lines 'bar: missed plugin=vgs\.clock reason=taken$' || return 1
+      read_count ends "taken Clock presses before the lock" log_lines "bar: missed plugin=vgs\.clock reason=taken $bc_measures" || return 1
       cp -- "$home/.config/vgshell/shell.json" "$offbar_saved" || return 1
     fi
     # Open for both ends, so neither side waits for the other to open it.
@@ -1684,7 +1730,7 @@ else:
       expect_poll "the lock ends the grab under the held press" "$((ends + 1))" log_lines 'popup grab: cleared popups=0$'
       expect "the held press is on the empty bar" "$((presses + 1))" log_lines 'bar: press plugin=none$'
     else
-      expect_poll "the lock takes the Clock drag" "$((ends + 1))" log_lines 'bar: missed plugin=vgs\.clock reason=taken$'
+      expect_poll "the lock takes the Clock drag" "$((ends + 1))" log_lines "bar: missed plugin=vgs\.clock reason=taken $bc_measures"
       expect_poll "the lock cancels the Clock preview" absent ipc smoke barDragGeometry "$key"
       expect "the lock ends the held drag" false ipc smoke readInstance "$key" vgs.clock frameDragging
     fi
@@ -2494,7 +2540,24 @@ config["bar"]["layout"]["center"]=[{"id":i} for i in ("vgs.workspaces","vgs.netw
 config["disabledPlugins"]=[i for i in config["disabledPlugins"] if i!="vgs.network"]
 with open(sys.argv[2],"w") as out: json.dump(config,out)
 path=pathlib.Path(sys.argv[3]); source=path.read_text()
-for old,new in (("    implicitWidth: 20", "    implicitWidth: format === \"zero-width\" ? 0 : 20"),
+assert source.count("    MouseArea {")==1
+source=source.replace("    MouseArea {", """    property bool held: false
+    BarItem {
+        id: heldButton
+        anchors.centerIn: parent
+        visible: tick.format === "accounting"
+        text: "T"
+        // Connect after BarItem's release observer. A sibling Connections
+        // can disable the button first, while the press is still tracked.
+        onPressAndHold: {
+            heldButton.released.connect(() => heldButton.enabled = false);
+            tick.held = true;
+        }
+        onClicked: tick.clicks += 1
+    }
+    MouseArea {
+        enabled: !heldButton.visible""")
+for old,new in (("    implicitWidth: 20", "    implicitWidth: format === \"zero-width\" ? 0 : format === \"accounting\" ? 80 : 20"),
                 ("    implicitHeight: barSize", "    implicitHeight: format === \"zero-height\" ? 0 : barSize")):
     assert source.count(old)==1
     source=source.replace(old,new)
@@ -2505,6 +2568,31 @@ start_shell "$repo" "$sandbox/bar-participation.log" || fail "the participation 
 geometry expect_poll "all shown entries occupy their exact width and gaps" '[]' bar_participation shown
 bar_participation_snapshot="$(ipc smoke rememberBarWidgets "$(bar_key)")" || fail "participation cannot read mounted objects"
 expect "participation remembers every test object" True py_reply 'import json,sys; ids=json.load(sys.stdin); print({"acme.tick","vgs.clock","vgs.workspaces","vgs.network"}<=set(ids) and len(ids)==len(set(ids)))' <<<"$bar_participation_snapshot"
+# A custom MouseArea has no BarItem click to observe. Then a held BarItem
+# loses eligibility after released, before PointerCursor recovers its click.
+click_centre "$(bar_key)" acme.tick || fail "the custom widget receives a press"
+expect_poll "the custom click reaches its own handler" 1 ipc smoke readInstance "$(bar_key)" acme.tick clicks
+expect_poll "the custom press is unowned" 1 log_lines 'bar: unowned plugin=acme\.tick reason=unowned$'
+bar_participation_state accounting
+expect_poll "the held button replaces the custom control" '"accounting"' ipc smoke readInstance "$(bar_key)" acme.tick format
+expect_poll "the button has a gap on either side" 80 ipc smoke readInstance "$(bar_key)" acme.tick width
+read -r bc_tick_x bc_tick_y < <(ipc smoke instanceGeometry "$(bar_key)" acme.tick | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w/2),int(y+h/2))') || return 1
+[[ $bc_tick_x =~ ^[0-9]+$ && $bc_tick_y =~ ^[0-9]+$ ]] || return 1
+click "$((bc_tick_x - 35))" "$bc_tick_y" || fail "the gap inside the widget receives a press"
+expect_poll "a gap inside a widget is unowned" 2 log_lines 'bar: unowned plugin=acme\.tick reason=unowned$'
+coproc bc_held { pointer_dispatch "$bc_tick_x" "$bc_tick_y" drag "$bc_tick_x" "$bc_tick_y" hold; }
+bc_tick_pid="$bc_held_PID" bc_tick_input="${bc_held[1]}"
+[[ -n $bc_tick_pid && -n $bc_tick_input ]] || return 1
+expect_poll "the button reaches its hold before release" true ipc smoke readInstance "$(bar_key)" acme.tick held
+exec {bc_tick_input}>&-
+wait "$bc_tick_pid" || fail "the held press releases"
+expect_poll "a release without a click is recorded" 1 log_lines "bar: missed plugin=acme\.tick reason=released $bc_measures"
+expect "the suppressed release adds no click" 1 ipc smoke readInstance "$(bar_key)" acme.tick clicks
+click "$bc_tick_x" "$bc_tick_y" || fail "the disabled button receives a press"
+expect_poll "the disabled button is unowned" 1 log_lines 'bar: unowned plugin=acme\.tick reason=disabled$'
+bc_accounting_controls 'bar: unowned .*reason=unowned$' 'bar: missed .*reason=released ' 'bar: unowned .*reason=disabled$' || fail "the press accounting controls complete"
+bar_participation_state shown
+geometry expect_poll "the ordinary tick returns after accounting" '[]' bar_participation shown
 for bar_participation_case in hidden zero-width zero-height; do
   bar_participation_state "$bar_participation_case"
   geometry expect_poll "$bar_participation_case leaves no width, neighbour gap or drop target" '[]' bar_participation "$bar_participation_case"

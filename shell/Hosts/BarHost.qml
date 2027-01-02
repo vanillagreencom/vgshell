@@ -114,6 +114,7 @@ Item {
                 widgetSetChanged();
             }
             Component.onDestruction: {
+                endBarPress();
                 PopupGrab.removeBar(barWindow);
                 invalidateFrame();
                 Layers.setBarCovers(observationHost, []);
@@ -252,21 +253,96 @@ Item {
                 function onBuiltChanged() { barWindow.widgetSetChanged(); }
             }
 
-            // The widget owns its whole box, including nested controls.
+            // The edge reader tests whole widget boxes. A left press also
+            // needs the BarItem's hit band, which can extend past its face.
             // Check the bar's scrollers before the section they cover.
             function pluginAt(item, point) {
+                const target = targetAt(item, point, null, true);
+                return target === null ? null : target.widget?.moduleName || "none";
+            }
+
+            function targetAt(item, point, widget, boxOnly) {
                 if (!item || !item.visible || item.opacity === 0) return null;
-                if (item.clip || item instanceof BarWidget || item instanceof BarItem) {
+                if (item.clip || item instanceof BarItem || (boxOnly && item instanceof BarWidget)) {
                     if (!item.contains(item.mapFromItem(null, point.x, point.y))) return null;
-                    if (item instanceof BarWidget) return item.moduleName || "none";
-                    if (item instanceof BarItem) return "none";
+                    if (item instanceof BarItem) return { widget: widget, button: item };
+                    if (boxOnly && item instanceof BarWidget) return { widget: item, button: null };
                 }
+                if (item instanceof BarWidget) widget = item;
                 const children = item.children;
                 for (let i = children.length - 1; i >= 0; --i) {
-                    const plugin = pluginAt(children[i], point);
-                    if (plugin !== null) return plugin;
+                    const target = targetAt(children[i], point, widget, boxOnly);
+                    if (target !== null) return target;
                 }
-                return null;
+                return item instanceof BarWidget && item.contains(item.mapFromItem(null, point.x, point.y))
+                    ? { widget: item, button: null } : null;
+            }
+
+            // One record per left press. The observer outlives the widget,
+            // so a withdrawal still has a result. BarItem reports the actual
+            // click, and BarWidget reports the reason a preview ended.
+            property var barPressRecord: null
+            function beginBarPress(plugin, target, point) {
+                const button = target === null ? null : target.button;
+                const origin = button === null ? Qt.point(0, 0) : button.mapToItem(null, 0, 0);
+                const record = {
+                    plugin: plugin, widget: target === null ? null : target.widget, button: button,
+                    reason: target === null ? "empty" : button !== null && !button.enabled ? "disabled" : "unowned",
+                    started: Date.now(), x: point.x, y: point.y, dx: 0, dy: 0,
+                    origin: origin, width: button === null ? 0 : button.width, bx: 0, by: 0, dw: 0,
+                    layout: Config.effective.bar?.layout
+                };
+                // A lock can take the button before the passive observer
+                // sees a release. A late cancellation must not end a new press.
+                record.taken = () => { if (barPressRecord === record) endBarPress(); };
+                barPressRecord = record;
+                console.info("bar: press plugin=" + plugin);
+            }
+
+            // Peak excursions from the press in logical pixels. Keep the
+            // last geometry when the button disappears during the press.
+            function sampleBarPress(point) {
+                const press = barPressRecord;
+                if (press === null) return;
+                if (point !== null) {
+                    press.dx = Math.max(press.dx, Math.abs(point.x - press.x));
+                    press.dy = Math.max(press.dy, Math.abs(point.y - press.y));
+                }
+                const button = press.button;
+                if (button === null || !button.visible) return;
+                const origin = button.mapToItem(null, 0, 0);
+                press.bx = Math.max(press.bx, Math.abs(origin.x - press.origin.x));
+                press.by = Math.max(press.by, Math.abs(origin.y - press.origin.y));
+                press.dw = button.width - press.width;
+            }
+
+            function endBarPress() {
+                const press = barPressRecord;
+                if (press === null) return;
+                sampleBarPress(null);
+                barPressRecord = null;
+                const down = Math.max(0, Date.now() - press.started);
+                const measures = " downMs=" + down + " dx=" + Math.round(press.dx) + " dy=" + Math.round(press.dy)
+                    + " bx=" + Math.round(press.bx) + " by=" + Math.round(press.by) + " dw=" + Math.round(press.dw);
+                const plugin = " plugin=" + press.plugin;
+                if (press.reason === "drag") {
+                    const changed = JSON.stringify(press.layout) !== JSON.stringify(Config.effective.bar?.layout);
+                    console.info("bar: drag" + plugin + " changed=" + changed + measures);
+                } else if (press.reason === "empty" || press.reason === "unowned" || press.reason === "disabled") {
+                    console.info("bar: " + (press.reason === "empty" ? "empty" : "unowned") + plugin + " reason=" + press.reason);
+                } else {
+                    // Qt delivers the exclusive release before this passive
+                    // one. PointerCursor has already queued recovery for a
+                    // held or double click. Only the verdict waits its turn.
+                    const report = () => {
+                        if (press.button !== null && press.button.releasedBarPress === press)
+                            press.button.releasedBarPress = null;
+                        if (press.reason === "clicked") console.info("bar: clicked" + plugin);
+                        else console.info("bar: missed" + plugin + " reason=" + press.reason + measures);
+                    };
+                    if (press.reason === "released") Qt.callLater(report);
+                    else report();
+                }
             }
 
             // A panel with no anchor, such as the notifications inbox, is a
@@ -324,17 +400,19 @@ Item {
                     id: barPress
                     property string plugin: "none"
                     acceptedButtons: Qt.AllButtons
+                    onPointChanged: if (active) barWindow.sampleBarPress(point.scenePosition)
                     onActiveChanged: {
                         if (!active) {
+                            barWindow.endBarPress();
                             PopupGrab.barReleased(barWindow);
                             barWindow.closeLayers(plugin);
                             return;
                         }
-                        plugin = barWindow.pluginAt(slot.instance, point.scenePosition) || "none";
-                        // The owner can compare left presses that reach the bar
-                        // with summon host toggles. A drag, a workspace switch
-                        // or a tray action can leave a press without a toggle.
-                        if (point.pressedButtons & Qt.LeftButton) console.info("bar: press plugin=" + plugin);
+                        if (point.pressedButtons === Qt.LeftButton) {
+                            const target = barWindow.targetAt(slot.instance, point.scenePosition, null, false);
+                            plugin = target?.widget?.moduleName || "none";
+                            barWindow.beginBarPress(plugin, target, point.scenePosition);
+                        } else plugin = barWindow.pluginAt(slot.instance, point.scenePosition) || "none";
                         PopupGrab.barPressed(barWindow, point.scenePosition, plugin);
                     }
                 }

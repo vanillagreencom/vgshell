@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import QtQuick.Layouts
 import QtQuick.Templates as T
 import qs.Commons
@@ -206,6 +207,10 @@ T.AbstractButton {
     }
     PointerCursor { margin: root.hitBand }
 
+    // Only the host's pending verdict can own a released press. The host
+    // clears this after PointerCursor has had its chance to recover a click.
+    property var releasedBarPress: null
+
     // A handler on the button sees the press before the button takes the
     // exclusive grab. A parent handler would miss it (Qt 6.12.1,
     // deliverMatchingPointsToItem and QQuickSinglePointHandler::
@@ -216,16 +221,22 @@ T.AbstractButton {
         id: press
         acceptedButtons: Qt.LeftButton
         property Item widget: null
+        property var record: null
         function abandon() {
             if (widget !== null) widget.finishButton(root, "taken");
             widget = null;
+            record = null;
         }
         onActiveChanged: {
             if (!active) return;
             let ancestor = root.parent;
             while (ancestor !== null && !(ancestor instanceof BarWidget)) ancestor = ancestor.parent;
             widget = ancestor;
-            if (widget !== null) widget.pressButton(root, point.scenePosition);
+            const window = root.QsWindow.window;
+            record = window !== null && window.barPressRecord && window.barPressRecord.button === root
+                && point.pressedButtons === Qt.LeftButton ? window.barPressRecord : null;
+            if (record !== null) record.reason = "taken";
+            if (widget !== null) widget.pressButton(root, point.scenePosition, record);
         }
         onPointChanged: if (active && widget !== null) widget.moveButton(root, point.scenePosition)
         onGrabChanged: transition => {
@@ -236,12 +247,26 @@ T.AbstractButton {
     Connections {
         target: root
         function onReleased() {
+            // A later disable or ungrab cannot cancel a released press.
+            // Only a native or recovered click can settle this record.
+            root.releasedBarPress = press.record;
+            press.record = null;
+            if (root.releasedBarPress !== null) root.releasedBarPress.reason = "released";
             if (press.widget !== null) press.widget.finishButton(root, "");
+        }
+        function onClicked() {
+            if (root.releasedBarPress !== null) root.releasedBarPress.reason = "clicked";
+            root.releasedBarPress = null;
         }
         function onCanceled() {
             const widget = press.widget;
-            if (widget !== null) widget.finishButton(root, press.active || !root.enabled || !root.visible
-                ? "taken" : widget.buttonDragging ? "drag" : "left");
+            const reason = press.active || !root.enabled || !root.visible
+                ? "taken" : widget !== null && widget.buttonDragging ? "drag" : "left";
+            if (press.record !== null && (widget === null || widget.frame === null)) {
+                press.record.reason = reason;
+                if (reason === "taken") press.record.taken();
+            }
+            if (widget !== null) widget.finishButton(root, reason);
         }
     }
     onEnabledChanged: if (!enabled) press.abandon()

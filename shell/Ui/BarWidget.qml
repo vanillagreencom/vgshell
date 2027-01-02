@@ -138,6 +138,7 @@ Item {
     property Item button: null
     property var buttonToken: null
     property var buttonFrame: null
+    property var buttonPress: null
     property bool buttonDragging: false
     property point buttonOrigin
     property point buttonPosition
@@ -147,11 +148,12 @@ Item {
         return { x: pointerPosition.x, y: pointerPosition.y };
     }
 
-    function pressButton(item, point) {
+    function pressButton(item, point, record) {
         if (frame === null || button !== null || dragHandler.active) return;
         button = item;
         buttonToken = {};
         buttonFrame = frame;
+        buttonPress = record;
         buttonOrigin = mapToItem(null, 0, 0);
         dragPickup = Qt.point(point.x - buttonOrigin.x, point.y - buttonOrigin.y);
     }
@@ -186,13 +188,17 @@ Item {
 
     function finishButton(item, reason) {
         if (buttonToken === null || button !== item) return;
-        if (reason !== "") console.info("bar: missed plugin=" + moduleName + " reason=" + reason);
+        if (buttonPress !== null && reason !== "") {
+            buttonPress.reason = reason;
+            if (reason === "taken") buttonPress.taken();
+        }
         const point = dragPoint();
         const token = buttonToken;
         const owner = buttonFrame;
         button = null;
         buttonToken = null;
         buttonFrame = null;
+        buttonPress = null;
         buttonDragging = false;
         // Returning to the button cancels the preview. Its old midpoint
         // can now lie over a different slot after a neighbour has moved.
@@ -257,6 +263,9 @@ Item {
                 const at = root.mapToItem(null, 0, 0);
                 const press = dragHandler.centroid.scenePressPosition;
                 root.dragPickup = Qt.point(press.x - at.x, press.y - at.y);
+                const window = root.QsWindow.window;
+                if (window !== null && window.barPressRecord && window.barPressRecord.widget === root)
+                    window.barPressRecord.reason = "drag";
                 root.frame.dragStart(root.dragPoint(), null);
             }
             // Release commits the last preview; displaced neighbours
