@@ -840,9 +840,9 @@ def install(judge, state, data, tier, reading, progress, update=False):
                 except ChildFailed:
                     # Only a CUDA tier has a tier that runs on any computer to fall back to.
                     advice = (" Under Local voice model on the Jarvis page, choose a model that runs on any computer."
-                              if provider == "cuda" else "")
+                              if provider == "cuda" else " Choose another model under Local voice model on the Jarvis page.")
                     print(f"jarvis-setup: failed=probe log={log}\n"
-                          f"Local voice did not pass its test on this computer. The details are in {shown(log)}." + advice,
+                          "Local voice did not pass its test on this computer." + advice,
                           file=sys.stderr)
                     raise
                 reading.seek(0)
@@ -1208,7 +1208,7 @@ def clone_record(judge, state, data, source):
                             data, offline=True, stderr=errors, stdout=reading)
                 except ChildFailed:
                     print(f"jarvis-setup: failed=clone-probe log={log}\n"
-                          f"Own voice did not pass its test on this computer. The details are in {log}.",
+                          "Own voice did not pass its test on this computer. Leave Own voice off to use the regular local voice.",
                           file=sys.stderr)
                     raise
                 reading.seek(0)
@@ -1611,7 +1611,7 @@ def model_result(state):
         return {}
     tested = result.get("tested", []) if isinstance(result, dict) else None
     if not isinstance(tested, list) or not all(map(is_copy_name, tested)):
-        raise ValueError("model=copy-record\nJarvis could not read its local model records. Check the setup log for details.")
+        raise ValueError(f"model=copy-record\nThe test list in {MODEL_READY} is invalid. Jarvis cannot tell which models passed. In Jarvis settings, choose Ollama under AI account and a model you know works under Model.")
     fields = set(result) - {"tested"}
     if (fields in ({"model"}, {"model", "noCloud"}) and is_copy_name(result["model"])
             and isinstance(result.get("noCloud", False), bool)):
@@ -1620,7 +1620,7 @@ def model_result(state):
         tags = {row["tag"] for row in measurement().manifest(HERE / "artifacts.json")["localModels"]["models"]}
         if all(is_copy_name(name) or isinstance(name, str) and name.lower() in tags for name in result["removed"]):
             return result
-    raise ValueError("model=copy-record\nJarvis could not read its local model records. Check the setup log for details.")
+    raise ValueError(f"model=copy-record\nThe result in {MODEL_READY} is invalid. Jarvis cannot read the last setup or removal. In Jarvis settings, choose Ollama under AI account and an installed model under Model.")
 
 
 def passed_copy(state):
@@ -1643,7 +1643,7 @@ def recorded_copies(state):
     except FileNotFoundError:
         return {}
     if not all(is_copy_name(name) and re.fullmatch(r"[0-9a-f]{64}", version) for name, version in copies.items()):
-        raise ValueError("model=copy-record\nJarvis could not read its local model records. Check the setup log for details.")
+        raise ValueError(f"model=copy-record\nThe list in {MODEL_COPIES} is invalid. VGS cannot tell which copies it may remove. In Jarvis settings, choose Ollama under AI account and an installed model under Model.")
     return copies
 
 
@@ -1797,7 +1797,7 @@ def owned(state):
         return None
     if not (re.fullmatch(r"[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*", entry["name"])
             and re.fullmatch(r"[0-9a-f]{64}", entry["version"])):
-        raise ValueError("model=download-record\nJarvis could not read its download record. Check the setup log for details.")
+        raise ValueError(f"model=download-record\nThe record in {MODEL_OWNED} is invalid. VGS cannot tell which download it may remove. In Jarvis settings, choose Ollama under AI account and an installed model under Model.")
     return entry
 
 

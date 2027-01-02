@@ -23,7 +23,7 @@ vgs_tui_split "$log" jarvis-setup python3 -I "$VGS_PLUGIN_DIR/setup-local" clone
 case "$status" in
   0) ;;
   69) exit 69 ;;
-  *) details; exit 1 ;;
+  *) vgs_tui_error "Jarvis could not check the voice. Check that the Large voice is ready in Jarvis settings."; details; exit 1 ;;
 esac
 # The recording's length, inside setup-local's bounds of 5 to 15 s.
 seconds=10
@@ -44,6 +44,7 @@ vgs_tui_clear
 vgs_tui_header "Record a voice"
 vgs_tui_step "Downloading what it needs"
 if ! vgs_tui_split "$log" jarvis-setup python3 -I "$VGS_PLUGIN_DIR/setup-local" clone install; then
+  vgs_tui_error "Own voice setup stopped. Check your network and free disk space."
   details
   exit 1
 fi
@@ -58,6 +59,7 @@ capture() {
 }
 vgs_tui_step "Recording. Read the text aloud, for $seconds seconds."
 if ! capture | vgs_tui_split "$log" jarvis-setup python3 -I "$VGS_PLUGIN_DIR/setup-local" clone record; then
+  vgs_tui_error "Jarvis could not confirm the recording. Check your microphone before recording again."
   details
   exit 1
 fi

@@ -336,8 +336,8 @@ function verify(logic) {
     const row = place === "" ? {} : access[place];
     same([row.tone, row.action, row.pending === true], [tone, action, result === "pending" || grant === "checking"], label);
     if (["failed", "stale", "unconfirmed"].includes(result)) {
-      assert.match(row.hint, /permission/i, label + " names the change");
-      assert.match(row.hint, action === "retry" ? /choose Allow/ : action === "remove" ? /Take back/ : /Reopen Updates settings/,
+      assert.match(row.hint, /change/i, label + " names the change");
+      assert.match(row.hint, action === "retry" ? /Choose Allow/ : action === "remove" ? /Take back/ : /Reopen Updates settings/,
         label + " points to a step that is available");
     }
     if (grant === "unknown" && result === "idle")

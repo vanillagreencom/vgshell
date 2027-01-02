@@ -1666,7 +1666,7 @@ Path(sys.argv[2]).unlink()
         self.assertIn(fallback, result.stderr)
         self.config["tier"] = "small"
         self.write_config()
-        self.mutant('if provider == "cuda" else ""', 'if True or provider == "cuda" else ""')
+        self.mutant('if provider == "cuda" else " Choose another model', 'if True or provider == "cuda" else " Choose another model')
         self.assertIn(fallback, self.install(1).stderr)
         (self.plugin / "setup-local").write_text(original)
         self.mutant('"probe", tier], data, offline=True, stderr=output, stdout=reading)',

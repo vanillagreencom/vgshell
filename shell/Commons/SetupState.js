@@ -209,7 +209,7 @@ function stepProblems(status, requirements, lifecycle) {
 // else the list itself, shown. A stored key's own danger is one another
 // account can read (PluginLogic.STATUS_PRESENCE_TONES), whose masked field
 // replaces it.
-var UNSAFE_KEY = "Saved key is not private";
+var UNSAFE_KEY = "Other users can read this key";
 function listProblems(status) {
     const show = entry => lineButton("show", "show " + entry.key, "Show", { tab: "Settings/" + entry.key });
     return status.filter(entry => entry.report === "reported").reduce((rows, entry) => {

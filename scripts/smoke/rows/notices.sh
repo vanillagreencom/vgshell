@@ -688,6 +688,8 @@ rescan "a rescan with the command below its floor and a holder answer starts"
 expect_poll "the held-manager command reads outdated" '["outdated"]' floor_state
 expect "an offer of the held outdated command raises the notice" ok floor_plugin offer vgs-smoke-old
 expect_poll "the held-manager notice lists the outdated command" "$floor_shown, false]" notice_shown
+expect_poll "the held-manager update notice maps its surface" 1 layer_count vgs:notice
+expect_poll "the held-manager update notice holds the keyboard" true ipc smoke noticeFocused
 expect "the held-manager update notice draws the AUR package as its chip" '[["vgs-smoke-old-aur", 1]]' group_shape
 hold_runs
 forget_record

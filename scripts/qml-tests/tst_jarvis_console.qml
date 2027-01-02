@@ -573,7 +573,7 @@ Item {
         // The Reply page says that its task is gone only when a whole list
         // lacks it, and keeps its Send again while the row is not on show.
         function test_the_reply_page_tells_gone_from_unread_data() {
-            const gone = "This task is no longer in your list.", away = "This task cannot be shown at the moment.";
+            const gone = "This task is no longer in your list. Choose Back to see your other tasks.", away = "This task cannot be shown at the moment. Choose Back to check the list.";
             return [
                 { tag: "gone", list: list => list, reason: gone },
                 { tag: "full", list: list => null, reason: away },
@@ -1125,7 +1125,7 @@ Item {
             const refused = "This could not be sent. Try again.";
             compare(named(jarvisConsole, "replyProblem").text, refused);
             clickWords(named(jarvisConsole, "editedText"), "the plan");
-            compare(named(jarvisConsole, "replyProblem").text, refused + " The link could not be opened.");
+            compare(named(jarvisConsole, "replyProblem").text, refused + " The link could not be opened. Check your default browser.");
             launch = "ok";
             clickWords(named(jarvisConsole, "editedText"), "the plan");
             compare(named(jarvisConsole, "replyProblem").text, refused);

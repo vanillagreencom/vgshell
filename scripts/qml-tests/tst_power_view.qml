@@ -234,7 +234,7 @@ Item {
                     { name: "on", battery: "charging", active: true, reply: "ok", error: "" },
                     { name: "on battery", battery: "discharging", active: true, reply: "ok", error: "" },
                     { name: "battery critically low", battery: "discharging", active: false, reply: "refused: stay-awake=battery-critical",
-                        error: "The battery is too low for Stay awake." }
+                        error: "The battery is too low for Stay awake. Charge it and try again." }
                 ]) out.push(Object.assign({ tag: view.tag + " " + state.name, component: view.component }, state));
             return out;
         }

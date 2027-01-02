@@ -58,7 +58,7 @@ function tooltip(state, timeOf) {
     switch (kind(state)) {
     case "off": return "Passwordless sudo is off";
     case "nixos": return "VGS cannot read the passwordless sudo rule. Check your NixOS configuration.";
-    case "unknown": return "VGS could not read the passwordless sudo status. Run vgshell sudo status to check.";
+    case "unknown": return "VGS could not read the passwordless sudo status. Restart VGS to check again.";
     }
     if (state.until === "indefinite")
         return "Passwordless sudo is on until you turn it off";
@@ -73,7 +73,7 @@ function tooltip(state, timeOf) {
 // leaves the grant on says so.
 function notice(action, before, result, nowMs, timeOf) {
     if (kind(result) === "unknown")
-        return { title: "Passwordless sudo may be on or off", message: "VGS could not read the status after the request. Run vgshell sudo status to check.", tone: "warning", icon: "circle-question-mark" };
+        return { title: "Passwordless sudo may be on or off", message: "VGS could not read the status after the request. Restart VGS to check again.", tone: "warning", icon: "circle-question-mark" };
     var on = result.state === "active";
     if (action === "revoke" && on)
         return { title: "Passwordless sudo is still on", message: "It could not be turned off. Click the lock to try again.", tone: "danger", icon: "lock-open" };

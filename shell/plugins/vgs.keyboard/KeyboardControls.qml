@@ -162,7 +162,7 @@ Column {
             visible: root.catalogStatus.state !== "ready"
             width: parent.width
             role: "hint"
-            text: root.catalogStatus.state === "failed" ? "VGS could not read the list of keyboard layouts." : "Loading the keyboard layouts…"
+            text: root.catalogStatus.state === "failed" ? "VGS could not read the list of keyboard layouts. Restart VGS to read it again." : "Loading the keyboard layouts…"
             wrapMode: Text.Wrap
         }
         Disclosure {
@@ -303,7 +303,7 @@ Column {
                 text: "Keyboard shortcuts…"
                 onClicked: {
                     const reply = root.shell.run.detached(["vgshell", "ipc", "call", "shell", "summon", "window", "vgs.keyhints", "{}"]);
-                    if (reply !== "ok") root.shortcutProblem = "VGS could not open Keyboard shortcuts.";
+                    if (reply !== "ok") root.shortcutProblem = "VGS could not open Keyboard shortcuts. Try again.";
                 }
             }
         }

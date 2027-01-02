@@ -124,7 +124,7 @@ var MESSAGES = [
     [/^refused: requirements=\S+ reason=satisfied$/, "All tools are installed."],
     [/^refused: notices=full limit=\d+$/, "Close an open setup notice and try again."],
     [/^refused: tui=\S+ reason=launcher-missing$/, "The setup window could not open. VGS is missing its terminal launcher, xdg-terminal-exec. Reinstall VGS to restore it."],
-    [/^refused: tui=core\/ssh reason=focus-(?:unread|none|ambiguous|failed|unconfirmed)$/, "The session opened in your existing terminal. VGS could not confirm keyboard focus there. Select that terminal before typing."],
+    [/^refused: tui=core\/ssh reason=focus-(?:unread|none|ambiguous|failed|unconfirmed)$/, "Select your terminal before you type. The session opened there, but VGS could not focus it."],
     [/^refused: tui=core\/ssh reason=launcher-failed$/, "VGS could not open your terminal. Try again."],
     [/^refused: tui=core\/ssh reason=launcher-reply$/, "VGS could not confirm whether the SSH session opened. Check your terminal before trying again."],
     [/^refused: secret=\S+ reason=busy$/, "VGS is saving another account. Try again shortly."],

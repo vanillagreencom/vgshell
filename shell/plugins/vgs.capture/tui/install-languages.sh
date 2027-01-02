@@ -46,7 +46,7 @@ row = next((row for row in json.loads(sys.argv[1]) if row["name"] == "tesseract"
 if row is None or row["package"] is None:
     sys.exit("capture: languages=no-package command=tesseract")
 print(row["package"]["manager"])
-' "$rows")" || refuse 1 "plan" "Capture cannot tell which language packages this system needs."
+' "$rows")" || refuse 1 "plan" "Capture cannot tell which language packages this system needs. Check the Tesseract package in your system’s software manager."
 if [[ -z $codes ]]; then
   vgs_tui_step "All these languages are installed"
   exit 0
@@ -69,6 +69,6 @@ case "$manager" in
 esac
 vgs_tui_confirm "Install ${packages[*]}?" || exit 130
 "$tree/bin/vgshell" pkg run install --manager "$manager" "${packages[@]}"
-left="$(missing)" || refuse 1 "recheck" "Capture cannot tell whether the languages are installed."
+left="$(missing)" || refuse 1 "recheck" "Capture cannot tell whether the languages are installed. Check Text languages in Capture settings."
 [[ -z $left ]] || refuse 1 "still-missing codes=$left" "The language data is installed, but Tesseract does not list $left."
 vgs_tui_step "Text languages installed"

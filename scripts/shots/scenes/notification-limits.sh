@@ -77,13 +77,13 @@ nl_notice() { # INDEX DIR
         nl_plugin "Agent Debug" vgs.agent-debug 1 warning bug "[\"default\", \"$ask\"]" "" "Could not install tools" \
          "python-pyqt6, qt6-webengine and wl-clipboard." ;;
     16) nl_plugin "Passwordless Sudo" vgs.sudo 1 warning circle-question-mark '[]' "" "Passwordless sudo may be on or off" \
-         "VGS could not read the status after the request. Run vgshell sudo status to check." ;;
+         "VGS could not read the status after the request. Restart VGS to check again." ;;
     17) local unavailable="This action is not available on this computer now." renamed="This computer cannot do that now."
         ! tree_has shell/plugins/vgs.power/PowerLogic.js "$renamed" || unavailable="$renamed"
         nl_plugin Power vgs.power 1 danger circle-alert '[]' "" "Could not switch user" "$unavailable" ;;
     18) nl_plugin Windows vgs.windows 1 "" lock-open '[]' '"transient": <true>' "Group unlocked" "" ;;
     19) nl_plugin VGS core 1 warning terminal '[]' "" "SSH session" \
-         "The session opened in your existing terminal. VGS could not confirm keyboard focus there. Select that terminal before typing." ;;
+         "Select your terminal before you type. The session opened there, but VGS could not focus it." ;;
     20) nl_plugin "VGS Components" vgs.gallery 1 success check '[]' "" "Theme saved" "Paper Dawn is in your theme list." ;;
     21) nl_send Slack "[acme] from Ada Lovelace" \
          "I went through the release notes for 4.2 and left comments on the migration section. The rollback steps still mention the old config path, and the screenshots in the setup guide show the previous settings layout. Can you take the docs part? I will update the changelog and tag the release once CI is green. Also, the demo for Thursday moved to 15:00, so we have a bit more time to test the import flow." \

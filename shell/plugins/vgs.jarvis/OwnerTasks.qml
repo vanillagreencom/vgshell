@@ -159,13 +159,13 @@ Column {
     function openPlace(row, index) {
         const reply = shell.ipc.call("owner-ask-open", JSON.stringify({ id: row.id, revision: row.revision, place: index }));
         waitProblem = reply.indexOf("refused: owner-ask=") === 0 ? refusalText(reply) : "";
-        linkProblem = reply === "ok" || waitProblem !== "" ? "" : "The link could not be opened.";
+        linkProblem = reply === "ok" || waitProblem !== "" ? "" : "The link could not be opened. Try again from Your tasks.";
     }
     // Whether the browser took URL, an http or https address: LinkText's
     // Markdown mode makes a link of no other.
     function openWebLink(url) {
         const taken = shell !== null && shell.run.detached(DesktopLaunch.open(url)) === "ok";
-        linkProblem = taken ? "" : "The link could not be opened.";
+        linkProblem = taken ? "" : "The link could not be opened. Check your default browser.";
         return taken;
     }
 

@@ -114,7 +114,7 @@ const CASES = [
     ["refused: notices=full limit=8", /Close an open setup notice/],
     ["refused: tui=core/plugin-add reason=launcher-missing", /missing its terminal launcher, xdg-terminal-exec/],
     ...["unread", "none", "ambiguous", "failed", "unconfirmed"].map(reason =>
-        [`refused: tui=core/ssh reason=focus-${reason}`, /existing terminal.*keyboard focus.*before typing/]),
+        [`refused: tui=core/ssh reason=focus-${reason}`, /Select your terminal before you type.*session opened there.*could not focus it/]),
     ["refused: tui=core/ssh reason=launcher-failed", /could not open your terminal.*try again/i],
     ["refused: tui=core/ssh reason=launcher-reply", /could not confirm.*session.*Check your terminal before trying again/],
     ["refused: secret=slack:T0ACME reason=busy", /saving another account/],

@@ -48,8 +48,8 @@ Item {
                 const current = enabled && record !== undefined && record.ctx.active
                     && record.ctx.manifest.__revision === manifest.__revision;
                 const label = manifest.handoffs[name].label;
-                const reason = !enabled ? label + " is turned off. Turn it on in Plugins and try again."
-                    : !current ? label + " has not started. Check its status in Plugins and try again."
+                const reason = !enabled ? label + " is turned off. Turn it on in [Plugins](page:" + id + ") and try again."
+                    : !current ? label + " has not started. Check its status in [Plugins](page:" + id + ") and try again."
                     : record.reason;
                 const available = current && record.accept !== null;
                 out.push(Object.freeze({
@@ -67,7 +67,7 @@ Item {
                 || manifests[record.ctx.id]?.__revision !== record.ctx.manifest.__revision)
             // Any sender reads this, a fixed target's (D127) too, so it
             // names no step of one sender.
-            return { ok: false, reason: "The receiver changed. Try again." };
+            return { ok: false, reason: "The plugin that gets this text has changed. Try again." };
         if (record.accept === null) return { ok: false, reason: record.reason };
         if (typeof text !== "string" || text.trim() === "") return { ok: false, reason: "The message is empty. Add text and try again." };
         try {

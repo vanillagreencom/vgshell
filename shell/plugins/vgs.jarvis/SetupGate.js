@@ -743,7 +743,7 @@ var MEMORY = {
     "speech=local-memory-insufficient": { tone: "warning", text: "Not enough memory",
         hint: "Close other apps to free memory", action: false },
     "speech=local-memory-unavailable": { tone: "warning", text: "Memory check failed",
-        hint: "Jarvis could not read the available memory", action: false }
+        hint: "Jarvis could not read the available memory. Restart VGS to check again.", action: false }
 };
 // A required step once the daemon stopped: no check runs, none is offered.
 var UNCHECKED = { tone: "warning", text: "Not checked", action: false,
@@ -1139,7 +1139,7 @@ var SESSION_ROWS = {
     "handing-over succession": { tone: "info", text: "Moving to a new conversation", hint: "Jarvis takes its saved work along" },
     "stopping stop-requested": { tone: "info", text: "Stopping", hint: "Jarvis saves its work and stops" },
     "blocked name-conflict": { tone: "warning", text: "Cannot start", hint: "Close the other session in the Jarvis terminal or choose its home folder" },
-    "blocked record-unreadable": { tone: "warning", text: "Cannot start", hint: "Jarvis cannot read its saved session record. Check kendex/jarvis/<home key>/jarvis-session.json in this computer’s state folder." },
+    "blocked record-unreadable": { tone: "warning", text: "Cannot start", hint: "Jarvis cannot read its saved session record. Check the session file for this home under kendex and jarvis in your state folder." },
     "blocked sign-in-required": { tone: "warning", text: "Cannot start", detail: true },
     "blocked selection-conflict": { tone: "warning", text: "Cannot start", hint: "Jarvis found no account its app can start with. Check the app’s signed-in accounts. If Start Jarvis offers a choice, choose another account." },
     "blocked tmux-missing": { tone: "warning", text: "Cannot start", hint: "[Install tmux](page:vgs.jarvis/Settings/tool:tmux) first" },

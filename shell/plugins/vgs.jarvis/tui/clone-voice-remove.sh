@@ -18,6 +18,7 @@ details() {
 vgs_tui_header "Delete recording" "Jarvis then no longer speaks in this voice."
 vgs_tui_confirm "Delete the recording? You cannot undo this." || { vgs_tui_cancelled "The recording stays."; exit 130; }
 if ! vgs_tui_split "$log" jarvis-setup python3 -I "$VGS_PLUGIN_DIR/setup-local" clone remove; then
+  vgs_tui_error "Jarvis could not confirm deletion. Check Voice recording in Jarvis settings."
   details
   exit 1
 fi

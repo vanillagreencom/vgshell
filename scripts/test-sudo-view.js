@@ -48,7 +48,7 @@ function verify(view) {
         nixos: view.tooltip(state("nixos"), timeOf),
     };
     assert.equal(new Set(Object.values(tipOf)).size, 3, "the off, unknown and NixOS tooltips are three: " + JSON.stringify(tipOf));
-    assert.match(tipOf.unknown, /could not read.*vgshell sudo status/);
+    assert.match(tipOf.unknown, /could not read.*Restart VGS/);
     assert.match(tipOf.nixos, /cannot read.*Check.*NixOS configuration/);
     assert.doesNotMatch(tipOf.nixos, /is off|is on|vgshell sudo status/);
     for (const [name, s, active, look, kind] of tips) {
@@ -70,8 +70,8 @@ function verify(view) {
     const notices = [
         ["a declined grant", "grant", "inactive", state("inactive"), null],
         ["a cancelled first grant", "grant", "absent", state("absent"), null],
-        ["a failed read after a grant", "grant", "inactive", state("unknown"), ["warning", "circle-question-mark", ["could not read", "vgshell sudo status"]]],
-        ["a failed read after a revoke", "revoke", "active", state("unknown"), ["warning", "circle-question-mark", ["could not read", "vgshell sudo status"]]],
+        ["a failed read after a grant", "grant", "inactive", state("unknown"), ["warning", "circle-question-mark", ["could not read", "Restart VGS"]]],
+        ["a failed read after a revoke", "revoke", "active", state("unknown"), ["warning", "circle-question-mark", ["could not read", "Restart VGS"]]],
         ["a NixOS grant run", "grant", "nixos", state("nixos"), null],
         ["a NixOS reading after an active grant", "revoke", "active", state("nixos"), ["warning", "snowflake", ["cannot read", "NixOS configuration"]]],
         ["a grant of 1 hour", "grant", "inactive", state("active", timed(60)), ["warning", "lock-open", [view.durationText(60), timeOf(timed(60))]]],

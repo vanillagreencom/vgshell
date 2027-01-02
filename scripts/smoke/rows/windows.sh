@@ -45,6 +45,11 @@ windows_lua_saved=true
 # The titles of the shell process's clients, sorted.
 shell_clients() { hypr -j clients | py_reply 'import json,sys; print(json.dumps(sorted(c["title"] for c in json.load(sys.stdin) if c["pid"] == int(sys.argv[1]))))' "$shell_qs_pid"; }
 settings_search() { ipc smoke readDescendant window vgs.settings TextField text; }
+windows_group_bind() {
+  hypr -j binds | py_reply 'import json,sys
+print(json.dumps([[b["modmask"], b["key"], b["dispatcher"]] for b in json.load(sys.stdin)
+                  if b["description"] == "vgs.windows:group-lock" and b.get("submap", "") in ("", "default")]))'
+}
 
 expect "showing the Plugins plug in the bar for the window rows is allowed" ok ipc shell setPluginPlaced vgs.settings true
 expect "the IPC opens the Settings window" ok ipc shell summon window vgs.settings '{}'
@@ -71,6 +76,13 @@ expect "the nested instance reloads hyprland.lua after the rule control" ok hypr
 # holding the keyboard before that leave: Qt's Wayland client can drop a
 # return that lands in one batch with the reply to the leave's sync,
 # leaving Settings with the keyboard and no focused item.
+# wtype reaches no bind with the default key resolution. Use symbolic
+# resolution for the group press alone, as in notifications-keys.sh.
+printf '%s\n' 'hl.config({ input = { resolve_binds_by_sym = true } })' >>"$windows_lua"
+expect "the nested instance resolves the group shortcut by symbol" ok hypr reload config-only
+expect_poll "the group shortcut is registered" 1 hold_native vgs.windows:group-lock
+expect_poll "the default map binds Super+Ctrl+G to the group shortcut" '[[68, "G", "HL.Dispatcher(global)"]]' windows_group_bind
+expect_poll "the group shortcut is in the active map" default key_submap
 expect "the IPC opens the Settings window for the keyboard rows" ok ipc shell summon window vgs.settings '{}'
 expect_poll "the Settings window is focused for the keyboard rows" "[\"$shell_class\", \"Plugins\"]" active_window
 expect_poll "the shell reads the Settings window holding the keyboard" true window_keyboard vgs.settings
@@ -81,6 +93,8 @@ type_keys -M logo -M ctrl -k g -m ctrl -m logo || fail "sending the group shortc
 expect_poll "the ungrouped press finishes" "$((windows_group_before + 1))" ipc smoke readInstance service vgs.windows finished
 expect_poll "the group shortcut explains why the window cannot lock" 1 plugin_card_count Windows "This window is in no group." "Group it with another window first."
 notes_off "the group shortcut"
+restore_windows_lua || fail "hyprland.lua is put back after the group shortcut"
+expect "the nested instance reloads hyprland.lua after the group shortcut" ok hypr reload config-only
 rest_pointer || fail "moving the pointer off the Settings window failed"
 if open_other "$sandbox/toplevel-windows.log"; then
   expect_poll "the new window takes the focus" '["smoke.other", "Other window"]' active_window

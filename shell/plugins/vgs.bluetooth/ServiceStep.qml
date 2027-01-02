@@ -25,7 +25,7 @@ NeedsAttention {
     replyOf: () => refusal
     onPressed: (problem, button) => {
         const reply = button.kind === "install" ? shell.requirements.offer(button.commands) : shell.status.act(problem.key);
-        refusal = reply === "ok" || reply === "satisfied" ? "" : "VGS could not open the setup for Bluetooth.";
+        refusal = reply === "ok" || reply === "satisfied" ? "" : "VGS could not open the setup for Bluetooth. Try again.";
         if (refusal !== "") console.warn("bluetooth: setup " + reply);
     }
 }

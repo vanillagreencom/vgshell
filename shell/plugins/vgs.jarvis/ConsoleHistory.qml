@@ -78,7 +78,7 @@ Column {
         if (shell === null || offered === undefined || offered.disabledReason !== "") return;
         const reply = shell.ipc.call(action === "stop" ? "stop-task" : "open-task", row.id);
         problemSaid(reply === "ok" ? "" : reply === "refused: jarvis=not-ready" ? "Jarvis is not ready"
-            : action === "stop" ? "The coding task could not be stopped" : "The coding task could not be opened");
+            : action === "stop" ? "The coding task could not be stopped. Check its status in History." : "The coding task could not be opened. Check its status in History.");
         // A stopped task's row drops its Open and Stop. Hand the focus on
         // before that republish removes the focused button, keeping the
         // keyboard or pointer focus reason.
@@ -185,7 +185,7 @@ Column {
                                         markdown: true
                                         wrapMode: Text.Wrap
                                         text: historyRow.entry !== null ? historyRow.entry.row.goal : ""
-                                        onAddressActivated: url => { if (root.shell === null || root.shell.run.detached(DesktopLaunch.open(url)) !== "ok") root.problemSaid("The link could not be opened."); }
+                                        onAddressActivated: url => { if (root.shell === null || root.shell.run.detached(DesktopLaunch.open(url)) !== "ok") root.problemSaid("The link could not be opened. Check your default browser."); }
                                     }
                                     Label {
                                         visible: text !== ""

@@ -66,10 +66,10 @@ case "$action" in
     [[ $action != restart-loaded ]] || vgs_tui_confirm \
       "Ollama must restart to find the graphics card. An AI that runs in it now stops. Restart Ollama?" || declined
     "$vgshell" system apply service-ollama || vgs_tui_refuse "$log" 1 "jarvis-setup: model=service-failed action=$action" \
-      "Ollama did not start. Check the setup log and try again." "Nothing was downloaded." || exit
+      "Ollama did not start. Restart this computer, then set up the local model again." "Nothing was downloaded." || exit
     [[ $action != start ]] || started=1 ;;
   *) vgs_tui_refuse "$log" 1 "jarvis-setup: model=action value=$action" \
-    "Ollama still needs its NVIDIA support. Check the setup log and try again." "Nothing was downloaded." || exit ;;
+    "Ollama still needs NVIDIA support. Check that ollama-cuda is installed." "Nothing was downloaded." || exit ;;
 esac
 vgs_tui_step "Setting up the model"
 status=0

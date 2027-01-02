@@ -43,7 +43,7 @@ Column {
     // Why the page cannot send now, or "".
     function reason() {
         if (tasks.busyReason !== "") return tasks.busyReason;
-        if (row === null) return listWhole ? "This task is no longer in your list." : "This task cannot be shown at the moment.";
+        if (row === null) return listWhole ? "This task is no longer in your list. Choose Back to see your other tasks." : "This task cannot be shown at the moment. Choose Back to check the list.";
         if (replying) return replyField.text.trim() === "" ? "Write something first."
             : /[\x00-\x09\x0b-\x1f\x7f]/.test(replyField.text) ? "Your text has hidden signs in it. Type it again."
             : replyField.text.length > 4096 ? "Your answer can have up to 4,096 characters." : "";

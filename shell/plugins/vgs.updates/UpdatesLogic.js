@@ -725,9 +725,9 @@ function autoAccess(enabled, grant, operation) {
     if (failed) {
         var problem = operation.result === "stale" ? "The settings changed while VGS was changing permission."
             : operation.result === "unconfirmed" ? "VGS could not confirm the permission change."
-            : "The permission change failed. VGS could not tell why.";
+            : "The change did not finish.";
         row.hint = problem + (matches ? " Reopen Updates settings to check again."
-            : enabled ? " If you want to grant access, choose Allow." : " Choose Take back to remove access.");
+            : enabled ? " Choose Allow to try again." : " Choose Take back to remove access.");
     }
     else if (!known) row.hint = enabled ? "VGS could not check this permission. If you want to grant access, choose Allow."
         : "VGS could not check this permission. Reopen Updates settings to check again.";

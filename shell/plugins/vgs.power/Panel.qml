@@ -169,7 +169,7 @@ FocusScope {
                             role: "hint"
                             width: parent.width
                             wrapMode: Text.Wrap
-                            text: root.history === null || root.charted ? "" : root.history.state === "empty" ? "No earlier readings" : "VGS could not read battery history. Reopen the flyout to try again."
+                            text: root.history === null || root.charted ? "" : root.history.state === "empty" ? "No earlier readings" : "VGS could not read battery history. Close this and open it again."
                         }
                     }
                 }

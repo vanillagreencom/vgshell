@@ -61,7 +61,7 @@ Item {
             const result = JSON.parse(answer);
             if (!result.ok) return result;
             const shown = shell.surfaces.summon("window", "{}");
-            return { ok: shown === "ok", reason: shown === "ok" ? "" : "The Jarvis window could not open." };
+            return { ok: shown === "ok", reason: shown === "ok" ? "" : "The Jarvis window could not open. Try to open Jarvis from the bar." };
         }
         const reply = shell.surfaces.summon("window", JSON.stringify({ text: text }));
         return { ok: reply === "ok", reason: reply === "ok" ? "" : "The Jarvis window could not accept this draft. Check its Settings." };
@@ -1596,7 +1596,7 @@ Item {
 
     function taskOpenFailed(task, reason) {
         console.warn("jarvis: task-open=" + reason + " task=" + task);
-        notice({ title: "Coding task not opened", message: "The coding task could not be opened.", tone: "danger", icon: "terminal" });
+        notice({ title: "Coding task not opened", message: "The coding task could not be opened. Check its status in History.", tone: "danger", icon: "terminal" });
     }
 
     function sendTuiState() {
@@ -1610,9 +1610,9 @@ Item {
         notice({ title: "Coding task not stopped",
             message: message.answer === "stop-in-flight" ? "This coding task is already stopping."
                 : message.answer === "already-ended" ? "This coding task has already ended."
-                : message.answer === "not-alive" ? "Jarvis could not find a running program for this coding task."
-                : message.answer === "task-unknown" ? "Jarvis could not find this coding task."
-                : message.answer === "identity-mismatch" ? "Jarvis could not confirm which programs belong to this coding task."
+                : message.answer === "not-alive" ? "Jarvis could not find a running program for this coding task. Check its status in History."
+                : message.answer === "task-unknown" ? "Jarvis could not find this coding task. Check the list in History."
+                : message.answer === "identity-mismatch" ? "Jarvis could not confirm which programs belong to this coding task. Check the task in its terminal."
                 : message.answer === "daemon-ending" ? "Jarvis is stopping. Try again when it is ready."
                 : "Jarvis could not stop this coding task. Open its terminal to check it.", tone: "danger", icon: "vgs-letter-j" });
     }

@@ -417,7 +417,7 @@ Item {
             color: Theme.color.danger
             wrapMode: Text.Wrap
             onPageActivated: (page, tab) => {
-                if (root.answered(root.shell.surfaces.openPage(page, tab), "VGS could not open that page. Check that the plugin is enabled in Settings and try again.") === "ok") root.shell.surfaces.hide("panel");
+                if (root.answered(root.shell.surfaces.openPage(page, tab), "VGS could not open that page. Check that the plugin is enabled in [Settings](page:" + page + "/Settings) and try again.") === "ok") root.shell.surfaces.hide("panel");
             }
         }
 

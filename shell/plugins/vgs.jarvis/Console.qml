@@ -496,7 +496,7 @@ FocusScope {
     function refusalReply(reply) {
         if (reply === "refused: jarvis=not-ready") return "Jarvis is not ready";
         if (reply.indexOf("refused: say=") === 0) return refusalText(reply.slice("refused: say=".length));
-        return "Jarvis did not send the message";
+        return "Jarvis did not send the message. Choose Send message to try again.";
     }
 
     function expectedRefusal(reply) {

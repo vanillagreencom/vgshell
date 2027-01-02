@@ -913,7 +913,7 @@ Item {
             facade.autoUpdate.access = { pending: false, result: "failed", wanted: true };
             deliver();
             process("auto-status").finish(0, 0, "auto-access=inactive\n", "");
-            compare(attention(), [["autoAccess", "failed", "Needs your permission. The change did not finish. Try again.", ["Allow"]]]);
+            compare(attention(), [["autoAccess", "failed", "Needs your permission. The change did not finish. Choose Allow to try again.", ["Allow"]]]);
             facade.autoUpdate.access = { pending: false, result: "repaired", wanted: true };
             deliver();
             process("auto-status").finish(0, 0, "auto-access=active\n", "");
