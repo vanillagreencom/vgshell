@@ -11,6 +11,7 @@ const vm = require("node:vm");
 const { load } = require("../bin/lib/qml-library.js");
 const sourcePath = path.join(__dirname, "../shell/plugins/vgs.traffic/TrafficLogic.js");
 const source = fs.readFileSync(sourcePath, "utf8");
+const panel = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.traffic/Panel.qml"), "utf8");
 const logic = load(sourcePath);
 const plain = value => JSON.parse(JSON.stringify(value));
 const fixture = name => fs.readFileSync(path.join(__dirname, "fixtures/traffic", name), "utf8");
@@ -158,6 +159,51 @@ function killStale(api) {
     assert.deepEqual(judge(api, { name: "Player", pids: [50] }, world(), 14000), { pids: [50] }, "at the limit");
     assert.deepEqual(judge(api, { name: "Player", pids: [50] }, world(), 14001), { error: "stale" }, "past the limit");
 }
+test("close-app-recovery", api => {
+    for (const [reply, reason, step] of [
+        ["refused: kill=closed", /panel.*closed/i, /open Network Traffic/i],
+        ["refused: kill=busy", /another.*close/i, /wait/i],
+        ["refused: kill=stale", /reading.*old/i, /new reading.*Details/i],
+        ["refused: kill=app", /no longer.*connections/i, /check.*running/i],
+        ["refused: kill=changed", /process.*changed/i, /open Details/i],
+        ["refused: kill=pid", /process.*invalid/i, /open Details/i],
+        ["refused: kill=value", /request.*invalid/i, /open Details/i],
+        ["refused: inspect=app", /no longer.*connections/i, /check.*running/i],
+        ["private output", /could not tell why/i, /open Details/i]
+    ]) {
+        const text = api.closeRefusal("Player", reply);
+        assert.match(text, reason, reply);
+        assert.match(text, step, reply);
+        assert.doesNotMatch(text, /private output/);
+    }
+    assert.match(api.closeResult({ name: "Player", state: "failed" }), /could not tell which.*closed.*check.*running/i);
+    assert.match(api.closeResult({ name: "Player", state: "sent" }), /asked Player to close/);
+    assert.equal(api.closeResult({ name: "Player", state: "running" }), "");
+    assert.equal(api.closeResult(null), "");
+    const context = { Logic: api, console: { warn() {} }, refusal: "" };
+    for (const name of ["act", "kill"]) {
+        const method = panel.match(new RegExp("function " + name + "\\([^]*?\\n    \\}"));
+        vm.runInNewContext(method[0], context);
+    }
+    const app = { name: "Player", pids: [50] };
+    const requests = [];
+    context.shell = { ipc: { call(name, arg) {
+        requests.push(name);
+        assert.deepEqual(JSON.parse(arg), name === "inspect" ? { name: app.name } : app);
+        return name === "inspect" ? "refused: inspect=app" : "refused: kill=changed";
+    } } };
+    assert.equal(context.act(app, "inspect", false), false);
+    assert.deepEqual(requests, ["inspect"]);
+    assert.doesNotMatch(context.refusal, /close|clos(ing|ed)/i);
+    assert.equal(context.act(app, "kill", false), false);
+    assert.deepEqual(requests, ["inspect", "inspect"]);
+    assert.equal(context.refusal, api.closeRefusal(app.name, "refused: inspect=app"));
+    context.kill(app);
+    assert.equal(context.refusal, api.closeRefusal(app.name, "refused: kill=changed"));
+    context.shell.ipc.call = () => "ok";
+    context.kill(app);
+    assert.equal(context.refusal, "");
+});
 test("kill-request-judge", api => {
     for (const [request, expected] of [
         [{ name: "Browser", pids: [44, 42, 44] }, { pids: [42, 44] }],
@@ -207,6 +253,11 @@ test("capture-state-actions", api => {
         assert.deepEqual([result.available, typeof result.hint], waits ? [false, "string"] : [undefined, state === "absent" ? "string" : "undefined"], "Not available with a hint: " + state);
     }
     captureUnread(api);
+    const denied = api.capture({ state: "denied", reason: "install-untrusted" }, true);
+    assert.match(denied.hint, /could not verify.*bandwhich.*folders.*remove.*install/i);
+    assert.doesNotMatch(denied.hint, /another account/i);
+    assert.equal(denied.action, false);
+    assert.equal(denied.available, false);
     // The step probes the system's trusted folders and the requirement the
     // user's PATH: an absent step offers the install only while the
     // requirement reads missing; a bandwhich the scan finds lies outside

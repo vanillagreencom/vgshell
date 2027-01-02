@@ -115,6 +115,16 @@ traffic_captured() { traffic_values | py_reply 'import json,sys; print(json.dump
 # The published capture value's [available, action, has a hint].
 traffic_capture_reading() { traffic_values | py_reply 'import json,sys; v=json.load(sys.stdin)["capture"]; print(json.dumps([v.get("available", True), v["action"], bool(v.get("hint"))]))'; }
 traffic_capture_hint() { traffic_values | py_reply 'import json,sys; print(json.load(sys.stdin)["capture"].get("hint", ""))'; }
+traffic_hint_shown() {
+  local hint
+  hint="$(traffic_capture_hint)" || return
+  ipc smoke readMatchingDescendant panel vgs.traffic Label objectName traffic-capture-hint text |
+    py_reply 'import json,sys; print(str(bool(sys.argv[1]) and json.load(sys.stdin)==sys.argv[1]).lower())' "$hint"
+}
+traffic_close_guidance() {
+  ipc smoke readInstance panel vgs.traffic endNote |
+    py_reply 'import json,sys; text=json.load(sys.stdin); print(str("which parts" in text and "still running" in text).lower())'
+}
 traffic_foot() { ipc smoke readInstance panel vgs.traffic footShown; }
 traffic_search_focus_contract() { expect_poll "search takes focus on open" true ipc smoke activeFocusWithin panel vgs.traffic TextField; }
 traffic_socket_stopped() { python3 - "$traffic_dir" <<'PY'
@@ -266,6 +276,7 @@ expect_poll "the failing Close app asks first" true traffic_popup_reads Displaye
 type_keys -k Tab -k Return
 expect_poll "Tab and Return press Close app" 2 traffic_kills
 expect_poll "a failed kill reaches the panel" '{"name": "Player", "state": "failed"}' traffic_ending
+expect_poll "the panel asks to check what is still running after a failed close" true traffic_close_guidance
 rm -- "${traffic_dir:?}/kill-fail"
 kill "$traffic_child" 2>/dev/null || true
 wait "$traffic_child" 2>/dev/null || true
@@ -353,6 +364,14 @@ expect_poll "ready removes Allow" false traffic_captured
 # row pins no wording.
 expect "the absent capture seam with bandwhich found publishes" ok ipc vgs.traffic invoke capture-fixture '{"state":"absent","reason":"bandwhich-missing"}'
 expect_poll "bandwhich outside the trusted folders reads Not available with a hint" '[false, false, true]' traffic_capture_reading
+expect_poll "the panel shows the outside-copy hint" true traffic_hint_shown
+expect "the untrusted capture seam publishes" ok ipc vgs.traffic invoke capture-fixture '{"state":"denied","reason":"install-untrusted"}'
+expect_poll "the panel shows the untrusted-copy hint" true traffic_hint_shown
+expect "the untrusted-copy hint is visible" true ipc smoke readMatchingDescendant panel vgs.traffic Label objectName traffic-capture-hint visible
+expect "the See all button is disabled" false ipc smoke readMatchingDescendant panel vgs.traffic Button text "See all network traffic" enabled
+expect "the untrusted copy offers no permission" false traffic_captured
+expect "the absent capture seam publishes again" ok ipc vgs.traffic invoke capture-fixture '{"state":"absent","reason":"bandwhich-missing"}'
+expect_poll "the outside-copy reading returns" true traffic_hint_shown
 traffic_found_hint="$(traffic_capture_hint)"
 traffic_remove_bandwhich
 rescan "Traffic sees the optional tool removed"

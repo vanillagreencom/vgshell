@@ -48,6 +48,8 @@
 #                        since the socket starts the service on demand
 #   service-sshd         `systemctl enable --now sshd.service`, ssh.service where
 #                        that unit is installed, as Debian names it
+#   service-resolved     `systemctl enable --now systemd-resolved.service`
+#                        only for a stopped, available unit and a stub link.
 #   service-ollama       `systemctl enable --now ollama.service`. Ollama looks
 #                        for its NVIDIA libraries once, at its start, so while
 #                        the unit runs and /usr/lib/ollama/cuda_*/libggml-cuda.so
@@ -463,7 +465,7 @@ declare -A dns_ipv4=([cloudflare]='1.1.1.1#cloudflare-dns.com,1.0.0.1#cloudflare
 declare -A dns_ipv6=([cloudflare]='2606:4700:4700::1111#cloudflare-dns.com,2606:4700:4700::1001#cloudflare-dns.com' [google]='2001:4860:4860::8888#dns.google,2001:4860:4860::8844#dns.google')
 
 # The closed table, in the order status prints it.
-steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-avahi service-tailscaled service-cups service-sshd service-ollama tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch wifi-hotspot airplay-send-ports airplay-ports unattended-restart)
+steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-avahi service-tailscaled service-cups service-sshd service-ollama service-resolved tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch wifi-hotspot airplay-send-ports airplay-ports unattended-restart)
 # Only this table owns accepted action values. Shell consumers read it from
 # status --json; neither a manifest nor plugin text supplies root commands.
 declare -A step_values=([power-key]='poweroff suspend hibernate ignore' [lid-switch]='suspend hibernate ignore')
@@ -492,6 +494,8 @@ declare -A step_description=(
   [apply:service-cups]='Printing starts now and with the computer.'
   [undo:service-cups]='Printing then starts as it did before VGS. If VGS started it, it stops now or at the next restart.'
   [apply:service-sshd]='Other computers can then sign in to this one over SSH, with a user name of this computer and its password or key. SSH starts now and with the computer.'
+  [apply:service-resolved]='Start systemd-resolved now and at startup. From then on, this computer looks up names through that service.'
+  [undo:service-resolved]='Restore the earlier startup setting for systemd-resolved. If VGS started it during this boot, stop it.'
   [apply:service-ollama]='Ollama starts now and with the computer. Jarvis can then use an AI model on this computer.'
   [undo:service-ollama]='Ollama then starts as it did before VGS. If VGS started it, it stops now or at the next restart.'
   [undo:service-sshd]='SSH then starts as it did before VGS. If VGS started it, it stops now or at the next restart.'
@@ -581,6 +585,7 @@ unit_of() { # STEP
     service-tailscaled) unit=tailscaled.service ;;
     service-cups) unit=cups.service ;;
     service-ollama) unit=ollama.service ;;
+    service-resolved) unit=systemd-resolved.service ;;
     service-sshd)
       # Debian's openssh-server names the unit ssh.service; sshd.service
       # there is an alias that exists only while the unit is enabled.
@@ -1429,6 +1434,34 @@ resolv_stub() {
   [[ -L $resolv_conf && $resolv_conf -ef $prefix$resolved_stub ]]
 }
 
+# A stopped resolver has no stub file. Check the link itself and accept
+# only the direct absolute or /etc-relative target, even when dangling.
+probe_resolved() {
+  local unit target enabled state
+  unit_of service-resolved
+  probe_service "$unit"
+  [[ $probe_state == needed ]] || return 0
+  state="$(systemctl is-active -- "$unit" 2>/dev/null)" || :
+  case "$state" in
+    inactive|failed) ;;
+    *) set_probe unknown systemctl-failed; return ;;
+  esac
+  enabled="$(systemctl is-enabled "$unit" 2>/dev/null)" || :
+  case "$enabled" in
+    enabled|disabled) ;;
+    masked|masked-runtime) set_probe denied unit-masked; return ;;
+    static) set_probe denied unit-static; return ;;
+    *) set_probe unknown systemctl-failed; return ;;
+  esac
+  if [[ ! -L $resolv_conf ]]; then
+    set_probe denied resolv-conf-not-stub
+  elif ! IFS= read -r -d '' target < <(readlink -z -- "$resolv_conf"); then
+    set_probe unknown resolv-conf-unreadable
+  elif [[ $target != "$resolved_stub" && $target != "..$resolved_stub" ]]; then
+    set_probe denied resolv-conf-not-stub
+  fi
+}
+
 # Reads NetworkManager's Wi-Fi and Ethernet profiles, Omarchy's filter
 # (bin/omarchy-dns:168-173), less every port but a VRF's,
 # into dns_uuids and each one's DNS fields, and
@@ -1851,6 +1884,7 @@ probe() { # STEP
     service-bluetooth|service-avahi|service-tailscaled) unit_of "$1"; probe_service "$unit" ;;
     service-cups) probe_cups ;;
     service-ollama) probe_ollama ;;
+    service-resolved) probe_resolved ;;
     service-sshd) probe_sshd ;;
     tailscale-operator) probe_tailscale_operator ;;
     tailscale-account-add)
@@ -1918,6 +1952,7 @@ nixos_snippet() { # STEP
     service-tailscaled) printf 'services.tailscale.enable = true;\n' ;;
     service-cups) printf 'services.printing.enable = true;\n' ;;
     service-sshd) printf 'services.openssh.enable = true;\n' ;;
+    service-resolved) printf 'services.resolved.enable = true;\n' ;;
     service-ollama) printf 'services.ollama.enable = true;\n' ;;
     tailscale-operator) printf 'services.tailscale.extraSetFlags = [ "--operator=%s" ];\n' "$user" ;;
     bandwhich-capture)
@@ -2177,6 +2212,10 @@ apply_service() { # STEP
     step_text='Ollama runs, but it started before its graphics card support was installed. It restarts to find it.'
     cmd "$systemctl" restart "$unit"
     return
+  fi
+  if [[ $1 == service-resolved ]]; then
+    probe_resolved
+    [[ $probe_state == needed ]] || refuse 1 "state=$probe_state reason=$probe_reason step=$1"
   fi
   # A unit VGS enabled before stays VGS's to disable after it stopped.
   if read_record "$1"; then enabled="${record[enabled]-}"; fi
@@ -3080,7 +3119,7 @@ plan() { # VERB STEP
     disk-sleep) "$1_disk_sleep" ;;
     power-key|lid-switch) "$1_logind" "$2" ;;
     i2c-dev) "$1_i2c_dev" ;;
-    service-bluetooth|service-avahi|service-tailscaled|service-cups|service-sshd|service-ollama) "$1_service" "$2" ;;
+    service-bluetooth|service-avahi|service-tailscaled|service-cups|service-sshd|service-ollama|service-resolved) "$1_service" "$2" ;;
     greeter) "$1_greeter" ;;
     vpn-kill-switch) "$1_vpn_kill_switch" ;;
     wifi-hotspot) "${1}_hotspot" ;;

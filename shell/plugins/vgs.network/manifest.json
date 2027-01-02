@@ -29,7 +29,7 @@
     "system"
   ],
   "capabilityKinds": { "system": ["service", "pane", "panel"] },
-  "systemSteps": ["dns-cloudflare", "dns-google", "dns-custom", "wifi-hotspot", "vpn-kill-switch"],
+  "systemSteps": ["service-resolved", "dns-cloudflare", "dns-google", "dns-custom", "wifi-hotspot", "vpn-kill-switch"],
   "defaultSection": "right",
   "pane": {
     "group": "Connectivity",
@@ -48,6 +48,7 @@
   },
   "status": {
     "hotspotSetup": { "type": "state", "label": "Hotspot setup", "hidden": true, "action": { "label": "Set up hotspot", "system": "wifi-hotspot" } },
+    "dnsResolver": { "type": "state", "label": "DNS service", "hidden": true, "action": { "label": "Start DNS service", "system": "service-resolved" } },
     "dnscloudflare": { "type": "state", "label": "Cloudflare DNS", "hidden": true, "action": { "label": "Use Cloudflare", "system": "dns-cloudflare" } },
     "dnsgoogle": { "type": "state", "label": "Google DNS", "hidden": true, "action": { "label": "Use Google", "system": "dns-google" } },
     "dnscustom": { "type": "state", "label": "Your own DNS servers", "hidden": true, "action": { "label": "Use your own servers", "system": "dns-custom" } },

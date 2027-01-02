@@ -246,6 +246,10 @@ custom|["ready", "custom", 3, false, false]
 foreign|["foreign", "", -1, false, true]
 partial|["partial", "", -1, false, true]
 unknown|["unavailable", "", -1, true, true]|unknown|resolved-inactive
+masked|["unavailable", "", -1, true, true]|unknown|resolved-inactive
+missing|["unavailable", "", -1, true, true]|unknown|resolved-inactive
+stopped-bypass|["unavailable", "", -1, true, true]|unknown|resolved-inactive
+bypass|["unavailable", "", -1, true, true]|unknown|resolv-conf-not-stub
 denied|["unavailable", "", -1, true, true]|denied|foreign-dropin
 absent|["unavailable", "", -1, true, true]|absent|no-profile
 nixos-default|["default", "default", 2, false, true]

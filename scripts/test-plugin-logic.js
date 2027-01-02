@@ -514,6 +514,13 @@ function keyClashResets(ctx, check) {
 }
 
 function systemValueActions(ctx, check) {
+    const networkRaw = JSON.parse(fs.readFileSync(path.join(PLUGINS_DIR, "vgs.network", "manifest.json"), "utf8"));
+    const network = ctx.validateManifest(networkRaw, "/network").manifest;
+    const resolver = action => ctx.statusWrite(network, {}, "dnsResolver", { tone: "info", text: "DNS service", action }).values;
+    check("the offered resolver action opens only its attended step", ctx.statusActionRequest(network, network.id, true, resolver(true), "dnsResolver"),
+        { ok: true, kind: "system", args: ["apply", "service-resolved"] });
+    check("the withdrawn resolver action cannot start the service", ctx.statusActionRequest(network, network.id, true, resolver(false), "dnsResolver"),
+        { ok: false, answer: "refused: action=dnsResolver reason=not-offered" });
     const steps = ctx.systemUnknown("no-device");
     steps["power-key"] = { state: "ready", reason: "live", values: ["poweroff", "suspend", "hibernate", "ignore"], value: "poweroff", present: true };
     steps["lid-switch"] = { state: "ready", reason: "live", values: ["suspend", "hibernate", "ignore"], value: "suspend", present: true };
@@ -2249,7 +2256,7 @@ function suite(ctx, configLogic, check) {
     check("validateManifest normalizes absent requirements to a list", ctx.validateManifest(bar, "/p").manifest.requirements, []);
     check("validateManifest normalizes an absent systemSteps to a list", ctx.validateManifest(bar, "/p").manifest.systemSteps, []);
     check("validateManifest keeps the declared systemSteps", ctx.validateManifest(Object.assign({}, bar, { capabilities: ["system"], systemSteps: ["i2c-dev", "apple-displays"] }), "/p").manifest.systemSteps, ["i2c-dev", "apple-displays"]);
-    check("the system step table is bin/vgshell-system's", ctx.SYSTEM_STEPS, ["apple-displays", "disk-sleep", "i2c-dev", "service-bluetooth", "service-avahi", "service-tailscaled", "service-cups", "service-sshd", "service-ollama", "tailscale-operator", "tailscale-account-add", "greeter", "bandwhich-capture", "reboot-notice", "vgs-quickshell-repository", "wake-sources", "dns-cloudflare", "dns-google", "dns-custom", "vpn-kill-switch", "power-key", "lid-switch", "wifi-hotspot", "airplay-send-ports", "airplay-ports", "unattended-restart"]);
+    check("the system step table is bin/vgshell-system's", ctx.SYSTEM_STEPS, ["apple-displays", "disk-sleep", "i2c-dev", "service-bluetooth", "service-avahi", "service-tailscaled", "service-cups", "service-sshd", "service-ollama", "service-resolved", "tailscale-operator", "tailscale-account-add", "greeter", "bandwhich-capture", "reboot-notice", "vgs-quickshell-repository", "wake-sources", "dns-cloudflare", "dns-google", "dns-custom", "vpn-kill-switch", "power-key", "lid-switch", "wifi-hotspot", "airplay-send-ports", "airplay-ports", "unattended-restart"]);
     const trafficManifest = ctx.validateManifest(JSON.parse(fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.traffic/manifest.json"), "utf8")), "/traffic");
     check("traffic declares its judged capture system step", trafficManifest.ok, true);
     if (trafficManifest.ok) {

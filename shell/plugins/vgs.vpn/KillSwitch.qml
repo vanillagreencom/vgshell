@@ -29,7 +29,13 @@ Section {
     title: "Kill switch"
 
     function setMode(mode) {
-        replied(shell.ipc.call("kill-switch", mode), "VGS could not save the kill switch setting.");
+        const reply = shell.ipc.call("kill-switch", mode);
+        replied(reply, Logic.killSwitchRefusal(reply, false));
+    }
+
+    function setup() {
+        const reply = shell.status.act("killSwitch");
+        replied(reply, Logic.killSwitchRefusal(reply, true));
     }
 
     GroupList {
@@ -49,7 +55,7 @@ Section {
                 objectName: "vpn-kill-switch-setup"
                 visible: root.view.setup
                 text: "Set up"
-                onClicked: root.replied(root.shell.status.act("killSwitch"), "VGS could not open the kill switch setup.")
+                onClicked: root.setup()
             }
             Switch {
                 id: toggle

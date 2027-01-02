@@ -3,11 +3,9 @@
 # Its service in the running shell: the harness starts it disabled, and the
 # row enables it over the device fakes' system tree, where
 # rows/system-steps.sh's stand-in systemctl answers greetd.service's load
-# state, so the core's step probe reaches no host unit. The row links
-# python3 into that tree's usr/bin while the plugin runs: the packages
-# require it, bin/vgshell-system reads the unattended restart step with it,
-# and without it that step reads python-missing, never its boot setup. The
-# rescan after the link starts the probe that finds it, since enabling the
+# state, so the core's step probe reaches no host unit. The device fakes
+# supply python3 for bin/vgshell-system's unattended restart probe. The
+# rescan starts the probe that finds it, since enabling the
 # plugin starts none while another plugin holds `system`. The row reads the
 # greeter and unattended restart steps the `system` capability lends to
 # vgs.greeter, and the `greeter` status its service publishes from that
@@ -59,17 +57,12 @@ source "$repo/scripts/smoke/fonts.sh"
 greeter_status() { ipc smoke statusValues vgs.greeter | py_reply 'import json,sys; v=json.load(sys.stdin).get("greeter"); print(json.dumps(v if v is None else [v["tone"], v.get("action"), v.get("available")]))'; }
 greeter_lent() { ipc smoke readInstance service vgs.greeter steps | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))'; }
 greeter_holders() { ipc shell lent | py_reply 'import json,sys; print(json.dumps([p for p in json.load(sys.stdin)["holders"].get("system", []) if p == "vgs.greeter"]))'; }
-greeter_unlink_python() { rm -f -- "${devices_system_root:?}/usr/bin/python3"; }
 greeter_record() { ipc shell lent | py_reply 'import json,sys; r=json.load(sys.stdin)["status"].get("vgs.greeter"); print(json.dumps(r if r is None else sorted(r["keys"])))'; }
 
 if devices_ready greeter; then
   greeter_restart_lent='"unattended-restart": {"reason": "boot-setup-unsupported", "state": "absent"}'
   device_reply systemctl 0 not-found show --property=LoadState --value greetd.service
-  greeter_python="$(type -P python3)"
-  # No -f: an entry another owner left there ends the row before the
-  # cleanup that would remove it is registered.
-  ln -s -- "$greeter_python" "$devices_system_root/usr/bin/python3"
-  smoke_row_abandon=(greeter_unlink_python)
+  expect "the system tree supplies python3" "" test -x "$devices_system_root/usr/bin/python3"
   rescan "a rescan with python3 in the system tree answers ok"
   expect "the greeter plugin starts disabled in the sandbox" False plugin_enabled vgs.greeter
   expect "enabling the greeter plugin is allowed" ok ipc shell setPluginEnabled vgs.greeter true
@@ -89,8 +82,6 @@ if devices_ready greeter; then
   expect_poll "the greeter releases system when disabled" '[]' greeter_holders
   expect_poll "disable dropped the greeter's status record" null greeter_record
   device_reply_clear systemctl
-  greeter_unlink_python
-  smoke_row_abandon=()
 fi
 
 # The host. greeter_lines TEXT LOG: how many lines of LOG end with TEXT;

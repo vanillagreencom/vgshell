@@ -51,6 +51,7 @@ PY2
 
 scene_traffic() { # MODE
   local state show box
+  expected_errors+=('traffic: kill refused: kill=(stale|changed|app|busy)$')
   expect "Traffic hides for its Before image" ok ipc shell setPluginPlaced vgs.traffic false
   take "traffic-$1-before-bar"
   expect "Traffic is placed for its After images" ok ipc shell setPluginPlaced vgs.traffic true
@@ -61,7 +62,7 @@ scene_traffic() { # MODE
     record_item "traffic-$1-bar-$show" "$box"
   done
   traffic_shot_setting both || fail "Traffic's both setting failed"
-  for state in apps measuring idle capture-needed no-bandwhich; do
+  for state in apps measuring idle failed-reading capture-needed capture-outside capture-untrusted capture-unknown close-failed close-stale close-changed close-app close-busy no-bandwhich; do
     if [[ $state == no-bandwhich ]]; then
       rm -- "${shim:?}/bandwhich"
       tree_rescan "Traffic's missing optional tool is scanned"
@@ -70,6 +71,24 @@ scene_traffic() { # MODE
     click_centre "$(bar_key)" vgs.traffic || fail "opening Traffic's $state panel failed"
     expect_poll "Traffic's panel opens" true ipc smoke readInstance panel vgs.traffic visible
     expect "Traffic's panel takes focus for its image" focused ipc smoke invokeInstance panel vgs.traffic focusInstance ""
+    case "$state" in
+      capture-outside|capture-untrusted|capture-unknown)
+        if tree_has shell/plugins/vgs.traffic/Panel.qml 'objectName: "traffic-capture-hint"'; then
+          expect_poll "Traffic explains $state" true ipc smoke readMatchingDescendant panel vgs.traffic Label objectName traffic-capture-hint visible
+        fi
+        expect "See all is disabled for $state" false ipc smoke readMatchingDescendant panel vgs.traffic Button text "See all network traffic" enabled ;;
+      close-stale|close-changed|close-app|close-busy)
+        click_item panel vgs.traffic ContentRow chromium || fail "the app menu did not open"
+        expect_poll "the menu shows Close app" true traffic_shot_popup MenuItem "Close app"
+        click_item popup:panel vgs.traffic "" "" MenuItem "Close app" || fail "the close question did not open"
+        expect_poll "the question names the app" true traffic_shot_popup DisplayedText "Close chromium?"
+        click_item popup:panel vgs.traffic "" "" Button "Close app" || fail "the fixture did not take the answer"
+        expect_poll "the close question is gone" false traffic_shot_popup DisplayedText "Close chromium?"
+        expect_poll "the panel explains $state" true traffic_shot_note ;;
+      close-failed) expect_poll "the failed close has a note" true traffic_shot_note ;;
+      failed-reading) expect_poll "the failed reading is visible" true ipc smoke readInstance panel vgs.traffic emptyShown ;;
+    esac
+    park_pointer
     take "traffic-$1-panel-$state"
     box="$(ipc smoke instanceGeometry panel vgs.traffic)" || box=absent
     record_item "traffic-$1-panel-$state" "$box"
@@ -98,3 +117,6 @@ scene_traffic() { # MODE
   tree_rescan "Traffic restores its optional tool stand-in"
   expect "Traffic restores its apps fixture" ok ipc vgs.traffic invoke scene apps
 }
+
+traffic_shot_popup() { [[ $(ipc smoke popupItemGeometry panel vgs.traffic "" "" "$1" "$2") != absent ]] && echo true || echo false; }
+traffic_shot_note() { ipc smoke readInstance panel vgs.traffic endNote | py_reply 'import json,sys; print(str(bool(json.load(sys.stdin))).lower())'; }

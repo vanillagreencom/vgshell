@@ -157,7 +157,7 @@ notice_banner_network() {
   expect "Network attempts the saved connection" ok ipc vgs.network invoke action "$wifi"
   expect "the refused activation leaves a bounded watchdog" '{"running":true,"bounded":true}' ipc smoke networkWatchdog false
   expect "the sandbox advances the network watchdog" ok ipc smoke networkWatchdog true
-  notice_banner_show network window vgs.network 'The network change did not complete. Try again.' 'window:System Settings'
+  notice_banner_show network window vgs.network 'NetworkManager did not confirm the change in time. Check the network before trying again.' 'window:System Settings'
   expect "System Settings closes after the Network refusal" ok ipc shell hide window vgs.system
 }
 

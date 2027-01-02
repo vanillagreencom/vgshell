@@ -25,6 +25,7 @@ const core = load(path.join(__dirname, "../shell/Core/PluginLogic.js"));
 const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/manifest.json"), "utf8"));
 const serviceSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/Service.qml"), "utf8");
 const bodySource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/VpnBody.qml"), "utf8");
+const switchSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/KillSwitch.qml"), "utf8");
 const automaticSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/AutoConnect.qml"), "utf8");
 const reply = load(path.join(__dirname, "../shell/Commons/Reply.js"));
 const leakSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/LeakCheck.qml"), "utf8");
@@ -992,7 +993,7 @@ function suite(logic, service = serviceSource) {
         }
     }
     const unavailable = logic.compose(logic.list(1, ""), {}, {}, {}, null, "profile error");
-    for (const portal of ["reconnect-failed", "unconfirmed", "idle"]) {
+    for (const portal of ["kill-switch", "check-unavailable", "reconnect-failed", "unconfirmed", "idle"]) {
         const problem = logic.nordPortalProblem(portal);
         publish(shell, logic.connection(unavailable), unavailable, logic, logic.killSwitchState(undefined, { kind: "reading" }, null, false, ""), undefined, { portal, problem });
         noticeSuite(bodySource, values.profiles, problem);
@@ -1379,6 +1380,14 @@ function killSwitchSuite(logic, service, profiles) {
     // its own.
     const causes = [["write", ""], ["timeout", ""], ["unchecked", ""], ["unavailable", "endpoint-hostname"]].map(([cause, reason]) => logic.stageProblem("profile-up", "Home tunnel", cause, reason, false));
     assert.equal(new Set(causes).size, 4);
+    assert.match(causes[0], /try again/i);
+    assert.match(causes[0], /could not tell why/i);
+    for (const reason of ["endpoint-hostname", "endpoint-invalid", "interface-invalid"])
+        assert.match(logic.stageProblem("profile-up", "Home tunnel", "unavailable", reason, false), /Edit.*VPN settings|VPN settings.*Edit/);
+    assert.match(logic.stageProblem("profile-up", "Home tunnel", "unavailable", "profile-unread", false), /try again/i);
+    assert.match(logic.managedResumeProblem({ kind: "enable", name: "Home tunnel" }), /Edit.*automatic/i);
+    assert.match(logic.nordPortalProblem("kill-switch"), /Open NordVPN.*kill switch/i);
+    assert.match(logic.nordPortalProblem("check-unavailable"), /Open NordVPN.*check the connection and kill switch/i);
     assert.notEqual(causes[2], logic.stageProblem("profile-up", "Home tunnel", "unavailable", "", false), "a wait with no line has its own words");
     assert.notEqual(logic.stageProblem("profile-down", "Home tunnel", "write", "", false), causes[0]);
     assert.ok(causes.every(cause => cause !== logic.stageProblem("profile-up", "Home tunnel", "timeout", "", true)), "an unrestored rollback reads apart");
@@ -1838,7 +1847,33 @@ function killSwitchSuite(logic, service, profiles) {
     assert.equal(serviceOwner({ killReady: false, killWritable: false }).setKillSwitch("off"), "refused: kill-switch=not-set-up");
     const unsaved = serviceOwner({ saveFails: true });
     assert.equal(unsaved.setKillSwitch("off"), "ok");
-    assert.notEqual(unsaved.killProblem, "", "a failed save leaves a problem");
+    assert.match(unsaved.killProblem, /could not save.*could not tell why.*try again/i);
+    for (const [answer, setup, wanted] of [
+        ["refused: kill-switch=not-set-up", false, /Set up/],
+        ["refused: kill-switch=mode", false, /setting.*try again/i],
+        ["refused: system=action reason=unreported", true, /check.*open.*again/i],
+        ["refused: action=killSwitch reason=not-offered", true, /setup.*changed/i],
+        ["refused: tui=core/system reason=launcher-missing", true, /terminal launcher/],
+        ["refused: tui=core/system reason=busy-other", true, /open window.*try again/i],
+        ["private output", true, /setup.*could not tell why.*try again/i],
+        ["private output", false, /kill switch.*could not tell why.*try again/i]
+    ]) {
+        const message = logic.killSwitchRefusal(answer, setup);
+        assert.match(message, wanted, answer);
+        assert.doesNotMatch(message, /private output/);
+    }
+    for (const [reason, wanted] of [
+        ["other-account", /use that account/i],
+        ["nixos-unsupported", /NixOS.*VPN app/i],
+        ["systemd-missing", /systemd.*VPN app/i],
+        ["nft-missing", /install.*nftables/i],
+        ["unsupported", /VPN app/i]
+    ]) {
+        const denied = row({ state: "denied", reason }, { kind: "reading" }, null);
+        assert.match(denied.hint, wanted, reason);
+        assert.equal(denied.setup, false);
+        assert.equal(denied.reason, denied.hint);
+    }
     // A press while the step reads not set up asks for a fresh probe, so a
     // setup run in a terminal reads on the next press with no rescan.
     const appliedElsewhere = serviceOwner({ killReady: false, killWritable: false, killStep: { state: "needed", reason: "not-set-up" },
@@ -2418,11 +2453,23 @@ function leakCheckSuite(logic, service = serviceSource, leak = leakSource) {
     assert.equal(plain(logic.checkView(done({ status: status("off", 0, "", "") }), connected, "")).killShown, false, "set up and off too");
     const armed = plain(logic.checkView(done({ status: status("passing", 7) }), connected, ""));
     assert.deepEqual([armed.killShown, armed.kill.error], [true, ""]);
-    const unreadKill = plain(logic.checkView(done({ status: logic.killStatus(1, "", "") }), connected, ""));
+    const unreadKill = plain(logic.checkView(done({ status: logic.killStatus(1, "", ""), ipv4: wlan }), connected, ""));
     assert.ok(unreadKill.killShown && unreadKill.kill.error !== "", "an unread kill switch shows, with its reason");
+    assert.match(unreadKill.kill.error, /choose Check/i);
+    assert.match(unreadKill.families[0].error, /choose Check/i);
     const leaking = plain(logic.checkView(done({ ipv6: wlan, dns: wifiDomain }), connected, ""));
     assert.deepEqual(leaking.families.map(family => family.error !== ""), [false, true, true]);
     assert.ok(leaking.families[1].error.includes("wlan0") && leaking.families[2].error.includes("wlan0"), "a leak names its link");
+    assert.match(leaking.families[1].error, /route this traffic through the VPN.*Check/i);
+    assert.match(leaking.families[2].error, /route DNS through the VPN.*Check/i);
+    for (const changes of [{ ipv6: unreadable }, { dns: unreadable }, { dns: direct(foreign, base.ipv4, unreadable) },
+        { link: unreadable }]) {
+        const view = logic.checkView(done(changes), connected, "");
+        for (const line of view.families.filter(line => line.error !== "")) {
+            assert.match(line.error, /choose Check/i);
+            assert.doesNotMatch(line.error, /leak|outside the VPN/i);
+        }
+    }
     assert.notEqual(plain(logic.checkView(done({ dns: dnsWith({ global: { servers, searchDomains: root } }) }), connected, "")).families[2].error, "",
         "a leak to global servers says so");
     assert.equal(new Set([logic.checkView(done({ ipv6: { kind: "none" } }), connected, "").families[1].text,
@@ -2443,6 +2490,9 @@ function leakCheckSuite(logic, service = serviceSource, leak = leakSource) {
         [logic.publicPlan(Object.assign({}, base, { dns: unreadable })), unchecked]]) {
         const view = plain(logic.checkView(done({ public: failed }), connected, ""));
         assert.deepEqual([view.public.text, view.place, view.public.hint], [word, "", ""], failed.reason);
+        if (failed.reason === "lookups-leak") assert.match(view.public.error, /route DNS through the VPN.*Check/i);
+        else assert.match(view.public.error, /choose Check/i);
+        if (failed.reason === "lookups-unknown") assert.doesNotMatch(view.public.error, /leak|outside the VPN/i);
         reasons.add(view.public.error);
     }
     assert.ok(reasons.size === 5 && !reasons.has(""), "each failure names its own reason");
@@ -2640,6 +2690,10 @@ function autoConnectSuite(logic, service = serviceSource, wired = wiredSource) {
     assert.match(logic.autoConnectText({ kind: "unread", state: "not-running" }), /NetworkManager.*not running.*start/i);
     const longName = "x".repeat(64);
     for (const [kind, reason, step] of [
+        ["failed", logic.stageProblem("profile-up", longName, "write", "", false), /try again/i],
+        ["failed", logic.stageProblem("profile-up", longName, "unavailable", "endpoint-hostname", false), /Edit.*IP address/],
+        ["failed", logic.stageProblem("profile-up", longName, "unavailable", "endpoint-invalid", false), /Edit.*server address/],
+        ["failed", logic.stageProblem("profile-up", longName, "unavailable", "interface-invalid", false), /Edit.*short name/],
         ["refused", logic.SIGN_IN_REASON, /sign-in.*Edit/],
         ["failed", logic.problem("profile-up", longName, 4, { kind: "sign-in" }), /sign-in.*Edit/],
         ["failed", logic.problem("profile-up", longName, 4, { kind: "password-tried" }), /could not tell why.*password/],
@@ -2845,6 +2899,63 @@ function autoConnectSuite(logic, service = serviceSource, wired = wiredSource) {
     automatic.root = automatic;
     for (const name of ["save", "saveProblem", "openSettingsFile"]) serviceFunction(automatic, name, automaticSource);
     const file = reply.settingsFileReference();
+    const panel = { localProblem: "" };
+    serviceFunction(panel, "answered", bodySource);
+    const control = { replied: panel.answered };
+    serviceFunction(control, "setMode", switchSource);
+    serviceFunction(control, "setup", switchSource);
+    for (const [answer, message] of [
+        ["refused: kill-switch=not-set-up", /Set up/],
+        ["busy", /current VPN change.*try again/],
+        ["ok", /^$/]
+    ]) {
+        control.shell = { ipc: { call(name, mode) {
+            assert.deepEqual([name, mode], ["kill-switch", "block"]);
+            return answer;
+        } } };
+        control.setMode("block");
+        assert.match(panel.localProblem, message);
+    }
+    for (const [answer, message] of [
+        ["refused: action=killSwitch reason=not-offered", /setup.*changed/],
+        ["refused: tui=core/system reason=launcher-missing", /terminal launcher/],
+        ["ok", /^$/]
+    ]) {
+        control.shell = { status: { act(key) {
+            assert.equal(key, "killSwitch");
+            return answer;
+        } } };
+        control.setup();
+        assert.match(panel.localProblem, message);
+    }
+    const delay = { shell: automatic.shell, pollChoices: [10, 30, 60], failedSave: null };
+    delay.root = delay;
+    serviceFunction(delay, "openDelaySettingsFile", bodySource);
+    const delayAction = bodySource.match(/objectName: "vpn-poll"[^{}]*onActivated: index => \{([^]*?)\n                        \}/);
+    const saveDelay = new Function("Reply", "root", "index", delayAction[1]).bind(null, reply, delay);
+    for (const answer of [damaged, "refused: user-config=unparseable", "refused: setting=pollSeconds want=number", "ok"]) {
+        delay.shell.configure.set = (key, value) => {
+            assert.deepEqual([key, value], ["pollSeconds", 60]);
+            return answer;
+        };
+        saveDelay(2);
+        assert.deepEqual(plain(delay.failedSave), plain(reply.saveRefusal("pollSeconds", answer)));
+        opened = null;
+        delay.openDelaySettingsFile();
+        if (!reply.settingsFileRefusal(answer)) {
+            assert.equal(opened, null);
+            continue;
+        }
+        assert.deepEqual([opened.page, opened.tab], [file.page, ""]);
+        opened.done("refused: tui=core/edit reason=busy-other");
+        assert.match(delay.failedSave.message, /Close the other editor window/);
+        assert.doesNotMatch(delay.failedSave.message, /fixture/);
+        delay.shell.configure.set = () => "ok";
+        saveDelay(2);
+        opened.done("refused: tui=core/edit reason=busy-other");
+        assert.equal(delay.failedSave, null);
+    }
+    automatic.shell.configure.set = () => damaged;
     for (const key of ["autoConnect", "trustedNetworks"]) {
         automatic.save(key, []);
         assert.equal(automatic.saveProblem(key), reply.settingsFile.message + " " + file.reference);

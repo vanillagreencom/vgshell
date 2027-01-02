@@ -33,7 +33,7 @@ FocusScope {
     property string currentKey: ""
     property string promptKey: ""
     property string localProblem: ""
-    property string saveProblem: ""
+    property var failedSave: null
     property var shareTarget: null
     property var joinTarget: undefined
     property string joinInterface: ""
@@ -107,7 +107,9 @@ FocusScope {
         { value: "custom", label: "Your own servers" }
     ]
     readonly property var selected: rows.find(row => row.key === currentKey) || null
-    readonly property string permissionNotice: network.access === "unavailable" && network.state !== "unavailable" ? "Network permissions could not be checked" : ""
+    readonly property string permissionNotice: network.access !== "unavailable" || unavailable ? ""
+        : detailsReady && values.detailsTool?.tone !== "info" ? "NetworkManager did not report your permissions. Close and reopen Network to check again."
+        : "Network permissions need the details tool. Use the installation notice to add it."
     readonly property bool busy: network.action.kind !== "idle" || hotspot.pending !== ""
     readonly property bool prompting: promptKey !== "" && content.visible
     // The prompted network while its dialog shows, else "". Its change is
@@ -176,7 +178,7 @@ FocusScope {
         // the scope around it, or past a hidden list to the host.
         if (openNetwork !== "" && !rows.some(row => row.key === openNetwork)) openNetwork = "";
         if (currentKey === "" || !rows.some(row => row.key === currentKey)) currentKey = rows.length ? rows[0].key : "";
-        if (promptKey !== "" && !rows.some(row => row.key === promptKey)) cancelPassword();
+        if (promptKey !== "" && !rows.some(row => row.key === promptKey)) expiredPassword();
         if (shareTarget !== null && !rows.some(row => row.key === shareTarget.key && row.known)) closeShare();
     }
     onHotspotActiveChanged: if (hotspotActive) showHotspot = false
@@ -186,7 +188,10 @@ FocusScope {
         if (unavailable || !network.wifiEnabled) closeShare();
         const next = network.prompt ? network.prompt.key : "";
         if (next === promptKey) return;
-        if (next !== "") release.clear();
+        if (next !== "") {
+            localProblem = "";
+            release.clear();
+        }
         const held = prompt.activeFocus;
         password.clear();
         promptKey = next;
@@ -202,13 +207,14 @@ FocusScope {
             }
         }
     }
-    function answered(reply) {
-        localProblem = reply === "ok" ? "" : reply === "busy" ? "Wait until the current network change is finished." : "The network action is unavailable.";
+    function answered(reply, kind) {
+        localProblem = Logic.actionProblem(reply, network.state, kind);
         return reply;
     }
     function action(kind, row) {
         if (shell === null) return "unavailable";
-        return answered(shell.ipc.call("action", JSON.stringify({ kind: kind, key: row ? row.key : "", interface: row ? row.interface || row.name : "" })));
+        const reply = shell.ipc.call("action", JSON.stringify({ kind: kind, key: row ? row.key : "", interface: row ? row.interface || row.name : "" }));
+        return answered(reply, kind);
     }
     function chooseDns(provider) {
         if (shell === null || dns.disabledReason !== "") return;
@@ -266,13 +272,22 @@ FocusScope {
         action("cancel", null);
         if (takeFocus) list.forceActiveFocus(Qt.ShortcutFocusReason);
     }
+    function expiredPassword() {
+        cancelPassword();
+        localProblem = Logic.actionProblem("refused: network=absent");
+    }
     function submitPassword() {
         if (shell === null || password.text === "" || promptKey === "") return;
         const row = rows.find(item => item.key === promptKey);
-        if (!row || !Logic.supportsPsk(row.security)) { cancelPassword(); return; }
+        if (!row) { expiredPassword(); return; }
+        if (!Logic.supportsPsk(row.security)) {
+            cancelPassword();
+            localProblem = "The network’s security changed. Select the network again.";
+            return;
+        }
         const device = Networking.devices.values.find(d => d.name === row.interface);
         const n = device ? device.networks.values.find(item => item.name === row.name) : null;
-        if (n === null) { cancelPassword(); localProblem = "This network is no longer available."; return; }
+        if (!n) { expiredPassword(); return; }
         const secret = password.text;
         password.clear();
         if (action("psk", row) !== "ok") return;
@@ -284,7 +299,11 @@ FocusScope {
     function readingFor(interfaceName) { return (network.details || {})[interfaceName] || null; }
     // `addressDevice` is empty where the service would refuse: without the
     // details tool, and for a device that is gone.
-    function readAddresses() { if (shell !== null && addressDevice !== "") shell.ipc.call("details", addressDevice); }
+    function readAddresses() {
+        if (shell === null || addressDevice === "") return;
+        const reply = shell.ipc.call("details", addressDevice);
+        if (reply !== "ok" && reply !== "refused: details=missing-tool") answered(reply);
+    }
     // Each opening reads the addresses again; those of the same connection
     // draw meanwhile.
     function showDetails(networkKey, interfaceName) {
@@ -398,7 +417,7 @@ FocusScope {
             width: parent.width
             visible: parent.detailState === "failed"
             tone: "danger"
-            text: "The network addresses could not be read."
+            text: "NetworkManager did not return the addresses. Close and reopen Details to try again."
         }
     }
 
@@ -956,6 +975,17 @@ FocusScope {
                             }
                         }
                     }
+                    Button {
+                        objectName: "network-dns-start"
+                        visible: root.dns.startResolver === true
+                        text: "Start DNS service"
+                        variant: "secondary"
+                        onClicked: {
+                            if (root.shell === null || !root.dns.startResolver) return;
+                            const reply = root.shell.status.act("dnsResolver");
+                            root.localProblem = root.shell.status.isOk(reply) ? "" : "The DNS setup window could not open. Try again.";
+                        }
+                    }
                 }
             }
         }
@@ -969,7 +999,15 @@ FocusScope {
                 Field {
                     width: parent.width
                     label: "Show icon when not connected"
-                    error: root.saveProblem
+                    hint: root.failedSave?.message || ""
+                    hintTone: "warning"
+                    hintLink: root.failedSave?.action || ""
+                    onHintLinkActivated: {
+                        const save = root.failedSave;
+                        Reply.openSettingsFile(root.shell.surfaces, save, result => {
+                            if (root.failedSave === save) root.failedSave = result;
+                        });
+                    }
                     inline: true
                     control: Switch {
                         size: "sm"
@@ -977,7 +1015,7 @@ FocusScope {
                         checked: root.shell === null || root.shell.settings.showDisconnected
                         onClicked: {
                             const reply = root.shell.configure.set("showDisconnected", checked);
-                            root.saveProblem = reply === "ok" ? "" : "Could not save. Try again.";
+                            root.failedSave = Reply.saveRefusal("showDisconnected", reply);
                         }
                     }
                 }
@@ -1006,7 +1044,7 @@ FocusScope {
         y: root.shownTop + Math.max(0, (root.shownBottom - root.shownTop - height) / 2)
         width: Math.min(implicitWidth, root.width)
         title: "Wi-Fi password"
-        Accessible.description: [root.promptName, root.network.problem || ""].filter(Boolean).join(". ")
+        Accessible.description: [root.promptName, root.localProblem || root.network.problem || ""].filter(Boolean).join(". ")
         initialFocus: password
         actions: [{ label: "Cancel", role: "cancel" }, { label: "Join", role: "accept", enabled: password.text !== "" }]
         onAccepted: root.submitPassword()
@@ -1020,7 +1058,7 @@ FocusScope {
             color: Theme.color.danger
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
-            text: root.network.problem || ""
+            text: root.localProblem || root.network.problem || ""
         }
         // The name comes from the access point. Plain text draws it as
         // sent: Qt's default AutoText would style a name that holds tags,

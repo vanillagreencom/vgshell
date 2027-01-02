@@ -139,19 +139,26 @@ system_status_fixture_restore() {
   return 1
 }
 
-network_dns_report() { # [nixos-]default|cloudflare|google|custom|foreign|partial|unknown|denied|absent
+network_dns_report() { # [nixos-]READING
   local provider state reason reading="${1#nixos-}" report='{' sep=''
+  local resolver_state=ready resolver_reason=active
   case "$reading" in
-    default|cloudflare|google|custom|foreign|partial|unknown|denied|absent) ;;
+    default|cloudflare|google|custom|foreign|partial|denied|absent|bypass) ;;
+    unknown) resolver_state=needed resolver_reason=inactive ;;
+    missing) resolver_state=absent resolver_reason=unit-missing ;;
+    masked) resolver_state=denied resolver_reason=unit-masked ;;
+    stopped-bypass) resolver_state=denied resolver_reason=resolv-conf-not-stub ;;
     *) fail "network DNS: unknown fixture state $1"; return 1 ;;
   esac
+  if [[ $1 == nixos-* && $resolver_state == needed ]]; then resolver_state=nixos; fi
   for provider in cloudflare google custom; do
     state=needed reason=not-set
     case "$reading" in
       cloudflare|google|custom) [[ $provider != "$reading" ]] || { state=ready; reason=in-effect; } ;;
       foreign) reason=foreign ;;
       partial) [[ $provider != cloudflare ]] || reason=partial ;;
-      unknown) state=unknown reason=resolved-inactive ;;
+      unknown|missing|masked|stopped-bypass) state=unknown reason=resolved-inactive ;;
+      bypass) state=unknown reason=resolv-conf-not-stub ;;
       denied) state=denied reason=foreign-dropin ;;
       absent) state=absent reason=no-profile ;;
       default) ;;
@@ -162,7 +169,7 @@ network_dns_report() { # [nixos-]default|cloudflare|google|custom|foreign|partia
     report+="$sep\"dns-$provider\":{\"state\":\"$state\",\"reason\":\"$reason\"}"
     sep=,
   done
-  printf '%s}\n' "$report"
+  printf '%s,"service-resolved":{"state":"%s","reason":"%s"}}\n' "$report" "$resolver_state" "$resolver_reason"
 }
 
 network_dns_setup() {

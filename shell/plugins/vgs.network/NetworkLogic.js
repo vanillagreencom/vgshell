@@ -214,6 +214,66 @@ function shouldReprompt(reason, security, known) {
         || (known && (reason === "WifiAuthTimeout" || reason === "WifiClientFailed")));
 }
 
+// The dialog asks for a password below the reason. None of these signals
+// establishes that the saved password was wrong.
+function promptReason(reason) {
+    if (reason === "WifiAuthTimeout") return "The Wi-Fi sign-in did not finish in time.";
+    if (reason === "WifiClientFailed") return "The Wi-Fi connection failed.";
+    return "NetworkManager needed a password to connect.";
+}
+
+function joinProblem(value) {
+    const saving = value.phase === "create";
+    let message;
+    switch (value.kind) {
+    case "ok": return "";
+    case "canceled": message = ""; break;
+    case "invalid": message = "The join details are missing or invalid. Check the fields and try again."; break;
+    case "start-failed": message = "The join helper could not start. Reopen Network and try again."; break;
+    case "refused":
+        message = "NetworkManager denied permission to " + (saving ? "save" : "connect to") +
+            " this network. Ask your administrator for access and try again.";
+        break;
+    case "timeout":
+        message = "NetworkManager did not " + (saving ? "save the network" : "connect") +
+            " in time. Check the saved networks before trying again.";
+        break;
+    case "failed":
+        message = saving ? "NetworkManager could not save the network. VGS could not tell why. Check the network name and try again."
+            : "NetworkManager could not connect. VGS could not tell why. Check the network details and try again.";
+        break;
+    default: message = "VGS could not confirm the result. Check the connection before trying again.";
+    }
+    if (value.cleanup === "failed") {
+        const cleanup = "VGS could not remove the new profile. It may still be saved. Check your saved networks.";
+        return message ? message + " " + cleanup : cleanup;
+    }
+    return message;
+}
+
+function actionProblem(reply, state, kind) {
+    switch (reply) {
+    case "ok": return "";
+    case "busy": return "Wait until the current network change is finished.";
+    case "unavailable": return "The network service is unavailable. Reopen Network and try again.";
+    case "refused: device=absent": return "The network device is no longer available. Reconnect it and try again.";
+    case "refused: device=unavailable": return "VGS could not use this Wi-Fi card. Check that Wi-Fi is on and reopen the join form.";
+    case "refused: network=absent": return state === "absent" ? stateText(state)
+        : "This network is no longer available. Move closer and select it again when it appears.";
+    case "refused: network=unmanaged": return stateText("unmanaged");
+    case "refused: network=stopped": return stateText("stopped");
+    case "refused: network=denied": return stateText("denied");
+    case "refused: network=auth": return stateText("auth");
+    case "refused: network=unavailable": return stateText("unavailable");
+    case "refused: portal=missing-tool": return "";
+    case "refused: portal=unavailable": return "The sign-in page is no longer available. Check the connection and choose Sign in if it appears.";
+    case "refused: router=unavailable": return "The router is no longer available for this connection. Reconnect and check for the router option again.";
+    case "refused: action=unknown": return "VGS did not recognize this network action. Reopen Network and try again.";
+    default: return kind === "sign-in" ? "VGS could not open the network sign-in page. It could not tell why. Choose Sign in again."
+        : "The network action failed. VGS could not tell why. Try again.";
+    }
+}
+
 function ordered(rows) {
     return rows.slice().sort((a, b) => Number(b.connected) - Number(a.connected)
         || Number(b.known) - Number(a.known) || b.strength - a.strength
@@ -242,10 +302,15 @@ function permission(text, code) {
         if (lines[i].indexOf(prefix) !== 0) continue;
         const value = lines[i].slice(prefix.length);
         if (value === "yes") return "allowed";
-        if (value === "no" || value === "auth") return "denied";
+        if (value === "no") return "denied";
+        if (value === "auth") return "auth";
         return "unavailable";
     }
     return "unavailable";
+}
+
+function canCheckAccess(access) {
+    return access !== "denied" && access !== "auth";
 }
 
 function checkedConnectivity(text, code) {
@@ -392,20 +457,24 @@ function routerStep(request, code, text, generation) {
     // NM 1.58.0 man/nmcli.xml:1502-1532 and src/core/devices/nm-device.c:14791-14793.
     // Modify is temporary. Reapply takes the saved connection, which also
     // resets other temporary edits. A failed write may already have landed.
-    if (phase === "restore") return { phase: code === 0 ? "failed" : "restore-failed" };
+    if (phase === "restore") return { phase: code === 0 ? "failed" : "restore-failed", reason: request.reason, restored: code === 0 };
     if (phase === "modify" && code === 0 && current) return next("verify", ROUTER_READ);
     if (phase === "modify" || phase === "verify") {
         const after = phase === "verify" && code === 0 && current ? routerLease(text, iface, true) : null;
         if (after && after.identity === lease.identity) return { phase: "applied" };
-        return next("restore", ["nmcli", "device", "reapply", iface]);
+        const reason = !current ? "invalidated" : phase === "modify" ? "apply" : "verify";
+        return Object.assign(next("restore", ["nmcli", "device", "reapply", iface]), { reason });
     }
     const discovery = phase === "discover" || phase === "profile";
-    if (!current) return { phase: discovery ? "none" : "failed" };
-    if (code !== 0) return { phase: discovery ? "read-failed" : "failed" };
+    if (!current) return { phase: discovery ? "none" : "failed", reason: "invalidated" };
+    if (code !== 0) return { phase: discovery ? "read-failed" : "failed", reason: phase === "confirm" || phase === "profile" ? "profile" : "routes" };
     if (phase === "profile" || phase === "confirm") {
         const settings = text.trim().split(/\r?\n/);
         if (settings.length !== 2 || !settings.includes("ipv4.never-default:no") ||
-            !settings.includes("ipv4.ignore-auto-routes:no")) return { phase: discovery ? "none" : "failed" };
+            !settings.includes("ipv4.ignore-auto-routes:no")) {
+            const changed = settings.includes("ipv4.never-default:yes") || settings.includes("ipv4.ignore-auto-routes:yes");
+            return { phase: discovery ? "none" : "failed", reason: changed ? "changed" : "unconfirmed" };
+        }
         return discovery ? { phase: "offer", lease: lease } : next("recheck", ROUTER_READ);
     }
     const reading = routerLease(text, iface, false);
@@ -413,8 +482,25 @@ function routerStep(request, code, text, generation) {
         if (!reading) return { phase: "none" };
         return Object.assign(next("profile", routerProfile(reading.uuid)), { lease: reading });
     }
-    if (phase !== "recheck" || !reading || reading.identity !== lease.identity) return { phase: "failed" };
+    if (phase !== "recheck" || !reading) return { phase: "failed", reason: "unconfirmed" };
+    if (reading.identity !== lease.identity) return { phase: "failed", reason: "changed" };
     return next("modify", ["nmcli", "device", "modify", iface, "+ipv4.routes", "0.0.0.0/0 " + reading.router]);
+}
+
+function routerProblem(result) {
+    if (!["read-failed", "failed", "restore-failed"].includes(result.phase)) return "";
+    if (result.reason === "routes" || result.reason === "profile") {
+        const source = result.reason === "routes" ? "network routes" : "saved network profile";
+        return "VGS could not read the " + source + ". Reconnect and check again.";
+    }
+    const cause = result.reason === "apply" ? "NetworkManager could not apply the router change."
+        : result.reason === "verify" ? "VGS could not verify the router change."
+        : result.reason === "changed" ? "The connection or its settings changed before VGS could confirm the router."
+        : result.reason === "invalidated" ? "VGS could no longer confirm the router change."
+        : "VGS could not confirm the router change.";
+    if (result.phase === "restore-failed") return cause + " NetworkManager could not reapply the saved settings. Reconnect to restore them.";
+    if (result.restored) return cause + " NetworkManager reapplied the saved settings. Reconnect and check again.";
+    return cause + " Check the connection and try again.";
 }
 
 // Quickshell publishes devices and active Wi-Fi rows separately at startup.
@@ -439,7 +525,7 @@ function portalLinksRetained(previous, current) {
 function state(service, backend, managed, access, connected, connectivity, checks, wifiEnabled, hasWifi) {
     if (service === "absent" || service === "stopped") return service;
     if (service !== "running" || !backend) return "unavailable";
-    if (access === "denied") return "denied";
+    if (!canCheckAccess(access)) return access;
     if (!managed) return "unmanaged";
     if (connected && checks && connectivity === "Portal") return "portal";
     if (connected && checks && connectivity === "Limited") return "limited";
@@ -451,13 +537,14 @@ function state(service, backend, managed, access, connected, connectivity, check
 function stateText(value) {
     const words = {
         absent: "NetworkManager is not installed on this computer.",
-        stopped: "NetworkManager is not running on this computer.",
-        unmanaged: "VGS does not control this connection.",
-        denied: "You are not allowed to change networks on this computer.",
+        stopped: "NetworkManager is not running on this computer. Start it and reopen Network.",
+        unmanaged: "NetworkManager does not manage this device. Ask your administrator to enable it.",
+        denied: "NetworkManager denied access to network changes. Ask your administrator for access.",
+        auth: "Network changes need authorization. Ask your administrator for access.",
         limited: "Connected with limited internet access.",
         portal: "Connected. Sign in to this network to use the internet.",
         connected: "Connected", "radio-off": "Wi-Fi is off.",
-        offline: "Not connected", unavailable: "NetworkManager did not answer."
+        offline: "Not connected", unavailable: "NetworkManager did not answer. Try again."
     };
     return Object.prototype.hasOwnProperty.call(words, value) ? words[value] : words.unavailable;
 }

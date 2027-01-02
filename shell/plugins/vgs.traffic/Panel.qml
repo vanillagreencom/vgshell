@@ -36,7 +36,7 @@ Item {
         if (traffic.state === "ready" && traffic.other !== undefined) apps.push({ key: "other", name: "Other traffic", down: traffic.other.down, up: traffic.other.up, connections: null, other: true });
         return apps;
     }
-    readonly property string emptyText: traffic.state === "unknown" ? "Traffic could not be read" : traffic.state === "measuring" || traffic.state === undefined ? "Measuring…" : search.text !== "" ? "No matching apps" : "No network activity"
+    readonly property string emptyText: traffic.state === "unknown" ? "VGS could not read the traffic. Wait for the next reading." : traffic.state === "measuring" || traffic.state === undefined ? "Measuring…" : search.text !== "" ? "No matching apps" : "No network activity"
     readonly property bool emptyShown: traffic.state !== "ready" || (search.text !== "" && rows.every(row => row.other))
     // The row whose actions are open: null, or `{ serial, key, name, mode,
     // byKey, app, next }`: `serial` new for each overlay, `mode` `menu`,
@@ -46,13 +46,9 @@ Item {
     // overlay and drops it when this moves on.
     property var acting: null
     property int actingSerial: 0
-    // The app whose last kill request the service refused, for the note.
-    property string refusedName: ""
+    property string refusal: ""
     readonly property var ending: traffic.ending === undefined ? null : traffic.ending
-    readonly property string endNote: refusedName !== "" ? "Could not close " + refusedName + ". Try again."
-        : ending === null || ending.state === "running" ? ""
-        : ending.state === "sent" ? "VGS asked " + ending.name + " to close."
-        : "Could not close " + ending.name + "."
+    readonly property string endNote: refusal || Logic.closeResult(ending)
     implicitWidth: Theme.size.window.width
     implicitHeight: layout.implicitHeight
 
@@ -60,7 +56,7 @@ Item {
 
     property bool leased: false
     function open(payloadJson) {
-        search.text = ""; currentKey = ""; acting = null; refusedName = "";
+        search.text = ""; currentKey = ""; acting = null; refusal = "";
         if (shell !== null && !leased) leased = shell.ipc.call("lease", JSON.stringify({ id: String(root), open: true, kind: "panel" })) === "ok";
     }
     function close() {
@@ -87,7 +83,11 @@ Item {
         let app = null;
         if (mode !== "menu") {
             const reply = shell.ipc.call("inspect", JSON.stringify({ name: row.name }));
-            if (!reply.startsWith("{")) { console.warn("traffic: inspect " + reply); return false; }
+            if (!reply.startsWith("{")) {
+                refusal = Logic.closeRefusal(row.name, reply);
+                console.warn("traffic: inspect " + reply);
+                return false;
+            }
             app = JSON.parse(reply);
         }
         actingSerial++;
@@ -107,7 +107,7 @@ Item {
     function overlayOf(mode) { return mode === "menu" ? actionMenu : mode === "inspect" ? inspectView : killView; }
     function kill(app) {
         const reply = shell.ipc.call("kill", JSON.stringify({ name: app.name, pids: app.pids }));
-        refusedName = reply === "ok" ? "" : app.name;
+        refusal = reply === "ok" ? "" : Logic.closeRefusal(app.name, reply);
         if (reply !== "ok") console.warn("traffic: kill " + reply);
         return reply;
     }
@@ -259,6 +259,7 @@ Item {
             width: layout.contentWidth
             visible: root.endNote !== ""
             role: "hint"
+            textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: root.endNote
         }
@@ -275,6 +276,14 @@ Item {
                 height: visible ? implicitHeight : 0
                 spacing: Theme.stack.inline
                 Label { width: parent.width; visible: !!root.capture.action; text: "To show the traffic of every app, VGS needs your permission. Every user of this computer can then read the network traffic."; role: "hint"; wrapMode: Text.Wrap }
+                Label {
+                    objectName: "traffic-capture-hint"
+                    width: parent.width
+                    visible: !root.capture.action && root.capture.tone !== "ok"
+                    text: root.capture.hint || "Wait while VGS checks permission to show all traffic."
+                    role: "hint"
+                    wrapMode: Text.Wrap
+                }
                 Button { width: parent.width; text: root.capture.action ? "Allow" : "See all network traffic"; enabled: root.capture.action || root.capture.tone === "ok"; variant: "tertiary"; iconName: root.capture.action ? "shield-check" : "external-link"; onClicked: root.seeAll() }
             }
         ]

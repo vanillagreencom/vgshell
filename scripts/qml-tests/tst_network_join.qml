@@ -30,6 +30,31 @@ Item {
                 keyClick(character);
         }
 
+        function test_refused_join_clears_the_password_and_explains_the_missing_device() {
+            const service = {
+                startJoin() { return "refused: device=unavailable"; },
+                cancelJoin() {}
+            };
+            Logic.attachService(service);
+            try {
+                const form = createTemporaryObject(joinForm, root, {
+                    shell: {}, interfaceName: "wlan-test"
+                });
+                tryCompare(form.initialFocus, "activeFocus", true);
+                typeField(form, "ssid", "testnet");
+                typeField(form, "password", "fixturepass");
+                keyClick(Qt.Key_Return);
+                compare(form.pending, false);
+                compare(form.result.kind, "unavailable");
+                compare(findChild(form, "network-join-password").text, "");
+                verify(form.notice.includes("Wi-Fi"));
+                verify(form.notice.includes("reopen the join form"));
+                verify(!form.notice.includes("fixturepass"));
+            } finally {
+                Logic.releaseService(service);
+            }
+        }
+
         function test_hidden_network_submits_the_selected_enterprise_method() {
             let sent = null;
             const service = {

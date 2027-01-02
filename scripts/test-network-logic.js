@@ -122,6 +122,60 @@ releaseSuite(release);
 assert.throws(() => releaseSuite(release.replace("if (accepted && !releasing)", "if (!releasing)")), "Cancel must never release");
 
 const service = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.network/Service.qml"), "utf8");
+const dnsReading = service.match(/function dnsReading\(\) \{[^]*?\n    \}/)[0];
+const publishDns = service.match(/function publish\(\) \{[^]*?\n    \}/)[0];
+const dnsStatus = {};
+const dnsLogic = load(file, commons);
+for (const [state, reason, serviceState, serviceReason, start, message] of [
+    ["unknown", "resolved-inactive", "needed", "inactive", true, /stopped/],
+    ["unknown", "resolved-inactive", "absent", "unit-missing", false, /missing/],
+    ["unknown", "resolved-inactive", "denied", "unit-masked", false, /masked/],
+    ["unknown", "resolved-inactive", "denied", "resolv-conf-not-stub", false, /manage DNS.*\/etc\/resolv.conf/],
+    ["unknown", "resolv-conf-not-stub", "ready", "active", false, /\/etc\/resolv.conf.*stub-resolv.conf/],
+    ["nixos", "resolved-inactive", "needed", "inactive", false, /NixOS/],
+    ["needed", "not-set", "ready", "active", false, /^$/]
+]) {
+    const dnsSteps = { "service-resolved": { state: serviceState, reason: serviceReason } };
+    for (const provider of ["cloudflare", "google", "custom"]) dnsSteps["dns-" + provider] = { state, reason };
+    const dns = vm.runInNewContext(dnsReading + "\ndnsReading()", { dnsSteps });
+    assert.equal(dns.startResolver === true, start, serviceReason);
+    const shell = { status: { set(key, value) { dnsStatus[key] = value; return "ok"; }, isOk: reply => reply === "ok" } };
+    vm.runInNewContext(publishDns + "\npublish()", { shell, dns, snapshot: {}, state: "connected", nmcliPresent: true,
+        hotspot: {}, Logic: dnsLogic });
+    assert.equal(dnsStatus.dnsResolver.action, start, serviceReason);
+    assert.match(dns.disabledReason || dns.hint, message);
+    if (serviceReason === "resolv-conf-not-stub") assert.doesNotMatch(dns.disabledReason, /stub-resolv.conf/);
+}
+const joinForm = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.network/NetworkJoin.qml"), "utf8");
+function refusalSuite(bodySource, formSource, serviceSource) {
+    const Logic = load(file, commons);
+    const run = (source, name, context) => {
+        const fn = source.match(new RegExp("function " + name + "\\([^]*?\\n    \\}"));
+        assert.ok(fn, name);
+        return vm.runInNewContext(fn[0] + "\n" + name, context);
+    };
+    const reply = "refused: device=absent";
+    const panel = { Logic, network: { state: "connected" }, localProblem: "", addressDevice: "wlan0",
+        shell: { ipc: { call() { return reply; } } } };
+    panel.answered = run(bodySource, "answered", panel);
+    run(bodySource, "readAddresses", panel)();
+    assert.equal(panel.localProblem, Logic.actionProblem(reply));
+    const form = { Logic, canSubmit: true, shell: {}, password: { text: "private-data", clear() { this.text = ""; } },
+        owner: "form", interfaceName: "wlan0", ssid: { text: "network" }, target: null, enterprise: false,
+        identity: { text: "" }, domain: { text: "" }, root: { finish() {} } };
+    Logic.attachService({ startJoin() { return reply; } });
+    run(formSource, "submit", form)();
+    assert.equal(form.notice, Logic.actionProblem(reply));
+    assert.equal(form.password.text, "");
+    assert.match(bodySource, /Reply\.saveRefusal\("showDisconnected", reply\)/);
+    assert.match(bodySource, /label: "Show icon when not connected"/);
+    assert.match(bodySource, /text: "Auto-join networks"/);
+    assert.match(bodySource, /linkText: visible \? "Use it for the internet"/);
+    assert.match(bodySource, /Reply\.openSettingsFile\(.*save,/);
+    assert.match(bodySource, /hintLink: root\.failedSave\?\.action/);
+    assert.match(serviceSource, /const notice = Logic\.joinProblem\(value\)/);
+}
+refusalSuite(body, joinForm, service);
 function portalSuite(source) {
     const open = source.match(/function openPortal\(\) \{[\s\S]*?\n    \}/);
     const check = source.match(/function checkConnectivity\(\) \{[\s\S]*?\n    \}/);
@@ -140,7 +194,8 @@ function portalSuite(source) {
         const calls = [];
         const offers = [];
         let randomReads = 0;
-        const context = { portalAvailable: available, problem: "", console: { warn() {} }, Date: { now: () => { throw new Error("clock read"); } }, Math: { random: () => ++randomReads / 4 },
+        const context = { portalAvailable: available, problem: "", Logic: load(file, commons), state: "portal",
+            console: { warn() {} }, Date: { now: () => { throw new Error("clock read"); } }, Math: { random: () => ++randomReads / 4 },
             shell: { requirements: { missing, offer(value) { offers.push(value); } },
                 run: { detached(argv) { calls.push(argv); return launchReply; } } } };
         vm.createContext(context);
@@ -150,6 +205,7 @@ function portalSuite(source) {
             ? [["xdg-open", "http://captive.apple.com/hotspot-detect.html?4"]] : []);
         assert.deepEqual(JSON.parse(JSON.stringify(offers)), available && missing.length !== 0 ? [["xdg-open"]] : []);
         assert.equal(context.problem !== "", available && missing.length === 0 && launchReply !== "ok");
+        if (context.problem) assert.match(context.problem, /sign-in page.*Choose Sign in again/);
         if (available && missing.length === 0) {
             assert.equal(context.openPortal(), launchReply);
             assert.equal(calls[1][1], "http://captive.apple.com/hotspot-detect.html?8");
@@ -166,7 +222,7 @@ function portalSuite(source) {
     ]) {
         const probe = { running };
         const context = { portalConnectionKey: key, access: "allowed", connectivityGeneration: 3, connectivityRequest: pending,
-            nmcliPresent: present, connectivityProbe: probe,
+            nmcliPresent: present, connectivityProbe: probe, Logic: load(file, commons),
             Networking: { canCheckConnectivity: supported, connectivityCheckEnabled: enabled } };
         vm.createContext(context);
         vm.runInContext(check[0], context);
@@ -175,11 +231,15 @@ function portalSuite(source) {
         assert.deepEqual(JSON.parse(JSON.stringify(context.connectivityRequest)), expected ? { key, generation: 3 } : pending);
     }
     const deniedProbe = { running: false };
-    const denied = { portalConnectionKey: "wlan0", access: "denied", connectivityGeneration: 3, connectivityRequest: null,
+    const denied = { portalConnectionKey: "wlan0", access: "denied", Logic: load(file, commons), connectivityGeneration: 3, connectivityRequest: null,
         nmcliPresent: true, connectivityProbe: deniedProbe,
         Networking: { canCheckConnectivity: true, connectivityCheckEnabled: true } };
     vm.createContext(denied);
     vm.runInContext(check[0], denied);
+    denied.checkConnectivity();
+    assert.equal(deniedProbe.running, false);
+    assert.equal(denied.connectivityRequest, null);
+    denied.access = "auth";
     denied.checkConnectivity();
     assert.equal(deniedProbe.running, false);
     assert.equal(denied.connectivityRequest, null);
@@ -224,7 +284,7 @@ function portalSuite(source) {
     const interval = source.match(/readonly property int connectivityInterval: ([^\n]*)/);
     assert.ok(polling && interval);
     assert.match(source, /interval: root\.connectivityInterval/);
-    const polls = new Function("root", "Networking", "return " + polling[1]);
+    const polls = new Function("Logic", "root", "Networking", "return " + polling[1]).bind(null, logic);
     const delay = new Function("state", "leaseCount", "return " + interval[1]);
     for (const [key, value, state, failed, leases, enabled, expected, milliseconds] of [
         ["wlan0", "Portal", "portal", false, 0, true, true, 10000],
@@ -242,7 +302,7 @@ function portalSuite(source) {
         assert.equal(polls(root, { canCheckConnectivity: true, connectivityCheckEnabled: enabled }), expected);
         assert.equal(delay(state, leases), milliseconds);
     }
-    for (const [access, present] of [["denied", true], ["allowed", false]]) assert.equal(polls({ portalConnectionKey: "wlan0",
+    for (const [access, present] of [["denied", true], ["auth", true], ["allowed", false]]) assert.equal(polls({ portalConnectionKey: "wlan0",
         checkedConnectivity: "Unknown", state: "connected", leaseCount: 0, connectivityProblem: "unavailable", access, nmcliPresent: present },
         { canCheckConnectivity: true, connectivityCheckEnabled: true }), false);
     const seed = source.match(/property string checkedConnectivity: ([^\n]*)/);
@@ -358,8 +418,8 @@ for (const [before, after] of [
     ["!Networking.canCheckConnectivity ||", ""],
     ["!Networking.connectivityCheckEnabled ||", ""],
     ["|| !nmcliPresent", ""],
-    ['access === "denied" ||', ""],
-    ['root.access !== "denied" && ', ""],
+    ['!Logic.canCheckAccess(access) ||', ""],
+    ['Logic.canCheckAccess(root.access) && ', ""],
     ["&& root.nmcliPresent", ""],
     ["connectivityProbe.running ||", ""],
     ["connectivityRequest !== null", "false"],
@@ -393,9 +453,10 @@ function promptDescriptionSuite(source) {
         ["VGS Smoke Wi-Fi", "saved-password-failure", "VGS Smoke Wi-Fi. saved-password-failure"],
         ["<b>Hotel</b>", "", "<b>Hotel</b>"], ["", "", ""]
     ]) assert.equal(read({ promptName: name, network: { problem: reason } }), expected);
+    assert.equal(read({ promptName: "Hotel", localProblem: "busy", network: { problem: "old" } }), "Hotel. busy");
 }
 promptDescriptionSuite(body);
-assert.throws(() => promptDescriptionSuite(body.replace('Accessible.description: [root.promptName, root.network.problem || ""].filter(Boolean).join(". ")', 'Accessible.description: ""')));
+assert.throws(() => promptDescriptionSuite(body.replace('Accessible.description: [root.promptName, root.localProblem || root.network.problem || ""].filter(Boolean).join(". ")', 'Accessible.description: ""')));
 console.log("network-logic: control=dialog description names network red");
 function promptReasonSuite(serviceSource, bodySource) {
     const failed = serviceSource.match(/function failed\(n, reason\) \{[\s\S]*?\n    \}/);
@@ -440,6 +501,7 @@ function promptReasonSuite(serviceSource, bodySource) {
     assert.deepEqual(calls, [["refresh", ""]]);
     const visible = new Function("text", "root", "return " + hint[1]);
     const reasonText = new Function("root", "return " + message[1]);
+    assert.equal(reasonText({ localProblem: "busy", network: { problem: "old" } }), "busy");
     for (const known of [true, false]) {
         const n = { name: "Hotel", security: 2 };
         const context = { operation: { network: n, kind: "connect", key: "hotel", known },
@@ -451,10 +513,16 @@ function promptReasonSuite(serviceSource, bodySource) {
         assert.equal(context.prompt.name, "Hotel");
         // The reason states the failure alone: the line under it asks for
         // the password, so a request here would ask twice.
-        assert.equal(context.problem, known ? "The saved password did not work." : "");
+        assert.equal(context.problem, known ? "NetworkManager needed a password to connect." : "");
         assert.equal(reasonText({ network: { problem: context.problem } }), context.problem);
         assert.equal(visible(context.problem, { prompting: true, network: { state: "connected" } }), false);
         assert.equal(visible(context.problem, { prompting: false, network: { state: "connected" } }), known);
+        context.operation = { network: n, kind: "connect", key: "hotel", known };
+        n.security = 3;
+        context.securityVariants.Wpa2Eap = 3;
+        context.failed(n, 1);
+        assert.equal(context.prompt, null);
+        assert.match(context.problem, /identity and domain.*administrator/);
     }
 }
 promptReasonSuite(service, body);
@@ -483,7 +551,7 @@ assert.throws(() => promptReasonSuite(service, body.replace('text: root.localPro
 const firstTimeReason = service.replace(/(problem = pending\.known \? [^\n]* : )"";/, '$1"unexpected-reason";');
 assert.notEqual(firstTimeReason, service);
 assert.throws(() => promptReasonSuite(firstTimeReason, body));
-const twoRequests = service.replace('"The saved password did not work."', '"The saved password did not work. Enter the Wi-Fi password again."');
+const twoRequests = service.replace('Logic.promptReason(reasonName)', '"Enter the Wi-Fi password again."');
 assert.notEqual(twoRequests, service);
 assert.throws(() => promptReasonSuite(twoRequests, body));
 console.log("network-logic: control=prompt reason drawn once, asks nothing and absent for first join red");
@@ -609,16 +677,37 @@ function routerSuite(logic) {
     const confirm = logic.routerRequest("wlan0", 1, offered.lease);
     assert.deepEqual(argv(confirm), profile);
     assert.equal(step(confirm, allowed, 1).phase, "failed");
+    assert.match(logic.routerProblem(step(confirm, allowed, 1)), /could not read.*profile/);
+    assert.match(logic.routerProblem(step(discover, hotel, 1)), /could not read.*routes/);
     const recheck = step(confirm, allowed);
+    for (const request of [confirm, recheck]) {
+        const result = step(request, "", 0, 2);
+        assert.equal(result.phase, "failed");
+        assert.equal(result.reason, "invalidated");
+        assert.match(logic.routerProblem(result), /could no longer confirm the router change/);
+    }
     assert.deepEqual(argv(recheck), devices);
     const switched = hotel.replace("ActiveConnection/17", "ActiveConnection/19");
     const renewed = hotel.replace("1798000000", "1798003600");
     for (const reply of [switched, renewed, hotel.replaceAll("10.110.0.73", "10.110.0.74"), hotel.replace("routers = 10.110.0.1", "routers = 10.110.0.2"), installed])
         assert.equal(step(recheck, reply).phase, "failed");
-    assert.equal(step(recheck, hotel, 0, 2).phase, "failed");
+    assert.equal(step(recheck, switched).reason, "changed");
+    assert.equal(step(recheck, "").reason, "unconfirmed");
+    assert.equal(step(confirm, "").reason, "unconfirmed");
+    assert.equal(step(confirm, allowed.replace("never-default:no", "never-default:yes")).reason, "changed");
     const writing = step(recheck, hotel);
     assert.deepEqual(argv(writing), modify);
     const verify = step(writing, "");
+    const restored = request => logic.routerProblem(step(request, "", 0));
+    for (const request of [writing, verify]) {
+        const rollback = step(request, "", 0, 2);
+        assert.equal(rollback.reason, "invalidated");
+        assert.match(restored(rollback), /could no longer confirm.*reapplied/);
+        assert.match(logic.routerProblem(step(rollback, "", 1)), /could no longer confirm.*could not reapply.*Reconnect/);
+    }
+    assert.match(restored(step(writing, "", 1)), /could not apply.*reapplied/);
+    assert.match(restored(step(verify, installed, 1)), /could not verify.*reapplied/);
+    assert.match(logic.routerProblem(step(step(verify, hotel), "", 1)), /could not verify.*could not reapply.*Reconnect/);
     assert.deepEqual(argv(verify), devices);
     assert.equal(step(verify, installed).phase, "applied");
     for (const change of [
@@ -841,7 +930,7 @@ function suite(logic) {
     for (const [text, code, want] of [
         ["org.freedesktop.NetworkManager.network-control:yes", 0, "allowed"],
         ["org.freedesktop.NetworkManager.network-control:no", 0, "denied"],
-        ["org.freedesktop.NetworkManager.network-control:auth", 0, "denied"],
+        ["org.freedesktop.NetworkManager.network-control:auth", 0, "auth"],
         ["org.freedesktop.NetworkManager.network-control:yes", 1, "unavailable"], ["", 0, "unavailable"]
     ]) assert.equal(logic.permission(text, code), want);
     for (const [service, backend, managed, access, connected, connectivity, checks, wifi, hasWifi, want] of [
@@ -849,6 +938,7 @@ function suite(logic) {
         ["stopped", true, true, "allowed", false, "Full", true, true, true, "stopped"],
         ["running", true, false, "allowed", false, "Full", true, true, true, "unmanaged"],
         ["running", true, true, "denied", false, "Full", true, true, true, "denied"],
+        ["running", true, true, "auth", false, "Full", true, true, true, "auth"],
         ["running", true, true, "allowed", true, "Limited", true, true, true, "limited"],
         ["running", true, true, "allowed", true, "Limited", false, true, true, "connected"],
         ["running", true, true, "allowed", true, "Portal", true, true, true, "portal"],
@@ -859,9 +949,9 @@ function suite(logic) {
         ["running", true, true, "unavailable", false, "Unknown", false, true, true, "offline"],
         ["running", true, true, "unavailable", true, "Full", true, true, true, "connected"]
     ]) assert.equal(logic.state(service, backend, managed, access, connected, connectivity, checks, wifi, hasWifi), want);
-    const states = ["absent", "stopped", "unmanaged", "denied", "limited", "portal", "connected", "radio-off", "offline", "unavailable"];
+    const states = ["absent", "stopped", "unmanaged", "denied", "auth", "limited", "portal", "connected", "radio-off", "offline", "unavailable"];
     assert.equal(new Set(states.map(s => logic.stateText(s))).size, states.length);
-    for (const s of ["absent", "stopped", "unmanaged", "denied", "unavailable"]) assert.equal(logic.writable(s), false);
+    for (const s of ["absent", "stopped", "unmanaged", "denied", "auth", "unavailable"]) assert.equal(logic.writable(s), false);
     for (const s of ["connected", "offline", "radio-off", "limited", "portal"]) assert.equal(logic.writable(s), true);
     for (const [managed, connected, link, want] of [
         [false, true, true, "unmanaged"], [false, false, false, "unmanaged"],
@@ -879,6 +969,30 @@ function suite(logic) {
     assert.match(logic.summary({ state: "connected", wifi, ethernet }), /Home/);
     assert.equal(logic.summary({ state: "offline", wifi: [], ethernet: [{ name: "enp11s0", state: "no-cable" }] }), logic.stateText("offline"));
     assert.equal(logic.summary({ state: "limited", wifi, ethernet }), logic.stateText("limited"));
+    for (const [reply, want] of [
+        ["ok", /^$/], ["busy", /^Wait until the current network change is finished\.$/], ["refused: network=absent", /no longer available/],
+        ["refused: network=unmanaged", /does not manage.*administrator.*enable/], ["refused: network=denied", /denied.*administrator.*access/],
+        ["refused: network=auth", /authorization.*administrator.*access/], ["refused: device=absent", /device/],
+        ["refused: device=unavailable", /Wi-Fi/], ["refused: action=unknown", /action/],
+        ["refused: portal=unavailable", /sign-in/], ["refused: router=unavailable", /router/],
+        ["unavailable", /service/], ["private-data", /could not tell why/]
+    ]) {
+        const message = logic.actionProblem(reply);
+        assert.match(message, want);
+        assert.doesNotMatch(message, /private-data/);
+    }
+    assert.equal(logic.actionProblem("refused: network=absent", "absent"), logic.stateText("absent"));
+    assert.match(logic.joinProblem({ kind: "refused", phase: "create" }), /denied.*save/);
+    assert.match(logic.joinProblem({ kind: "failed", phase: "create" }), /save.*could not tell why/);
+    assert.match(logic.joinProblem({ kind: "timeout", phase: "activate", cleanup: "failed" }), /in time.*may still be saved/);
+    assert.match(logic.joinProblem({ kind: "refused", phase: "activate", cleanup: "failed" }), /denied.*connect.*may still be saved/);
+    assert.match(logic.joinProblem({ kind: "invalid", phase: "input" }), /check.*fields/i);
+    assert.match(logic.joinProblem({ kind: "start-failed" }), /start/);
+    assert.equal(logic.joinProblem({ kind: "canceled" }), "");
+    assert.equal(logic.joinProblem({ kind: "ok" }), "");
+    assert.doesNotMatch(logic.joinProblem({ kind: "private-data" }), /private-data/);
+    assert.match(logic.promptReason("WifiAuthTimeout"), /in time/);
+    assert.match(logic.promptReason("WifiClientFailed"), /Wi-Fi.*failed/);
     detailsSuite(logic);
     routerSuite(logic);
 }
@@ -899,9 +1013,10 @@ try {
         ["security label", 'Wpa2Psk: "WPA2"', 'Wpa2Psk: "Open"'],
         ["saved credential reprompt", '(known && (reason === "WifiAuthTimeout" || reason === "WifiClientFailed"))', 'false'],
         ["stopped state", 'return "stopped";', 'return "absent";'],
-        ["denied access", 'if (access === "denied") return "denied";', 'if (access === "denied") return "offline";'],
+        ["denied access", 'if (!canCheckAccess(access)) return access;', 'if (!canCheckAccess(access)) return "offline";'],
         ["limited connectivity", 'return "limited";', 'return "connected";'],
-        ["permission refusal", 'if (value === "no" || value === "auth") return "denied";', 'if (value === "no" || value === "auth") return "allowed";'],
+        ["permission refusal", 'if (value === "no") return "denied";', 'if (value === "no") return "allowed";'],
+        ["authorization required", 'if (value === "auth") return "auth";', 'if (value === "auth") return "allowed";'],
         ["operation recovery", 'return "terminal";', 'return "pending";'],
         ["share requires a saved profile", '!!row.known && (supportsPsk', 'true && (supportsPsk'],
         ["details fields under their own labels", 'entry.field.test(columns[0])', 'true'],

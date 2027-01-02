@@ -1989,7 +1989,7 @@ NETWORK_CONTROLS = {
     "dns-classification": (
         PrependStatement("Service.qml", "Item", "dnsReading",
                          'return { kind: "default", provider: "default", ready: "", hint: "", disabledReason: "" };', "root"),
-        CallStatement("Service.qml", "Item", "publish", "writes.push", "dnsDefault.action = false;", "root"),
+        Initializer("Service.qml", "Item", "publish", "dnsDefault", "dnsDefault.action = false;", after=True),
         IfCondition("Service.qml", "Item", "publish", "shell.status.isOk",
                     'writes[i][0] !== "dnsDefault" && !shell.status.isOk(reply)', "root"),
     ),

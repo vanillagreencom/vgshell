@@ -141,16 +141,25 @@ Item {
             return { kind: "pending", provider: "", ready: "", hint: "", disabledReason: "VGS is still checking your DNS provider." };
         const unavailable = steps.find(step => !["ready", "needed", "nixos"].includes(step.state));
         if (unavailable !== undefined) {
-            const reason = unavailable.reason;
+            const resolver = dnsSteps["service-resolved"];
+            const stopped = unavailable.reason === "resolved-inactive";
+            const startResolver = stopped && resolver?.state === "needed" && resolver.reason === "inactive";
+            const reason = stopped && resolver?.reason === "resolv-conf-not-stub" ? "stopped-bypass"
+                : stopped ? resolver?.reason : unavailable.reason;
             const causes = {
-                "resolved-inactive": "Start the system DNS service before changing providers.",
-                "resolv-conf-not-stub": "This computer bypasses its system DNS service. Restore that service as the default before changing DNS providers here.",
+                "inactive": "The DNS service is stopped. Start it to set the provider here.",
+                "unit-missing": "The DNS service systemd-resolved is missing. Install it to set the provider here.",
+                "unit-masked": "The DNS service systemd-resolved is masked. Remove the mask before starting the service.",
+                "unit-static": "The DNS service systemd-resolved cannot start at startup. Set the provider where you manage DNS.",
+                "stopped-bypass": "This computer does not use systemd-resolved for DNS. Set the provider where you manage DNS for /etc/resolv.conf.",
+                "resolv-conf-not-stub": "systemd-resolved is running, but this computer does not use it for DNS. To set the provider here, point /etc/resolv.conf to /run/systemd/resolve/stub-resolv.conf.",
                 "foreign-dropin": "The file /etc/systemd/resolved.conf.d/60-vgs-dns.conf is not from VGS. Remove it first.",
                 "networkmanager-missing": "Install NetworkManager before changing DNS providers.",
                 "networkmanager-inactive": "Start NetworkManager first.",
                 "no-profile": "Connect to a Wi-Fi or wired network first."
             };
-            return { kind: "unavailable", provider: "", ready: "", hint: "", disabledReason: causes[reason] || "The DNS provider could not be read. Check the network services and try again." };
+            return { kind: "unavailable", provider: "", ready: "", hint: "", startResolver: startResolver,
+                disabledReason: causes[reason] || "The DNS provider could not be read. Check the network services and try again." };
         }
         // probe_all preserves the reason when needed becomes nixos. The
         // same status actions open core configuration guidance there.
@@ -178,7 +187,7 @@ Item {
     // NetworkManager answers a check without network-control access with
     // "Not authorized to recheck connectivity" (NetworkManager 1.58).
     function checkConnectivity() {
-        if (portalConnectionKey === "" || access === "denied" || !Networking.canCheckConnectivity || !Networking.connectivityCheckEnabled || !nmcliPresent) return;
+        if (portalConnectionKey === "" || !Logic.canCheckAccess(access) || !Networking.canCheckConnectivity || !Networking.connectivityCheckEnabled || !nmcliPresent) return;
         if (connectivityProbe.running || connectivityRequest !== null) return;
         connectivityRequest = { key: portalConnectionKey, generation: connectivityGeneration };
         connectivityProbe.running = true;
@@ -193,7 +202,7 @@ Item {
         }
         const value = Logic.checkedConnectivity(text, code);
         if (value === "Unknown") {
-            connectivityProblem = "Internet access could not be checked. Retrying.";
+            connectivityProblem = "NetworkManager could not confirm internet access. VGS will check again.";
             console.warn("network: connectivity check unavailable exit=" + code);
             return;
         }
@@ -245,8 +254,7 @@ Item {
         if (reply === "ok") {
             problem = "";
         } else {
-            console.warn("network: sign-in page " + reply);
-            problem = "The browser could not open the network sign-in page.";
+            problem = Logic.actionProblem(reply, state, "sign-in");
         }
         return reply;
     }
@@ -288,7 +296,7 @@ Item {
         running: root.portalConnectionKey !== "" && (root.checkedConnectivity === "Unknown"
             || root.connectivityProblem !== "" || ["portal", "limited"].includes(root.state) || root.leaseCount > 0)
             && Networking.canCheckConnectivity && Networking.connectivityCheckEnabled
-            && root.access !== "denied" && root.nmcliPresent
+            && Logic.canCheckAccess(root.access) && root.nmcliPresent
         onTriggered: {
             root.checkConnectivity();
             root.checkRouter();
@@ -332,14 +340,13 @@ Item {
         }
         routerOffer = next.phase === "offer" ? next.lease : null;
         routerRequest = null;
-        routerReadProblem = next.phase === "read-failed" ? "The network routes could not be read." : "";
+        routerReadProblem = next.phase === "read-failed" ? Logic.routerProblem(next) : "";
         if (next.phase === "applied") {
             // A probe from before the route cannot answer for the new path.
             connectivityGeneration++;
             checkConnectivity();
         } else if (next.phase === "failed" || next.phase === "restore-failed") {
-            problem = next.phase === "failed" ? "The router could not be used." :
-                "The router change failed. Reconnect to restore your network settings.";
+            problem = Logic.routerProblem(next);
         }
         if (request.generation !== routerGeneration) Qt.callLater(root.checkRouter);
     }
@@ -370,6 +377,7 @@ Item {
         const dnsDefault = { tone: "info", text: "Network default" };
         if (dns.disabledReason === "" && dns.ready !== "") dnsDefault.action = dns.ready;
         writes.push(["dnsDefault", dnsDefault]);
+        writes.push(["dnsResolver", { tone: "info", text: "DNS service", action: dns.startResolver === true }]);
         for (let i = 0; i < writes.length; i++) {
             const reply = shell.status.set(writes[i][0], writes[i][1]);
             if (!shell.status.isOk(reply)) console.warn("network status: " + reply);
@@ -384,7 +392,7 @@ Item {
     onWifiDeviceChanged: {
         prompt = null;
         if (operation !== null && operation.kind === "join") cancelJoin(operation.owner);
-        else finishOperation(operation === null ? "" : "The network device is no longer available.");
+        else finishOperation(operation === null ? "" : Logic.actionProblem("refused: device=absent"));
         if (wifiDevice === null) expireHotspot();
         Qt.callLater(root.moveScanner);
         Qt.callLater(root.resolveHotspotOwnership);
@@ -400,8 +408,11 @@ Item {
     onHotspotRadioHeldChanged: moveScanner()
     onWifiObjectsChanged: {
         if (operation !== null && operation.kind !== "join" && wifiObjects.indexOf(operation.network) === -1)
-            finishOperation("The network is no longer available.");
-        if (prompt !== null && network(prompt.key) === null) prompt = null;
+            finishOperation(Logic.actionProblem("refused: network=absent"));
+        if (prompt !== null && network(prompt.key) === null) {
+            prompt = null;
+            problem = Logic.actionProblem("refused: network=absent");
+        }
     }
 
     // Quickshell 0.3.1 lists a network only while its device scans, is
@@ -481,7 +492,7 @@ Item {
         if (n !== null && Logic.operationResult(operation.kind, n.connected, n.known, n.stateChanging, operation.changing) === "complete") {
             finishOperation(""); prompt = null; problem = "";
         } else {
-            finishOperation("The network change did not complete. Try again.");
+            finishOperation("NetworkManager did not confirm the change in time. Check the network before trying again.");
         }
     }
 
@@ -520,9 +531,7 @@ Item {
         if (operation === null || operation.kind !== "join") return;
         const done = joinDone;
         joinDone = null;
-        const notice = value.cleanup === "failed" ? "The new network profile could not be removed."
-            : value.kind === "refused" ? "NetworkManager denied access to this network change."
-            : ["failed", "timeout", "start-failed", "invalid"].includes(value.kind) ? "The network could not connect. Check the network settings and try again." : "";
+        const notice = Logic.joinProblem(value);
         finishOperation(notice);
         if (done !== null) done(value, notice);
     }
@@ -541,7 +550,7 @@ Item {
             if (once !== null) once(joinHelper);
         }
         onExited: {
-            let value = { kind: "failed", cleanup: "unknown" };
+            let value = { kind: "unknown", cleanup: "unknown" };
             try { value = JSON.parse(joinOutput.text); } catch (_) {}
             root.finishJoin(value);
         }
@@ -818,7 +827,10 @@ Item {
         if (request.kind === "radio") {
             if (Networking.wifiEnabled) {
                 prompt = null;
-                finishOperation(operation === null ? "" : "The network change was canceled because Wi-Fi was turned off.");
+                const retry = operation?.kind === "forget" ? "Turn Wi-Fi on and choose Forget again."
+                    : operation?.kind === "disconnect" ? "Check that the network disconnected."
+                    : "Turn Wi-Fi on and select the network again.";
+                finishOperation(operation === null ? "" : "Wi-Fi was turned off before the change finished. " + retry);
             }
             Networking.wifiEnabled = !Networking.wifiEnabled;
             return "ok";
@@ -849,12 +861,15 @@ Item {
         if (pending === null || pending.network !== n || ["connect", "psk"].indexOf(pending.kind) === -1) return;
         const security = Logic.enumName(n.security, securityVariants);
         finishOperation("");
-        if (Logic.shouldReprompt(Logic.enumName(reason, failureVariants), security, pending.known)) {
+        const reasonName = Logic.enumName(reason, failureVariants);
+        if (Logic.shouldReprompt(reasonName, security, pending.known)) {
             prompt = { key: pending.key, name: n.name };
-            problem = pending.known ? "The saved password did not work." : "";
+            problem = pending.known ? Logic.promptReason(reasonName) : "";
         } else {
             prompt = null;
-            problem = security.indexOf("Eap") >= 0 ? "This network needs enterprise Wi-Fi settings." : "The network could not connect. Check that it is in range and try again.";
+            problem = security.indexOf("Eap") >= 0
+                ? "Enterprise Wi-Fi could not connect. Check the saved identity and domain with your administrator, then try again."
+                : "The network could not connect. VGS could not tell why. Check that it is in range and try again.";
         }
     }
 

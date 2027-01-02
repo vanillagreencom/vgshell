@@ -40,7 +40,7 @@ FocusScope {
     property bool leased: false
     property bool refreshOnReturn: false
     property string localProblem: ""
-    property string saveProblem: ""
+    property var failedSave: null
     readonly property var profiles: shell === null || !shell.status.values.profiles
         ? Logic.compose(Logic.emptyProfiles("reading"), {}, {}, {}, null, "") : shell.status.values.profiles
     readonly property var profileRows: profiles.rows
@@ -129,8 +129,15 @@ FocusScope {
         }
     }
 
+    function openDelaySettingsFile() {
+        const save = failedSave;
+        if (!save?.action) return;
+        Reply.openSettingsFile(shell.surfaces, save, result => {
+            if (root.failedSave === save) root.failedSave = result;
+        });
+    }
     function answered(reply, refusal) {
-        localProblem = reply === "ok" || reply === "satisfied" ? "" : reply === "busy" ? "Wait until the current change is finished." : refusal;
+        localProblem = reply === "ok" || reply === "satisfied" ? "" : reply === "busy" ? "Wait for the current VPN change to finish, then try again." : refusal;
         if (reply !== "ok" && reply !== "satisfied" && reply !== "busy") console.warn("vpn: " + reply);
         return reply;
     }
@@ -502,7 +509,10 @@ FocusScope {
                 Field {
                     width: parent.width
                     label: "Delay"
-                    error: root.saveProblem
+                    hint: root.failedSave?.message || ""
+                    hintTone: "warning"
+                    hintLink: root.failedSave?.action || ""
+                    onHintLinkActivated: root.openDelaySettingsFile()
                     info: "The icon in the bar shows a change after this time at the latest"
                     inline: true
                     Select {
@@ -511,7 +521,7 @@ FocusScope {
                         currentIndex: root.shell === null ? 1 : root.pollChoices.indexOf(root.shell.settings.pollSeconds)
                         onActivated: index => {
                             const reply = root.shell.configure.set("pollSeconds", root.pollChoices[index]);
-                            root.saveProblem = Reply.line(reply);
+                            root.failedSave = Reply.saveRefusal("pollSeconds", reply);
                         }
                     }
                 }

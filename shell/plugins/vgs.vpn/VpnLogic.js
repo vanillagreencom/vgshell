@@ -777,8 +777,8 @@ function nordPortalProblem(state) {
     case "idle": return "";
     case "paused": return "NordVPN: " + PORTAL_PAUSED;
     case "reconnecting": return "Reconnecting NordVPN…";
-    case "kill-switch": return "NordVPN’s kill switch blocks network sign-in.";
-    case "check-unavailable": return "VGS could not check whether NordVPN can pause for network sign-in.";
+    case "kill-switch": return "NordVPN’s kill switch blocks network sign-in. Open NordVPN to review its kill switch before signing in.";
+    case "check-unavailable": return "VGS could not check whether NordVPN can pause for network sign-in. Open NordVPN to check the connection and kill switch.";
     case "reconnect-failed": return "NordVPN did not reconnect. Open NordVPN to connect.";
     case "unconfirmed": return "NordVPN’s connection could not be confirmed. Open NordVPN to check.";
     }
@@ -787,7 +787,7 @@ function nordPortalProblem(state) {
 
 function managedResumeProblem(failure) {
     if (failure === null) return "";
-    if (failure.kind === "enable") return "VGS could not restore automatic reconnection for " + failure.name + ".";
+    if (failure.kind === "enable") return "VGS could not restore automatic reconnection for " + failure.name + ". In VPN settings, use Edit to turn automatic connection back on.";
     if (failure.kind === "up") return "VGS could not reconnect " + failure.name + ". Reconnect the VPN.";
     throw new Error("vpn: unknown managed resume operation");
 }
@@ -874,16 +874,16 @@ function armOutcome(status, uuid) {
 // judge, in a sentence, from its status reason. NAME is the profile's.
 function unavailableWords(reason, name) {
     switch (reason) {
-    case "profile-not-wireguard": return name + " is not a WireGuard profile, and the kill switch works only with WireGuard.";
-    case "profile-missing": return "The VPN profile is gone.";
-    case "endpoint-hostname": return name + " names its server by host name, and the kill switch needs an IP address.";
-    case "endpoint-invalid": return name + "'s server address is not valid.";
-    case "interface-invalid": return name + "'s network interface name is not valid.";
+    case "profile-not-wireguard": return name + " is not a WireGuard profile. Choose a WireGuard VPN to use the kill switch.";
+    case "profile-missing": return "The VPN profile is gone. Choose another VPN.";
+    case "endpoint-hostname": return name + " names its server by host name. In VPN settings, use Edit to enter the server's IP address for the kill switch.";
+    case "endpoint-invalid": return name + "'s server address is not valid. In VPN settings, use Edit to correct the server address.";
+    case "interface-invalid": return name + "'s network interface name is not valid. In VPN settings, use Edit to enter a short name without spaces.";
     case "profile-unread":
-    case "cache-unreadable": return "The kill switch could not read " + name + ".";
-    case "device-uncovered": return "The kill switch cannot check one of the network devices, so traffic can go out through it without the VPN.";
+    case "cache-unreadable": return "The kill switch could not read " + name + ". Check the profile in VPN settings and try again.";
+    case "device-uncovered": return "The kill switch cannot check one of the network devices, so traffic can go out through it without the VPN. Check your network devices before using the VPN.";
     }
-    return "The kill switch cannot use " + name + ".";
+    return "The kill switch cannot use " + name + ". Check the profile in VPN settings before trying again.";
 }
 
 // The problem line a profile change the kill switch stopped leaves.
@@ -899,7 +899,7 @@ function stageProblem(kind, name, cause, reason, unrestored) {
         return "The kill switch needs to be set up again, so VGS did not connect " + name + ". Use Set up in the kill switch row.";
     if (unrestored === true)
         return "VGS did not connect " + name + " and could not clear it from the kill switch. " + sentence(KILL_OFF) + " to clear it.";
-    if (cause === "write") return "VGS could not save the kill switch setting, so it did not " + verb + " " + name + ".";
+    if (cause === "write") return "VGS could not save the kill switch setting, so it did not " + verb + " " + name + ". It could not tell why. Try again.";
     if (cause === "unchecked") return "VGS could not check the kill switch, so it did not connect " + name + ". " + sentence(KILL_OFF) + " to connect without it.";
     if (cause === "timeout") return "The kill switch did not start, so VGS did not connect " + name + ". " + sentence(KILL_OFF) + " to connect without it.";
     return unavailableWords(reason, name) + " VGS did not connect it.";
@@ -1007,14 +1007,27 @@ function killSwitchSetup(step) {
     return { tone: "warning", text: "Could not check", action: false, available: false, hint: "VGS could not read the kill switch setup. VGS checks again each time you open Settings." };
 }
 
+function killSwitchRefusal(reply, setup) {
+    switch (reply) {
+    case "refused: kill-switch=not-set-up": return "The kill switch needs setup. Use Set up in the kill switch row.";
+    case "refused: kill-switch=mode": return "VGS could not use that kill switch setting. Try again.";
+    case "refused: system=action reason=unreported": return "VGS could not check the kill switch setup. Close VPN and open it again.";
+    case "refused: action=killSwitch reason=not-offered": return "The kill switch setup has changed. Check the kill switch row again.";
+    case "refused: tui=core/system reason=launcher-missing": return "VGS is missing its terminal launcher, xdg-terminal-exec. Reinstall VGS to restore it.";
+    case "refused: tui=core/system reason=busy-other": return "Another setup is running. Finish the open window first, then try again.";
+    }
+    return setup ? "VGS could not open the kill switch setup. It could not tell why. Try again."
+        : "VGS could not save the kill switch setting. It could not tell why. Try again.";
+}
+
 function deniedWords(reason) {
     switch (absentDenial(reason) || reason) {
-    case "nixos-unsupported": return "The kill switch is not available on NixOS.";
-    case "other-account": return "Another account on this computer set up the kill switch.";
-    case "systemd-missing": return "The kill switch needs systemd.";
+    case "nixos-unsupported": return "The kill switch is not available on NixOS. Check your VPN app for its own kill switch.";
+    case "other-account": return "Another account on this computer set up the kill switch. Use that account to change it.";
+    case "systemd-missing": return "The kill switch needs systemd. Check your VPN app for its own kill switch.";
     case "nft-missing": return "The kill switch needs nftables. Install the nftables package.";
     }
-    return "The kill switch is not available on this computer.";
+    return "The kill switch is not available on this computer. Check your VPN app for its own kill switch.";
 }
 
 // Whether STATE, the published `killSwitchState`, reads the kill switch set
@@ -1506,18 +1519,18 @@ function checkStale(check, rows, action) {
 // INSTALL (Field `hintLink`).
 var PUBLIC_INFO = "VGS asks " + INSIGHTS_HOST + ", a NordVPN server, which address websites see. It asks each time VGS connects a VPN, and when you choose Check.";
 var CHECK_REASONS = {
-    link: "VGS could not read the VPN's network interface",
-    inactive: "The VPN is not connected",
-    "lookups-leak": "VGS did not ask, because name lookups can go outside the VPN",
-    "lookups-unknown": "VGS did not ask, because it could not check where name lookups go",
-    interface: "VGS could not send the question through the VPN",
-    lookup: "VGS could not find " + INSIGHTS_HOST,
-    connect: INSIGHTS_HOST + " did not answer",
-    timeout: INSIGHTS_HOST + " did not answer in " + INSIGHTS_SECONDS + " seconds",
-    refused: INSIGHTS_HOST + " refused the question",
-    secure: "VGS could not make a secure connection to " + INSIGHTS_HOST,
-    malformed: INSIGHTS_HOST + " sent an answer VGS cannot read",
-    request: "The question to " + INSIGHTS_HOST + " did not complete"
+    link: "VGS could not read the VPN's network interface. Choose Check to try again.",
+    inactive: "The VPN is not connected. Reconnect it, then choose Check.",
+    "lookups-leak": "VGS did not ask because DNS can go outside the VPN. If you are signing in to the network, finish first. Otherwise, route DNS through the VPN before choosing Check.",
+    "lookups-unknown": "VGS did not ask because it could not check where DNS lookups go. Choose Check to try again.",
+    interface: "VGS could not send the question through the VPN. Choose Check to try again.",
+    lookup: "VGS could not find " + INSIGHTS_HOST + ". Choose Check to try again.",
+    connect: INSIGHTS_HOST + " did not answer. Choose Check to try again.",
+    timeout: INSIGHTS_HOST + " did not answer in " + INSIGHTS_SECONDS + " seconds. Choose Check to try again.",
+    refused: INSIGHTS_HOST + " refused the question. Choose Check to try again.",
+    secure: "VGS could not make a secure connection to " + INSIGHTS_HOST + ". Choose Check to try again.",
+    malformed: INSIGHTS_HOST + " sent an answer VGS cannot read. Choose Check to try again.",
+    request: "The question to " + INSIGHTS_HOST + " did not complete. Choose Check to try again."
 };
 // What a user installs for each command a check runs, as the requirement's
 // package is named upstream; the install notice picks the package per
@@ -1541,21 +1554,21 @@ function familyLine(key, family) {
     case "blocked": return checkLine("Blocked by the kill switch");
     case "portal": return checkLine(dns ? "DNS goes around the VPN while you sign in to the network" : "Websites go around the VPN while you sign in to the network");
     case "leak":
-        if (family.link === GLOBAL_DNS) return checkLine("Leaks", "Your DNS can go around the VPN: others can see which websites you open");
-        return checkLine("Leaks", (dns ? "DNS can go through " : "Traffic goes through ") + family.link + ", around the VPN");
+        if (family.link === GLOBAL_DNS) return checkLine("Leaks", "Your DNS can go around the VPN. Others can see which websites you open. Route DNS through the VPN, then choose Check.");
+        return checkLine("Leaks", (dns ? "DNS can go through " : "Traffic goes through ") + family.link + ", around the VPN. Route " + (dns ? "DNS" : "this traffic") + " through the VPN, then choose Check.");
     }
     switch (family.reason) {
     case "missing": return installLine(family.install, "this");
     case "link": return checkLine("Could not check", CHECK_REASONS.link);
-    case "kill": return checkLine("Could not check", "VGS could not check whether the kill switch blocks it");
-    case "lookups": return checkLine("Could not check", "VGS could not find where name lookups go");
-    case "resolv-conf": return checkLine("Could not check", "VGS could not read a DNS server from /etc/resolv.conf");
-    case "dns-route": return checkLine("Could not check", "VGS could not read the route to a DNS server");
+    case "kill": return checkLine("Could not check", "VGS could not check whether the kill switch blocks it. Choose Check to try again.");
+    case "lookups": return checkLine("Could not check", "VGS could not find where name lookups go. Choose Check to try again.");
+    case "resolv-conf": return checkLine("Could not check", "VGS could not read a DNS server from /etc/resolv.conf. Choose Check to try again.");
+    case "dns-route": return checkLine("Could not check", "VGS could not read the route to a DNS server. Choose Check to try again.");
     }
-    return checkLine("Could not check", dns ? "VGS could not read the DNS settings" : "VGS could not read the route");
+    return checkLine("Could not check", dns ? "VGS could not read the DNS settings. Choose Check to try again." : "VGS could not read the route. Choose Check to try again.");
 }
 function killLine(kill) {
-    if (kill.state === "unknown") return checkLine("Could not check", "VGS could not read the kill switch");
+    if (kill.state === "unknown") return checkLine("Could not check", "VGS could not read the kill switch. Choose Check to try again.");
     const times = kill.blocked + (kill.blocked === "1" ? " time" : " times");
     return checkLine((kill.state === "holding" ? "Blocking" : "On") + ", refused traffic " + times
         + (kill.rising ? ", up from " + kill.previous + " at the last check" : ""));

@@ -180,6 +180,11 @@ case "\$1 \$2" in
     else echo inactive; exit 3
     fi ;;
   "is-enabled --quiet") [ -e "\$u/\$3.enabled" ] ;;
+  "is-enabled systemd-resolved.service")
+    if [ -e "\$u/\$2.static" ]; then echo static; exit 1
+    elif [ -e "\$u/\$2.enabled" ]; then echo enabled
+    else echo disabled; exit 1
+    fi ;;
   "is-failed --quiet") [ -e "\$u/\$3.failed" ] ;;
   "show --property=LoadState")
     if [ -e "\$u/\$4.missing" ]; then echo not-found; elif [ -e "\$u/\$4.masked" ]; then echo masked; else echo loaded; fi ;;
@@ -189,7 +194,12 @@ case "\$1 \$2" in
   "show --property=Id")
     [ "\$4" = display-manager.service ] || exit 64
     if [ -e "\$u/display-manager" ]; then cat "\$u/display-manager"; elif [ -e "\$u/greetd.service.enabled" ]; then echo greetd.service; else echo display-manager.service; fi ;;
-  "enable --now") touch "\$u/\$3.enabled"; [ -e "\$u/\$3.no-start" ] || touch "\$u/\$3.active" ;;
+  "enable --now")
+    touch "\$u/\$3.enabled"
+    if [ ! -e "\$u/\$3.no-start" ]; then
+      touch "\$u/\$3.active"
+      if [ "\$3" = systemd-resolved.service ]; then touch "$root/run/systemd/resolve/stub-resolv.conf"; fi
+    fi ;;
   "disable --now") rm -f "\$u/\$3.enabled" "\$u/\$3.active" ;;
   "restart "*) touch "\$u/\$2.active"; [ ! -e "\$u/ollama-restart" ] || cat "\$u/ollama-restart" >"\$u/ollama-start" ;;
   "reset-failed "*) rm -f "\$u/\$2.failed" ;;
@@ -635,7 +645,7 @@ last_out_is() { test "$(tail -n 1 "$tmp/out")" == "$1"; }
 sudo_calls() { cat -- "$tmp/sudo.log" 2>/dev/null; }
 no_sudo() { test ! -e "$tmp/sudo.log"; }
 state_json() { # STATE-REASON per step, table order
-  printf '{"steps":{"apple-displays":{"state":"%s","reason":"%s"},"disk-sleep":{"state":"absent","reason":"no-disk"},"i2c-dev":{"state":"%s","reason":"%s"},"service-bluetooth":{"state":"%s","reason":"%s"},"service-avahi":{"state":"%s","reason":"%s"},"service-tailscaled":{"state":"%s","reason":"%s"},"service-cups":{"state":"%s","reason":"%s"},"service-sshd":{"state":"%s","reason":"%s"},"service-ollama":{"state":"%s","reason":"%s"},"tailscale-operator":{"state":"%s","reason":"%s"},"tailscale-account-add":{"state":"needed","reason":"account-add"},"greeter":{"state":"%s","reason":"%s"},"bandwhich-capture":{"state":"absent","reason":"bandwhich-missing"},"reboot-notice":{"state":"absent","reason":"hook-missing"},"vgs-quickshell-repository":{"state":"absent","reason":"command-missing"},"wake-sources":{"state":"absent","reason":"no-device"},"dns-cloudflare":{"state":"absent","reason":"networkmanager-missing"},"dns-google":{"state":"absent","reason":"networkmanager-missing"},"dns-custom":{"state":"absent","reason":"networkmanager-missing"},"vpn-kill-switch":{"state":"%s","reason":"%s"},"power-key":{"state":"unknown","reason":"logind-unavailable","values":["poweroff","suspend","hibernate","ignore"],"value":null,"present":true},"lid-switch":{"state":"unknown","reason":"logind-unavailable","values":["suspend","hibernate","ignore"],"value":null,"present":false},"wifi-hotspot":{"state":"absent","reason":"wifi-missing"},"airplay-send-ports":{"state":"ready","reason":"firewall-off"},"airplay-ports":{"state":"ready","reason":"firewall-off"},"unattended-restart":{"state":"absent","reason":"boot-setup-unsupported"}}}' "$@"
+  printf '{"steps":{"apple-displays":{"state":"%s","reason":"%s"},"disk-sleep":{"state":"absent","reason":"no-disk"},"i2c-dev":{"state":"%s","reason":"%s"},"service-bluetooth":{"state":"%s","reason":"%s"},"service-avahi":{"state":"%s","reason":"%s"},"service-tailscaled":{"state":"%s","reason":"%s"},"service-cups":{"state":"%s","reason":"%s"},"service-sshd":{"state":"%s","reason":"%s"},"service-ollama":{"state":"%s","reason":"%s"},"service-resolved":{"state":"denied","reason":"resolv-conf-not-stub"},"tailscale-operator":{"state":"%s","reason":"%s"},"tailscale-account-add":{"state":"needed","reason":"account-add"},"greeter":{"state":"%s","reason":"%s"},"bandwhich-capture":{"state":"absent","reason":"bandwhich-missing"},"reboot-notice":{"state":"absent","reason":"hook-missing"},"vgs-quickshell-repository":{"state":"absent","reason":"command-missing"},"wake-sources":{"state":"absent","reason":"no-device"},"dns-cloudflare":{"state":"absent","reason":"networkmanager-missing"},"dns-google":{"state":"absent","reason":"networkmanager-missing"},"dns-custom":{"state":"absent","reason":"networkmanager-missing"},"vpn-kill-switch":{"state":"%s","reason":"%s"},"power-key":{"state":"unknown","reason":"logind-unavailable","values":["poweroff","suspend","hibernate","ignore"],"value":null,"present":true},"lid-switch":{"state":"unknown","reason":"logind-unavailable","values":["suspend","hibernate","ignore"],"value":null,"present":false},"wifi-hotspot":{"state":"absent","reason":"wifi-missing"},"airplay-send-ports":{"state":"ready","reason":"firewall-off"},"airplay-ports":{"state":"ready","reason":"firewall-off"},"unattended-restart":{"state":"absent","reason":"boot-setup-unsupported"}}}' "$@"
 }
 step_state() { # STEP: the state status --json reads for it
   "${row_env[@]}" "$vgs/bin/vgshell" system status --json </dev/null 2>/dev/null |
@@ -3173,6 +3183,50 @@ dns_resolver_off() { # REASON
     resolv-conf-not-stub) rm -f -- "$root/etc/resolv.conf"; printf 'nameserver 192.168.1.1\n' >"$root/etc/resolv.conf" ;;
   esac
 }
+dns_resolver_off resolved-inactive
+resolver_unit="$tmp/units/systemd-resolved.service"
+rm -f -- "$root/run/systemd/resolve/stub-resolv.conf"
+check "a stopped resolver with a dangling stub link can start" test "$(step_state service-resolved)" == "needed inactive"
+for restriction in missing masked static unreadable; do
+  touch "$resolver_unit.$restriction"
+  case "$restriction" in
+    missing) want="absent unit-missing" ;;
+    masked) want="denied unit-masked" ;;
+    static) want="denied unit-static" ;;
+    unreadable) want="unknown systemctl-failed" ;;
+  esac
+  check "the $restriction resolver offers no start" test "$(step_state service-resolved)" == "$want"
+  rm -f -- "$resolver_unit.$restriction"
+done
+ln -sfn -- ../run/systemd/resolve/resolv.conf "$root/etc/resolv.conf"
+run "apply rechecks the link after the offer" 1 "vgs-system: refused: state=denied reason=resolv-conf-not-stub step=service-resolved" apply service-resolved
+check "the bypass starts no service" no_sudo
+ln -sfn -- /run/systemd/resolve/stub-resolv.conf "$root/etc/resolv.conf"
+check "an absolute dangling stub link also offers a start" test "$(step_state service-resolved)" == "needed inactive"
+printf '#!/bin/sh\nln -sfn -- ../run/systemd/resolve/resolv.conf %q\n' "$root/etc/resolv.conf" >"$tmp/gum-hook"
+chmod +x "$tmp/gum-hook"
+run_tty "a changed DNS link under the question cancels the start" 1 apply service-resolved
+check "the changed link is reported" out_has "state=denied reason=resolv-conf-not-stub step=service-resolved"
+check "the changed link runs no service or record command" test "$(grep -c 'systemctl\|tee' "$tmp/sudo.log")" == 0
+rm -f -- "$tmp/gum-hook" "$tmp/sudo.log"
+ln -sfn -- ../run/systemd/resolve/stub-resolv.conf "$root/etc/resolv.conf"
+run_tty "start the resolver" 0 apply service-resolved
+check "the resolver starts on the service path" grep -qxF -- "-- $(p systemctl) enable --now systemd-resolved.service" "$tmp/sudo.log"
+check "the DNS provider is available after the start" test "$(step_state dns-cloudflare)" == "needed foreign"
+run_tty "undo the resolver start" 0 undo service-resolved
+check "undo restores the stopped service" test ! -e "$resolver_unit.active"
+check "undo restores the disabled service" test ! -e "$resolver_unit.enabled"
+dns_resolver_off resolved-inactive
+touch "$resolver_unit.enabled"
+run_tty "start an already enabled resolver" 0 apply service-resolved
+run_tty "undo the start alone" 0 undo service-resolved
+check "undo preserves prior enablement" test -e "$resolver_unit.enabled" -a ! -e "$resolver_unit.active"
+dns_resolver_off resolved-inactive
+touch "$resolver_unit.no-start"
+run_tty "a failed start is reported" 1 apply service-resolved
+check "a failed start leaves its undo record" test -e "$records/service-resolved"
+run_tty "undo a failed resolver start" 0 undo service-resolved
+check "the failed start no longer enables the unit" test ! -e "$resolver_unit.enabled"
 for dns_reason in resolved-inactive resolv-conf-not-stub; do
   dns_resolver_off "$dns_reason"
   run "status with $dns_reason" 0 "" status --json
@@ -3298,7 +3352,9 @@ check "control: dropping the live wake comparison rejects the needed contract" t
 control cups-socket-blind '  if systemctl is-active --quiet cups.socket; then set_probe ready socket-active; fi' '  :'
 touch "$tmp/units/cups.socket.active"
 check "the cups-socket-blind mutant reads printing the socket serves needed" test "$(step_state service-cups)" == "needed inactive"
-control cups-masked-blind '  [[ $probe_state == needed ]] || return 0' '  true || return 0'
+control cups-masked-blind \
+  $'  probe_service cups.service\n  [[ $probe_state == needed ]] || return 0' \
+  $'  probe_service cups.service\n  true || return 0'
 touch "$tmp/units/cups.socket.active" "$tmp/units/cups.service.masked"
 check "the cups-masked-blind mutant reads a masked cups.service ready" test "$(step_state service-cups)" == "ready socket-active"
 control nixos-unit-blind '    "service-"*" absent unit-missing") return 0 ;;' '    "service-"*" absent unit-missing") return 1 ;;'

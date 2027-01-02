@@ -187,6 +187,28 @@ function killRequest(sample, sampledAt, now, maxAge, request) {
     return { pids: request.pids.filter((pid, i) => request.pids.indexOf(pid) === i).sort((a, b) => a - b) };
 }
 
+// Only the service's fixed refusal keys reach the panel. A missing row
+// means no connection in the latest sample, even if the app still runs.
+function closeRefusal(name, reply) {
+    switch (reply) {
+    case "refused: kill=closed": return "The panel closed before VGS could ask " + name + " to close. Open Network Traffic and try again.";
+    case "refused: kill=busy": return "Another request to close an app is running. Wait for it to finish, then open Details again.";
+    case "refused: kill=stale": return "The traffic reading is too old to close " + name + ". Wait for a new reading, then open Details again.";
+    case "refused: inspect=app":
+    case "refused: kill=app": return name + " no longer has connections in the latest reading. Check whether the app is still running.";
+    case "refused: kill=changed": return "The processes for " + name + " changed. Open Details again before closing it.";
+    case "refused: kill=pid": return "The process list for " + name + " is invalid. Open Details again before closing it.";
+    case "refused: kill=value": return "The request to close " + name + " is invalid. Open Details again before closing it.";
+    }
+    return "VGS could not tell why the request failed. Open Details again before trying to close " + name + ".";
+}
+
+function closeResult(ending) {
+    if (ending === null || ending.state === "running") return "";
+    if (ending.state === "sent") return "VGS asked " + ending.name + " to close.";
+    return "VGS could not tell which parts of " + ending.name + " closed. Check whether the app is still running before trying again.";
+}
+
 // What a TCP state means to the user. ss names the states of a connected
 // socket in sstate_name (misc/ss.c); `state connected` excludes LISTEN and
 // CLOSE.
@@ -223,8 +245,8 @@ var CAPTURE_READINGS = {
     nixos: { text: "Needs your permission", action: true },
     absent: { text: "Not installed", action: "tools", hint: "Install bandwhich to see the traffic of every app" },
     outside: { text: "Installed in the wrong place", hint: "VGS trusts bandwhich only from your system's packages. Install it from there." },
-    denied: { text: "This bandwhich is not safe to use", hint: "Remove this copy, then install bandwhich from your system's packages" },
-    unknown: { text: "The permission could not be checked", hint: "VGS checks again each time you open Settings" }
+    denied: { text: "VGS could not verify bandwhich", hint: "VGS could not verify that bandwhich and its folders are safe to use. Remove this copy, then install bandwhich from your system's packages." },
+    unknown: { text: "The permission could not be checked", hint: "VGS could not check permission to show all traffic. Open Settings to check again." }
 };
 function capture(step, present) {
     if (!step) return null;

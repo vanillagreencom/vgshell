@@ -808,7 +808,7 @@ Item {
                 return;
             }
             root.killChanging = false;
-            root.killProblem = ok ? "" : "VGS could not save the kill switch setting.";
+            root.killProblem = ok ? "" : "VGS could not save the kill switch setting. It could not tell why. Try again.";
             root.readKillStatus();
         });
         return "ok";

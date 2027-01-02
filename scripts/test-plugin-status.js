@@ -1244,6 +1244,7 @@ function suite(ctx, check) {
     const stepsOf = (state, reason) => Object.fromEntries(ctx.SYSTEM_STEPS.map(step => [step, { state: state, reason: reason }]));
     const reportText = steps => JSON.stringify({ steps: steps });
     const good = Object.assign(stepsOf("absent", "no-device"), { "apple-displays": { state: "needed", reason: "hidraw-denied" }, "service-bluetooth": { state: "ready", reason: "active" } });
+    good["service-resolved"] = { state: "denied", reason: "resolv-conf-not-stub" };
     const done = { code: 0, status: 0 };
     const reportRows = [
         ["a report of every step", done, reportText(good), "", null],

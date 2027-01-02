@@ -395,7 +395,7 @@ function verifySaves(logic, sources) {
         [handler(tail, "star"), ["fixture"], "localProblem", tailscale],
         [poll(tail), [0], "saveProblem"],
         [handler("vgs.vpn/AutoConnect.qml", "save"), ["autoConnect", ""], "localProblem"],
-        [poll(body), [0], "saveProblem"],
+        [poll(body), [0], "failedSave"],
         [handler("vgs.vpn/Service.qml", "captured"), [], "wiredProblem", vpn]
     ];
     const refused = "refused: user-config=newer path=/fixture";

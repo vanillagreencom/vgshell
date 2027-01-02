@@ -50,7 +50,11 @@ FocusScope {
             hidden: target === null ? "yes" : "no", method: enterprise ? (method.currentIndex === 0 ? "peap" : "ttls") : "psk",
             identity: identity.text, domain: domain.text },
             helper => { helper.write(secret); helper.stdinEnabled = false; }, root.finish);
-        if (reply !== "ok") { pending = false; result = { kind: reply === "busy" ? "busy" : "unavailable" }; notice = reply === "busy" ? "Wait until the current network change is finished." : "The network action is unavailable."; }
+        if (reply !== "ok") {
+            pending = false;
+            result = { kind: reply === "busy" ? "busy" : "unavailable" };
+            notice = Logic.actionProblem(reply);
+        }
     }
     Pane {
         id: content

@@ -706,6 +706,7 @@ fi
 # The table reads the actual core probe -> service status -> shared Select
 # path. The terminal stands in for every requested system operation.
 net_dns_undo_offer() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; value=json.load(sys.stdin).get("dnsDefault"); print("unreported" if value is None else value.get("action", "inactive"))'; }
+net_dns_start_offer() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; print(str(json.load(sys.stdin)["dnsResolver"].get("action", False)).lower())'; }
 net_dns_core_state() { ipc smoke readInstance service vgs.network dnsSteps | py_reply 'import json,sys; print(json.load(sys.stdin)["dns-cloudflare"]["state"])'; }
 net_dns_configuration_managed() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; print(str(json.load(sys.stdin)["network"]["dns"].get("configurationManaged",False)).lower())'; }
 while IFS='|' read -r net_dns_case net_dns_want; do
@@ -718,6 +719,10 @@ while IFS='|' read -r net_dns_case net_dns_want; do
   expect_poll "DNS $net_dns_case: undo is offered only for a ready provider" "$net_dns_undo_want" net_dns_undo_offer
   case "$net_dns_case" in nixos-*) net_dns_managed_want=true ;; *) net_dns_managed_want=false ;; esac
   expect_poll "DNS $net_dns_case: configuration ownership follows the core reading" "$net_dns_managed_want" net_dns_configuration_managed
+  net_dns_start_want=false
+  if [[ $net_dns_case == unknown ]]; then net_dns_start_want=true; fi
+  expect_poll "DNS $net_dns_case: only a stopped resolver with its stub link offers a start" "$net_dns_start_want" ipc smoke readMatchingDescendant window vgs.network Button objectName network-dns-start visible
+  expect_poll "DNS $net_dns_case: the published action follows the offer" "$net_dns_start_want" net_dns_start_offer
 done <<'DNSREADINGS'
 default|["default", "default", 2, false, false]
 cloudflare|["ready", "cloudflare", 0, false, false]
@@ -726,6 +731,10 @@ custom|["ready", "custom", 3, false, false]
 foreign|["foreign", "", -1, false, true]
 partial|["partial", "", -1, false, true]
 unknown|["unavailable", "", -1, true, true]
+missing|["unavailable", "", -1, true, true]
+masked|["unavailable", "", -1, true, true]
+stopped-bypass|["unavailable", "", -1, true, true]
+bypass|["unavailable", "", -1, true, true]
 denied|["unavailable", "", -1, true, true]
 absent|["unavailable", "", -1, true, true]
 nixos-default|["default", "default", 2, false, true]
@@ -734,6 +743,19 @@ nixos-unknown|["default", "default", 2, false, true]
 DNSREADINGS
 terminal_stand_in
 terminal_ready "network DNS"
+network_dns_refresh unknown
+expect_poll "DNS service: the stopped resolver offers a start" true ipc smoke readMatchingDescendant window vgs.network Button objectName network-dns-start visible
+forget_record
+hold_runs
+ipc smoke revealText window vgs.system Button 'Start DNS service' >/dev/null || fail "DNS service: the button did not scroll into view"
+click_in 'window:System Settings' window vgs.network Button 'Start DNS service' || fail "DNS service: the button did not open setup"
+expect_poll "DNS service: the terminal receives only the service step" "$(core_words core/system 'System setup' org.vgs.tui system apply service-resolved)" recorded
+network_dns_set default
+release_runs
+expect_run_end "DNS service: the attended start ends" core/system
+expect_poll "DNS service: the completed terminal refreshes the provider" '["default", "default", 2, false, false]' network_dns_reading
+expect "DNS service: the start is gone" false ipc smoke readMatchingDescendant window vgs.network Button objectName network-dns-start visible
+expect_poll "DNS service: the action is withdrawn after the terminal closes" false net_dns_start_offer
 net_dns_choose() { # CURRENT_TEXT INDEX
   expect "DNS choice: the field scrolls into view" scrolled net_dns_reveal "$1" || return 1
   click_in 'window:System Settings' window vgs.network Select "$1" || return
@@ -1280,7 +1302,7 @@ expect "a refused connect starts one operation" ok net_do connect
 expect "the operation has a bounded running watchdog" '{"running":true,"bounded":true}' ipc smoke networkWatchdog false
 expect "the sandbox advances the connect watchdog" ok ipc smoke networkWatchdog true
 expect_poll "a silent connect refusal releases the operation" idle net_action
-expect "a silent refusal has a retry message" '"The network change did not complete. Try again."' net_problem
+expect "a silent refusal has a retry message" '"NetworkManager did not confirm the change in time. Check the network before trying again."' net_problem
 net_expect_fixture "normal network requests are restored" normal || return 1
 expect "connect can retry after refusal" ok net_do connect
 expect_poll "the retry reaches a native transition" True net_changing
@@ -1609,6 +1631,10 @@ net_unit $'LoadState=loaded\nActiveState=active'
 net_permission no
 expect "permission refusal refreshes" ok net_refresh
 expect_poll "access denied has its own state" '"denied"' net_state
+net_permission auth
+expect "authorization refreshes" ok net_refresh
+expect_poll "authorization has its own state" '"auth"' net_state
+expect "a required authorization blocks a radio change" 'refused: network=auth' ipc vgs.network invoke action '{"kind":"radio"}'
 net_permission yes
 expect "permissions recover" ok net_refresh
 expect_poll "permissions allow changes again" '"offline"' net_state
@@ -1616,11 +1642,11 @@ expect_poll "permissions allow changes again" '"offline"' net_state
 device_reply nmcli 1 '' -t -f PERMISSION,VALUE general permissions
 expect "the failed optional permissions probe refreshes" ok net_refresh
 expect "Network opens to show the failed probe" ok ipc shell summon panel vgs.network '{}'
-expect_poll "a failed permission check draws an explicit notice" '{"visible":true,"text":"Network permissions could not be checked"}' ipc smoke networkPermissionNotice panel
+expect_poll "a failed permission check draws an explicit notice" '{"visible":true,"text":"NetworkManager did not report your permissions. Close and reopen Network to check again."}' ipc smoke networkPermissionNotice panel
 expect "the failed optional probe keeps native controls available" '"offline"' net_state
 expect "the sandbox supplies the missing optional tool capability" ok ipc smoke networkPermissionsTool false
 expect_poll "the missing optional tool is recorded" false ipc smoke readInstance service vgs.network nmcliPresent
-expect "the missing optional tool draws its explicit notice" '{"visible":true,"text":"Network permissions could not be checked"}' ipc smoke networkPermissionNotice panel
+expect_poll "the missing optional tool draws its explicit notice" '{"visible":true,"text":"Network permissions need the details tool. Use the installation notice to add it."}' ipc smoke networkPermissionNotice panel
 expect "the missing optional tool keeps native controls available" '"offline"' net_state
 expect "the missing optional tool permits a native radio change" ok ipc vgs.network invoke action '{"kind":"radio"}'
 expect_poll "the radio changes without the optional tool" False net_radio
@@ -2005,7 +2031,7 @@ net_route_press "Failed restoration" || return 1
 net_route_close "Failed restoration"
 touch "$devices_dir/network-route-release"
 expect_poll "the closed view still restores the device" '[["device", "modify", "wlan0", "+ipv4.routes", "0.0.0.0/0 10.110.0.1"], ["device", "reapply", "wlan0"]]' net_route_calls
-expect_poll "the failed restoration is reported" '"The router change failed. Reconnect to restore your network settings."' net_problem
+expect_poll "the failed restoration is reported" '"VGS could no longer confirm the router change. NetworkManager could not reapply the saved settings. Reconnect to restore them."' net_problem
 net_route_reply ""
 expect "the router cases clear their notice" ok ipc vgs.network invoke action '{"kind":"cancel"}'
 # Controls: a widget that toggles without its anchor opens the centred
