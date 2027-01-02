@@ -804,12 +804,62 @@ esac
         }],
         // A window target the executor resolves is named as the user says it.
         ["window-target-sentence", implementation => {
-            const w = make(implementation, Session, { profile: "cautious" });
-            w.call("windows.close", { window: "active" });
-            assert.equal(w.runner.state.approval.text, "Close window in focus");
-            const named = make(implementation, Session, { profile: "cautious" });
-            named.call("windows.close", { window: "class:chromium" });
-            assert.equal(named.runner.state.approval.text, "Close window of class chromium");
+            for (const [window, question] of [
+                ["active", "Close the window you are using now?"],
+                ["class:org.Zebra_7-x", "Close the org.Zebra_7-x window that you used last?"],
+                ["0x5E1f09Ab", "Close the window with the address 0x5E1f09Ab?"]
+            ]) {
+                const w = make(implementation, Session, { profile: "cautious" });
+                w.call("windows.close", { window });
+                assert.deepEqual([w.runner.state.approval.text, w.runner.state.approval.verb], [question, "Close"]);
+            }
+        }],
+        ["plain-questions", implementation => {
+            const note = { id: "facts/blue {text} & 'owl'.md", text: "New words.", hash: "a".repeat(64) };
+            for (const [tool, args, question, verb] of [
+                ["memory.replace", note, "Replace the note facts/blue {text} & 'owl'.md?\nOnce the new text is saved, the old text is gone.", "Replace"],
+                ["fleet.request", { text: "Ask Priya: \"{text}\"?\n  Then wait." },
+                    "Send this to Jarvis in the terminal?\nAsk Priya: \"{text}\"?\n  Then wait.", "Send"],
+                ["input.key", { chord: "CTRL+ALT+F11" }, "Press CTRL+ALT+F11?", "Press"],
+                ["input.click", { x: -1913, y: 2047, button: "middle" }, "Click with the middle mouse button at -1913, 2047?", "Click"],
+                ["input.scroll", { direction: "left", steps: 37, x: -1913, y: 0 }, "Scroll left by 37 at -1913, 0?", "Scroll"],
+                ["input.scroll", { direction: "up", steps: 41 }, "Scroll up by 41 where the pointer is?", "Scroll"]
+            ]) {
+                const w = make(implementation, Session, { profile: "cautious", executors: ["memory-write", "guidance"] });
+                assert.equal(w.call(tool, args).kind, "held", tool);
+                assert.deepEqual([w.runner.state.approval.text, w.runner.state.approval.verb], [question, verb]);
+            }
+            // A break in a name starts no line of its own, and the call keeps the name.
+            for (const [tool, args, lines] of [
+                ["memory.replace", { ...note, id: "facts/owl\u2028Nothing is deleted.md" },
+                    ["Replace the note facts/owl Nothing is deleted.md?", "Once the new text is saved, the old text is gone."]],
+                ["input.key", { chord: "CTRL+\u2028F11" }, ["Press CTRL+ F11?"]]
+            ]) {
+                const w = make(implementation, Session, { profile: "cautious", executors: ["memory-write", "guidance"] });
+                w.call(tool, args);
+                assert.deepEqual(w.runner.state.approval.text.split(/[\n\u2028]/), lines);
+                w.show(); w.time(700); w.confirm();
+                assert.deepEqual(w.starts.map(call => call.args), [args], tool + ": the call that starts keeps its value");
+            }
+            const scoped = make(implementation);
+            scoped.call("input.key", { chord: "CTRL+ALT+F11" });
+            assert.equal(scoped.runner.state.approval.text, "Press CTRL+ALT+F11?\nYour yes also lets Jarvis click and type in editor"
+                + " until this conversation ends, without asking again.");
+        }],
+        // The AI model reads the tool table's own sentence, never the card's.
+        ["plain-questions-offer", implementation => {
+            const w = make(implementation, Session, { executors: ["memory-write", "guidance"] });
+            registerForward(w.router, () => {});
+            const offered = new Map(w.router.offer().map(tool => [tool.id, tool.description]));
+            for (const [tool, description] of [
+                ["windows.close", "Close window {window}"],
+                ["memory.replace", "Replace the note {id}"],
+                ["fleet.request", "Send this to Jarvis in the terminal:\n{text}"],
+                ["fleet.forward", "Send this to Jarvis on your main computer?\n{text}"],
+                ["input.key", "Press {chord}"],
+                ["input.click", "Click {button} at {x}, {y}"],
+                ["input.scroll", "Scroll {direction} by {steps} at the pointer, or at x and y together"]
+            ]) assert.equal(offered.get(tool), description, tool);
         }],
         ["approval-size", implementation => {
             const w = make(implementation, Session, { profile: "trusted" });
@@ -1811,8 +1861,14 @@ esac
             assert.equal((await w.call("fleet.forward", { text: "First request.", scope: "session" })).kind, "held");
             // Session publishes this immutable approval to the person's
             // physical/voice confirmation route. Its scope names both ends.
-            assert.ok(w.runner.state.approval.text.includes(binding.id));
-            assert.ok(w.runner.state.approval.text.includes(binding.main));
+            assert.deepEqual([w.runner.state.approval.text, w.runner.state.approval.verb], [
+                "Send requests from this conversation to your main computer without asking again?"
+                + "\nFrom: vgs-voice:session\nTo: main:/fixture/home"
+                + "\nJarvis still asks after it reads a file, the screen, a web page or an AI agent’s answer."
+                + "\nYour yes covers only the sending. Anything that deletes, costs money or makes a commitment to someone"
+                + " needs a separate yes to Jarvis on your main computer."
+                + "\nThe answers come back here. To end this, say “stop forwarding”, press Stop or close the conversation."
+                + "\nFirst request:\nFirst request.", "Send"]);
             w.show(); w.time(700); await confirmForward(w);
             const original = sent[0].confirmation;
             assert.equal(original.scope, "session");
@@ -1909,8 +1965,9 @@ esac
             ["held-harness-path", 'value.call.id + "\\n" + canonical(value.call.args)', 'value.call.id + "\\n" + canonical({...value.call.args, write: []})', "harness-approval"],
             ["sentence", 'sentence(value.call, decision.scope,\n                value.grantRequested ? value.binding : undefined, value.screen, decision.browser)',
                 '({ text: "model text", verb: "Type" })', "typed-sentence"],
-            ["window-active-sentence", 'if (field === "window" && value === "active") return "in focus";', "", "window-target-sentence"],
-            ["window-class-sentence", 'if (field === "window" && value.startsWith("class:")) return "of class " + value.slice("class:".length);', "", "window-target-sentence"],
+            ["window-active-sentence", 'args.window === "active"', "false", "window-target-sentence"],
+            ["window-class-sentence", 'args.window.startsWith("class:")', "false", "window-target-sentence"],
+            ["scroll-place-sentence", 'args.x === undefined', "true", "plain-questions"],
             ["proposer-judged", 'if (request.proposer !== undefined && (request.proposer !== "matcher" || request.kind !== "tool-call"))', "if (false)", "matcher"],
             ["proposer-before", 'confirmed: value.confirmed, outcome: "pending", ...proposer(value) }', 'confirmed: value.confirmed, outcome: "pending" }', "matcher"],
             ["proposer-record", 'decision, confirmed: value.confirmed ?? "none", outcome, ...proposer(value),', 'decision, confirmed: value.confirmed ?? "none", outcome,', "matcher"],

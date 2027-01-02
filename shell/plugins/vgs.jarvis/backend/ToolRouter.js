@@ -52,12 +52,10 @@ function sentence(call, scope, grant, screen, browser) {
         const value = call.args[field];
         // Without cwd the sandbox runs the command in a new empty folder (Sandbox.js run).
         if (value === undefined) return field === "cwd" && Tools.TABLE[call.id].executor === "sandbox" ? "a new empty folder" : "default";
-        // A card draws a separator in a folder's name as a line break, and a
-        // line of its own there could pass for one of the card's.
-        if (field === "cwd") return value.replace(new RegExp(require("./Core.js").settingValues().CONTROL_OR_SEPARATOR.source, "g"), " ");
-        // A window target the executor resolves when it acts.
-        if (field === "window" && value === "active") return "in focus";
-        if (field === "window" && value.startsWith("class:")) return "of class " + value.slice("class:".length);
+        // A card draws a separator as a line break, and a line of its own could
+        // pass for one of the card's. A folder's name and a note's can hold
+        // one, and so can a chord: the key judge trims the space around each key.
+        if (field === "cwd" || field === "id" || field === "chord") return value.replace(new RegExp(require("./Core.js").settingValues().CONTROL_OR_SEPARATOR.source, "g"), " ");
         return typeof value === "string" ? value : canonical(value);
     };
     let text = template.replace(/\{(\w+)\}/g, (_, field) => filled(field));
@@ -65,8 +63,19 @@ function sentence(call, scope, grant, screen, browser) {
     let details = "";
     const name = file => path.basename(file) || file;
     switch (call.id) {
+    // The executor resolves the window in use and a class when it acts.
+    case "windows.close":
+        text = args.window === "active" ? "Close the window you are using now?"
+            : args.window.startsWith("class:") ? "Close the " + args.window.slice("class:".length) + " window that you used last?"
+            : "Close the window with the address " + args.window + "?";
+        break;
+    case "memory.replace": text = "Replace the note " + filled("id") + "?\nOnce the new text is saved, the old text is gone."; break;
+    case "fleet.request": text = "Send this to Jarvis in the terminal?\n" + args.text; break;
+    case "input.key": text = "Press " + filled("chord") + "?"; break;
+    case "input.click": text = "Click with the " + args.button + " mouse button at " + args.x + ", " + args.y + "?"; break;
     case "input.scroll":
-        if (args.x !== undefined) text = "Scroll " + args.direction + " by " + args.steps + " at " + args.x + ", " + args.y;
+        text = "Scroll " + args.direction + " by " + args.steps
+            + (args.x === undefined ? " where the pointer is?" : " at " + args.x + ", " + args.y + "?");
         break;
     case "apps.open": text = "Open " + name(args.path) + "?\n" + args.path; break;
     case "files.list": text = "List files in " + name(args.path) + "?\n" + args.path; break;
@@ -126,10 +135,14 @@ function sentence(call, scope, grant, screen, browser) {
     // task's own words stand under More, its details.
     case "screen.task": verb = "Start"; details = SCREEN_TASK_WAY + "\n" + args.task; break;
     case "fleet.forward":
-        // A session grant names both ends and what it leaves to main (D134).
-        if (grant !== undefined) text = "Forward requests from Jarvis Voice session " + grant.id + " to " + grant.main
-            + " for this live session? This approves sending only. Destructive actions, money and outside commitments need approval at main."
-            + " Answers come back in this conversation. Say stop forwarding, press Stop or close the conversation to end this permission."
+        // A session grant names both ends, the tainted turns it does not
+        // cover (D148) and what it leaves to main (D134).
+        if (grant !== undefined) text = "Send requests from this conversation to your main computer without asking again?"
+            + "\nFrom: " + grant.id + "\nTo: " + grant.main
+            + "\nJarvis still asks after it reads a file, the screen, a web page or an AI agent’s answer."
+            + "\nYour yes covers only the sending. Anything that deletes, costs money or makes a commitment to someone"
+            + " needs a separate yes to Jarvis on your main computer."
+            + "\nThe answers come back here. To end this, say “stop forwarding”, press Stop or close the conversation."
             + "\nFirst request:\n" + args.text;
         break;
     }

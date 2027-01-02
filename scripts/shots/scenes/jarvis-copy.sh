@@ -52,14 +52,16 @@ scene_jarvis-copy() { # MODE
   # and its details (a screen task's way and words under More), as
   # scripted.js does, after Tools.refine accepts the call. A screen task's
   # name is a request ("Fill in the expense form") in Tools.js's
-  # screenTaskName form. ChainedEngine.releaseQuestion words a release. A
-  # fault draws its one step only where the step links a page
-  # (WidgetView.faultStep). A state's name shows at motion scale 0
-  # (WidgetView.overlayCard's `still`).
+  # screenTaskName form. A case's grant is the conversation binding a
+  # forward for the whole conversation asks for, in Satellite.js's form.
+  # ChainedEngine.releaseQuestion words a release. A fault draws its one
+  # step only where the step links a page (WidgetView.faultStep). A state's
+  # name shows at motion scale 0 (WidgetView.overlayCard's `still`).
   python3 - "$cases" "$long_path" "$long_answer" "$mode" <<'PYCASES' || fail "the copy cases are not written"
 import json, sys
 out, long_path, long_answer, mode = sys.argv[1:]
-def tool(label, id, **args): return {"label": label, "kind": "question", "call": {"id": id, "args": args}}
+# A tool's own argument can be named id, so these two go by place.
+def tool(label, id, /, **args): return {"label": label, "kind": "question", "call": {"id": id, "args": args}}
 def delete(label, path): return tool(label, "files.delete", path=path)
 def screen_question(label, name, task):
     return {"label": label, "kind": "screen-question", "call": {"id": "screen.task", "args": {"task": task, "name": name}}}
@@ -144,6 +146,18 @@ pages = [
         screen("German words: screen task line", "Kraftfahrzeughaftpflichtversicherung kündigen"),
         fault("German words: fault", "Spracherkennungsdienstverbindungsfehler: bitte " + settings + " prüfen."),
     ]),
+    ("asks", [
+        tool("close the window in use", "windows.close", window="active"),
+        tool("close by class", "windows.close", window="class:org.gnome.Calculator"),
+        tool("replace a note", "memory.replace", id="facts/office-hours.md", text="The office opens at nine.", hash="0" * 64),
+        tool("request to Jarvis in the terminal", "fleet.request", text="Ask the agent on the website to check the links on the start page."),
+        tool("click", "input.click", x=640, y=360, button="left"),
+        tool("scroll without a place", "input.scroll", direction="down", steps=3),
+    ]),
+    ("asks-forward", [
+        dict(tool("send the whole conversation's requests", "fleet.forward", text="What did the team finish this week?", scope="session"),
+             grant={"id": "vgs-voice:3f0c1a52-7d4e-4b8a-9c61-2e5f8a7b9d10", "main": "studio:/home/sam/Jarvis"}),
+    ]),
     # Skydive's mark at each place its look offers (Appearance.js
     # `mark.place`), for the owner to choose from.
     ("mark", [
@@ -159,14 +173,19 @@ if mode == "dark":
 json.dump([{"page": name, "cases": rows} for name, rows in pages], open(out, "w"), ensure_ascii=False)
 PYCASES
   # Each tool question's text, verb, details and destructive flag from the
-  # product's router and catalog, so the card reads what Jarvis would ask.
+  # product's router and catalog, so the card reads what Jarvis would ask,
+  # and its Always allow line from Policy under the profile that asks for
+  # each of them. Policy answers no line for a path here, whose check needs
+  # the real disk.
   "$node_bin" - "$cases" "$plugin/backend" <<'JSROUTER' || fail "the router does not word the copy questions"
 const fs = require("node:fs"), path = require("node:path");
 const [file, backend] = process.argv.slice(2);
 const router = path.join(backend, "ToolRouter.js");
 const owner = require("node:vm").runInNewContext(fs.readFileSync(router, "utf8") + "\n({sentence})",
     { require: require("node:module").createRequire(router), module: { exports: {} }, Buffer });
+require(path.join(backend, "Core.js")).use(path.resolve(backend, "../../../.."));
 const Tools = require(path.join(backend, "Tools.js"));
+const Policy = require(path.join(backend, "Policy.js"));
 const { releaseQuestion } = require(path.join(backend, "ChainedEngine.js"));
 const pages = JSON.parse(fs.readFileSync(file, "utf8"));
 for (const page of pages) for (const c of page.cases) {
@@ -177,8 +196,10 @@ for (const page of pages) for (const c of page.cases) {
     if (c.call === undefined) continue;
     const refined = Tools.refine(c.call);
     if (refined.kind !== "call") throw new Error("jarvis-copy: " + c.label + " refused=" + refined.reason);
-    const { text, verb, details } = owner.sentence(refined.call, undefined);
-    Object.assign(c, { tool: c.call.id, text, verb, details, destructive: Tools.TABLE[c.call.id].effect === "destructive" });
+    const { text, verb, details } = owner.sentence(refined.call, undefined, c.grant);
+    const { line } = Policy.decide(refined.call, { profile: "cautious", locked: false, taint: { kind: "clean" }, forwardMode: "on",
+        input: { target: { kind: "application", id: "firefox", window: "0x1" } } });
+    Object.assign(c, { tool: c.call.id, text, verb, details, allow: line, destructive: Tools.TABLE[c.call.id].effect === "destructive" });
     delete c.call;
 }
 fs.writeFileSync(file, JSON.stringify(pages));
@@ -262,12 +283,14 @@ PanelWindow {
     function holdOf(c) {
         if (c.kind !== "question" && c.kind !== "screen-question") return null;
         // Session's held record: a release answers Confirm, an action its
-        // tool's verb; a file's Always allow names the file.
+        // tool's verb; a file's Always allow names the file, another tool's
+        // is Policy's line.
         const release = c.tool === "release";
         return { kind: "held", purpose: c.tool === "question" ? "question" : release ? "release" : "action",
             gen: 1, op: 1, digest: "", id: "copy-" + c.label, tool: c.tool,
             text: c.text, verb: release ? "Confirm" : c.verb, details: c.details || "", destructive: c.destructive === true,
-            grantable: c.tool === "files.delete", label: c.tool === "files.delete" ? c.text.split("\n")[0].replace(/\?$/, "") : "",
+            grantable: c.tool === "files.delete" || c.allow !== undefined,
+            label: c.tool === "files.delete" ? c.text.split("\n")[0].replace(/\?$/, "") : c.allow || "",
             always: false, pressNeeded: false, shownAt: 0, played: true };
     }
     Label {
