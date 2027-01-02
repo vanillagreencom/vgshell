@@ -163,8 +163,8 @@ Item {
             };
             swap("required property string pluginId", "property string pluginId: \"\"");
             swap("required property string kind", "property string kind: \"panel\"");
-            swap("required property var request", "property var request: ({ anchor: null })");
-            swap("visible: anchorItem !== null", "visible: false");
+            swap("required property var request", "property var request: ({ anchor: shipped })");
+            swap("visible: readyToMap && anchorItem !== null", "visible: false");
             swap("settingsPage: Registry.settingsPageOf(popup.kind, popup.pluginId)", "settingsPage: \"\"");
             swap("mask: Region { x: sized.x; y: sized.y; width: Math.ceil(sized.width); height: Math.ceil(sized.height) }", "");
             swap("            PluginSlot {", `            component Slot: FocusScope {
@@ -178,7 +178,12 @@ Item {
             }
             Slot {`);
             const made = Qt.createQmlObject(source, root, url);
-            made.request = { anchor: shipped };
+            verify(!made.readyToMap, "the first motion waits for the next turn");
+            compare(PopupGrab.grab, null, "the anchor alone takes no grab");
+            // The hidden stand-in has no frame driver. Deliver the
+            // opening value the bar would give the card before mapping.
+            made.motionProgress = 0.5;
+            verify(made.readyToMap, "the first positive value permits mapping");
             return made;
         }
 
