@@ -740,7 +740,7 @@ row_engine_rebuild() {
           *) assert "$scenario tries a rebuild" has_call "vgshell pkg run engine-rebuild" ;;
         esac
         assert "$scenario fails the update" test "$status" == 1
-        assert "$scenario names the cause in results" result_has "Quickshell engine failed. $cause"
+        assert "$scenario names the cause in results" result_has "Quickshell, the program VGS runs on, needs attention. $cause"
         assert "$scenario reports the restart instruction in the window's outcome" outcome_is failed \
           "Quickshell engine needs attention" "$cause Run Update all and wait for it to succeed before you restart the shell." update-all
         assert "$scenario withholds the VGS self update that would restart the shell" no_call "vgshell self update"
@@ -994,7 +994,7 @@ row_system_failed() {
     fi
     assert "$fixture lists the clean-up skipped with its cause" result_has "VGS removed no unused packages, because the system was not updated."
     if [[ $fixture == unread-pacman ]]; then
-      assert "an unread system check says the VGS package is skipped in the plan" out_has "VGS: skip the package update because the system upgrade is unavailable"
+      assert "an unread system check says the VGS package is skipped in the plan" out_has "VGS: not updated this time, because the system packages cannot be updated first"
       assert "an unread system check stores its own title and next step" outcome_is failed "System packages could not update" "VGS could not check them for updates. Update again later." ""
     fi
   done <<'ROWS'

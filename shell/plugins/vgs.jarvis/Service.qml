@@ -823,7 +823,7 @@ Item {
         if (!shell.status.isOk(emptyConversation)) throw new Error("jarvis: " + emptyConversation);
         // The new daemon reads the main again; until then no line shows.
         if (!publishMainReach(shell.settings.home, null)) return;
-        if (!publishInput({ tone: "warning", text: "Input tools unavailable", action: true })) return;
+        if (!publishInput({ tone: "warning", text: "Jarvis cannot type or click", action: true })) return;
         if (!publishSetup({ kind: "checking" })) return;
         if (!shellStatus({ kind: "checking" })) return;
         child.completion = null;
@@ -1700,8 +1700,8 @@ Item {
             : availability.kind === "checking" ? { tone: "info", text: "Checking" }
             : { tone: "warning", text: availability.reason === "bwrap-missing" ? "Needs bwrap" : "Unavailable", hint: availability.reason === "bwrap-missing"
                 ? "[Install Bubblewrap](page:vgs.jarvis/Settings/tool:bwrap) to run shell commands"
-                : availability.reason === "public-runtime" ? "Jarvis could not prepare protected shell commands"
-                : "This system cannot run protected shell commands" };
+                : availability.reason === "public-runtime" ? "Jarvis could not set up the protection for running commands, so this stays off"
+                : "The protection for running commands does not work on this computer, so this stays off" };
         const result = StatusPublication.write(shell.status, "shell", value);
         if (!shell.status.isOk(result)) throw new Error("jarvis: " + result);
         return result === "ok";

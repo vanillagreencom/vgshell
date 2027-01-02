@@ -1143,15 +1143,15 @@ esac
             const History = load(path.join(tree, "shell/plugins/vgs.jarvis/History.js"), { "qs.Commons 1.0": {
                 PageReference: load(path.join(tree, "shell/Commons/PageReference.js")) } });
             for (const [observationRefusal, recorded, explanatoryWord] of [
-                ["input-request:busy", "input-request-busy", "requests"],
-                ["input-request:refused", "input-request-refused", "desktop refused"],
-                ["input-request:timeout", "input-request-timeout", "in time"],
+                ["input-request:busy", "input-request-busy", "computer was too busy"],
+                ["input-request:refused", "input-request-refused", "could not see where"],
+                ["input-request:timeout", "input-request-timeout", "could not see where"],
                 ["refused: input=overlap", "input-overlap", "overlap"],
-                ["refused: input=target", "input-target", "find a target"],
-                ["refused: input=unknown-application", "input-unknown-application", "application"],
-                ["refused: keymap=busy", "input-keymap-busy", "busy checking"],
-                ["refused: keymap=inactive", "input-keymap-inactive", "no longer available"],
-                ["refused: keymap=resolver-failed", "input-keymap-unavailable", "could not read"],
+                ["refused: input=target", "input-target", "could not see where"],
+                ["refused: input=unknown-application", "input-unknown-application", "could not see where"],
+                ["refused: keymap=busy", "input-keymap-busy", "could not check your keyboard layout"],
+                ["refused: keymap=inactive", "input-keymap-inactive", "could not check your keyboard layout"],
+                ["refused: keymap=resolver-failed", "input-keymap-unavailable", "could not check your keyboard layout"],
                 ["refused: keymap=layout-changed", "input-keymap-changed", "layout changed"],
                 ["password-target", "password-target", "password field"],
                 ["text-context", "text-context", "shortcut"],

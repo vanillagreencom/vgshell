@@ -191,7 +191,7 @@ console.log(link.page + "/" + link.tab);
 JS
 )" || session_fault_target=unread
 expect "the session fault names the session row on Settings" vgs.jarvis/Settings/sessionStart echo "$session_fault_target"
-session_unread_hint="The Jarvis session program did not answer as expected. Try again."
+session_unread_hint="Jarvis did not answer as expected. Try again."
 session_revealed() {
   ipc smoke itemValues window vgs.settings PluginPage revealedRow.statusKey | py_reply '
 import json,sys

@@ -290,7 +290,7 @@ function faultText(fault, engine, voice) {
     if (kind === "account" && held !== null)
         return Session.accountRefusal("Claude Code", Number(held[1]), "[AI model](page:vgs.jarvis/Settings/brain)");
     if (kind === "brain" && fault.category === "model" && fault.reason === "brain=not-found status=404")
-        return { title: "The model is unavailable for this request",
+        return { title: "This AI model is not available",
             action: "Choose another model under [AI model](page:vgs.jarvis/Settings/model) in Jarvis settings.",
             step: "Choose another model in [AI model](page:vgs.jarvis/Settings/model)." };
     if (kind === "keyRefused") return keyRefusedText(voice);

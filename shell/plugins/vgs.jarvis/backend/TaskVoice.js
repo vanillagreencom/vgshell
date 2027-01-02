@@ -71,11 +71,11 @@ function stateLine(view) {
     case "reported-ok": return "The coding agent reports the task done.";
     case "reported-failed": return "The coding agent reports the task failed.";
     case "failed":
-        return report === null ? "The coding agent failed without reporting an outcome."
+        return report === null ? "The coding agent failed and did not say why."
             : "The coding agent failed after it reported " + report + ".";
-    case "exited": return "The coding agent exited without reporting an outcome.";
+    case "exited": return "The coding agent stopped and did not say what it did.";
     case "lost":
-        return report === null ? "The coding agent's process was lost without an outcome."
+        return report === null ? "The coding agent is gone and did not say what it did."
             : "The coding agent's process was lost after it reported " + report + ".";
     case "stopped": return "The coding task was stopped.";
     default:

@@ -1075,7 +1075,7 @@ function soundRuleSetup(phase, problem) {
     var hints = {
         "not-loaded": "The sound service did not accept the VGS setup, so VGS cannot mute notification sounds. An update to VGS or to the sound service can correct this.",
         "": "VGS cannot mute notification sounds until the sound service loads the VGS setup.",
-        install: "VGS could not save its audio setup. Notification sound muting is unavailable until your audio setup permits the change."
+        install: "VGS could not save its sound setup, so it cannot mute notification sounds."
     };
     return { text: "Unavailable", tone: "info",
         hint: hasOwn(hints, problem) ? hints[problem] : "VGS cannot mute notification sounds here. It could not add or check its setup in your configuration folder, or the sound service does not read that setup." };

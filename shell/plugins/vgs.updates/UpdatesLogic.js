@@ -1480,7 +1480,7 @@ function updatePlan(input) {
     default: label = "could not check for an update";
     }
     if (input.systemBlocked && (rebuild || step === "aur-upgrade" || step === "parts"))
-        label = "skip the package update because the system upgrade is unavailable";
+        label = "not updated this time, because the system packages cannot be updated first";
     var snapshotDetail = vgs && (rebuild || step === "parts") && input.snapshotSetting === "auto"
         ? "Makes a snapshot first if Snapper or Timeshift is set up." : "";
     return {

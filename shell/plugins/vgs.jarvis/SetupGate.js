@@ -277,7 +277,7 @@ var PACKAGE_SETUP = {
 function homePackageStep(home, main, copy) {
     if (home === undefined || home.kind !== "ready") return { tone: "warning", text: TO_DO, hint: home !== undefined && home.kind === "reading"
         ? "Jarvis is checking how to repair this folder"
-        : "Jarvis could not check the repair route. Choose another [Home folder](page:vgs.jarvis/Settings/home)." };
+        : "Jarvis could not find a way to repair this folder. Choose another [Home folder](page:vgs.jarvis/Settings/home)." };
     if (home.repair.kind === "setup") {
         var route = homeSetupRoute(main === true);
         return { tone: "warning", text: TO_DO, action: route, hint: PACKAGE_SETUP[route] };
@@ -298,7 +298,7 @@ function homeRepairResult(value, home) {
     if (value.hidden === true || value.tone === "ok" || home.kind !== "ready" || home.repair === undefined || home.repair.kind !== "home"
         || home.repair.lastRepair === null || home.repair.lastRepair.kind !== "failed") return value;
     var failed = home.repair.lastRepair;
-    var reason = failed.cause === "refresh-failed" ? "kendex refresh failed."
+    var reason = failed.cause === "refresh-failed" ? "The repair failed."
         : failed.cause === "not-set-up" ? "kendex did not install the Jarvis package in this folder, so Repair cannot restore it."
         : failed.cause === "timeout" ? "Repair timed out."
         : failed.cause === "cancelled" ? "Repair was cancelled."
@@ -1055,7 +1055,7 @@ var FLEET_WATCH = {
 // without a satellite role keep the mail tool's setup route.
 function fleetStep(home, tool, watch) {
     if (home === null) return { hidden: true };
-    if (watch === "role-unread") return { tone: "warning", text: "Cannot confirm this computer's role" };
+    if (watch === "role-unread") return { tone: "warning", text: "Could not find out which computer is the main one" };
     if (watch !== null && watch !== undefined) {
         if (!Object.prototype.hasOwnProperty.call(FLEET_WATCH, watch))
             throw new Error("jarvis-setup: fleet-watch=" + watch);
@@ -1097,9 +1097,9 @@ var SESSION_BLOCKS = {
     "no-account": { text: "Optional", hint: "Start asks once which app Jarvis runs in", action: "start" },
     "not-app": { text: "Optional", hint: "Jarvis in the terminal needs an app you are signed in to, not a key", action: "start" },
     "no-home": { text: "Optional", hint: "Choose a [Home folder](page:vgs.jarvis/Settings/home) first" },
-    "package": { text: "Cannot start", hint: "This home folder's Jarvis package has no session program. Repair restores it with kendex.", action: "repair" },
+    "package": { text: "Cannot start", hint: "A part of Jarvis is missing in this home folder. Repair restores it with kendex.", action: "repair" },
     "not-set-up": { text: "Optional", hint: "Set up the [Home folder](page:vgs.jarvis/Settings/setupHome) first" },
-    "unread": { text: "Cannot start", hint: "The Jarvis session program did not answer as expected. Try again.", action: "retry" },
+    "unread": { text: "Cannot start", hint: "Jarvis did not answer as expected. Try again.", action: "retry" },
     "home-link": { text: "Cannot start", hint: HOME_TODO["home=link"].hint },
     "home-kind": { text: "Cannot start", hint: HOME_STEP_TODO },
     "home-unreadable": { text: "Cannot start", hint: HOME_STEP_TODO }
@@ -1275,7 +1275,7 @@ var JARVIS_MAIN_HELD_NOWHERE = {
     "no-home": "Nothing is set up here yet, so this is the main computer",
     "not-set-up": "Nothing is set up here yet, so this is the main computer",
     "package-old": "Jarvis is too old in this folder. [Update it](page:vgs.jarvis/Settings/setupPackage).",
-    "package": "The Jarvis package in your home folder has no session program. Repair it on the Home folder step.",
+    "package": "A part of Jarvis is missing in this home folder. Repair it on the Home folder step.",
     "home-link": HOME_TODO["home=link"].hint,
     "home-kind": HOME_STEP_TODO,
     "home-unreadable": HOME_STEP_TODO
@@ -1287,7 +1287,7 @@ function jarvisMain(reach) {
     // Change's screen makes.
     if (judged === "unknown")
         return { tone: "warning", text: "Cannot read", action: true,
-            hint: "The Jarvis package in your home folder did not say which computer runs Jarvis. Change reads it again." };
+            hint: "Jarvis in your home folder did not say which computer is the main one. Change reads it again." };
     if (judged === "main") {
         if (reach.kind === "main") return { tone: "ok", text: "This computer", action: true };
         // A folder with no home yet takes Change, whose screen names the
@@ -1460,7 +1460,7 @@ function replyRows(reading, copy, writable, write) {
         if (write.kind === "saved" && write.written !== write.value)
             row.secondary = "Saved, but Jarvis still uses another choice, because of " + REPLY_LAYERS[write.layer] + ".";
         if (write.kind === "refused")
-            row.secondary = write.cause === "unread-after-write" ? "Saved the choice. Could not read it back."
+            row.secondary = write.cause === "unread-after-write" ? "Saved, but VGS could not check it."
                 : REPLY_UNCONFIRMED[write.cause] || "Could not save. " + REPLY_REFUSALS[write.cause];
         return row;
     });

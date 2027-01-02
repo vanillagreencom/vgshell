@@ -738,7 +738,7 @@ Item {
         repeat: false
         onTriggered: {
             if (signIn.ended) return;
-            root.problem = "The browser tool did not answer; try signing in again.";
+            root.problem = "Your browser took too long to open. Try signing in again.";
             root.endLogin();
         }
     }

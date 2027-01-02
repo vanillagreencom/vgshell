@@ -82,7 +82,7 @@ function setupState(reads, daemon) {
     }
     var lines = [];
     var action = daemon === "elsewhere" ? "stop" : !reads.compiled ? "model" : "setup";
-    if (!reads.compiled) lines.push("The installed dictation tool cannot use this speech engine." + (action === "model" ? " Use Choose model to pick another." : ""));
+    if (!reads.compiled) lines.push("Your version of voxtype cannot use this speech model." + (action === "model" ? " Use Choose model to pick another." : ""));
     if (!reads.installed) lines.push("voxtype could not confirm that the " + model + " speech model is installed."
         + (action === "setup" ? " Try Set up. If voxtype cannot find it, use Choose model." : ""));
     if (DAEMON_LINES[daemon] !== "" && (daemon !== "absent" || lines.length === 0))

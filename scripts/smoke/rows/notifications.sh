@@ -3633,14 +3633,14 @@ forget_record
 expect "Acme's source opens once Globex's guide has ended" ok ipc smoke invokeInstanceArgs window vgs.settings actSource '{"args":["vgs.notifications","slackTokens","slack:T0ACME"]}'
 expect_poll "the reopened guide is Acme's" "$(words vgs.notifications/setup-slack tui/setup-slack.sh slack:T0ACME "Acme Corp")" source_record
 expect_poll "the opened source clears Acme's refusal" "$(want_rows drawn "slack:T0ACME,absent;slack:T0GLOBEX,absent")" drawn_token_row
-# Remove on a locked key store: `secret-tool clear` deletes unlocked items
+# Remove on a locked keyring: `secret-tool clear` deletes unlocked items
 # only and still exits 0, so the core searches for the account again and
 # ends the write as `locked`. The stand-in keeps the entry, the line names
 # the lock under the key and still reads Keyring locked with Replace.
 # Once the store is unlocked the same Remove deletes the key and the lock
 # line goes. The control is `scripts/test-settings-reply.js`, where a
 # writer that trusts the clear's exit code fails the same case.
-lock_line="The key store is locked. Unlock it and try again."
+lock_line="Your keyring is locked. Unlock it and try again."
 locked_items="slack:T0ACME,locked;slack:T0GLOBEX,absent"
 expected_errors+=('secrets: clear=vgs\.notifications/slack:T0ACME failed locked' 'settings: vgs\.notifications/slackTokens/slack:T0ACME refused: secret write failed locked')
 acme_state() { awk '$1 == "slack:T0ACME" { print $2 }' "$shim/secret-tool.states"; }

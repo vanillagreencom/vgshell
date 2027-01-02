@@ -6,7 +6,7 @@
 
 - The settings, panels, messages, terminal windows and Jarvis speak in plain words. Explanations that only repeated their setting are gone. Terminal questions about a plugin, a reset or a repair now say what is lost and if it can be undone.
 
-- When Jarvis asks for a yes, the line of Always allow now always shows who receives the content, and the card of a command says if it can use the internet and your local network.
+- When Jarvis asks for a yes, the line of Always allow now always shows who receives the content, and the card of a command says if it can use the internet and your local network. The question before Jarvis replaces a note shows the new text.
 
 - Dev Tools lists a missing program under a name that you can read, with the name of the plugin that needs it.
 

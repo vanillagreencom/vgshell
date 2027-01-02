@@ -260,7 +260,7 @@ function verify(view) {
         ["brain=unauthorized status=401", "account", "account"], ["brain=http status=429", "account", "account"],
         ["brain=harness-account-refused provider=claude position=0", "account", "account", "brain", /primary Claude Code account is no longer available/],
         ["brain=harness-account-refused provider=claude position=3", "account", "account", "brain", /Claude Code backup 3 is no longer available/],
-        ["brain=not-found status=404", "brain", "model", "model", /model is unavailable for this request/],
+        ["brain=not-found status=404", "brain", "model", "model", /AI model is not available/],
         ["brain=no-key", "setup", "setup"], ["net=key-origin", "setup", "setup"], ["jarvis-keys: secret-tool=locked", "setup", "setup"],
         ["speech=local-ready-timeout", "localVoice"], ["speech=dictation-busy", "dictationBusy"],
         // Each dictation fault names its own cause: a recording that ended

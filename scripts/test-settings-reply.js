@@ -121,9 +121,9 @@ const CASES = [
     ...["undeclared", "unlisted"].map(reason => [`refused: secret=slack:T0ACME reason=${reason}`, /account is no longer available/]),
     ["refused: secret=slack:T0ACME reason=not-offered", /account has changed/],
     ["refused: secret=slack:T0ACME reason=value", /key on one line/],
-    ["refused: secret write failed start-failed", /could not open the key store/],
+    ["refused: secret write failed start-failed", /could not open your keyring/],
     ["refused: secret write failed exit=1", /could not change the saved account/],
-    ["refused: secret write failed locked", /key store is locked/],
+    ["refused: secret write failed locked", /keyring is locked/],
     ["build failed: service: refused: capability=notifications held-by=acme.other", /Another plugin uses this feature/],
     ["refused: capability=lock held-by=acme.other", /Another plugin uses this feature/],
     ["refused: hyprland.monitors=acme.example held-by=acme.other", /Another plugin already sets up the displays/],
@@ -141,7 +141,7 @@ const CASES = [
     ["hyprland: input:scroll_factor for acme.example:speed skipped: want=whole-number", /saved setting is invalid/],
     ["hyprland: shell.json keys.old names no bind of acme.example", /ignored a saved shortcut/],
     ["hyprland: pad 2 of vgs.scratchpads skipped: class=org.vgs.pad held by pad 1", /same window class/],
-    ["hyprland: pad 2 of vgs.scratchpads skipped: class=\"org vgs\" want=^[A-Za-z0-9_.-]+$", /not an app-id/],
+    ["hyprland: pad 2 of vgs.scratchpads skipped: class=\"org vgs\" want=^[A-Za-z0-9_.-]+$", /cannot use this window class/],
     ["hyprland: pads of acme.pads skipped: already defined by vgs.scratchpads", /Another plugin already has these pads/],
     ["menu: style.bar for acme.example skipped: already listed by acme.other", /Another plugin adds this launcher row/]
 ];

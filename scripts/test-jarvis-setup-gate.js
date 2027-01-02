@@ -422,7 +422,7 @@ function verifyPlacement(gate, manifest) {
 }
 const ABSENT = { tone: "warning", text: "Not set up", action: true };
 const READY = { tone: "ok", text: "Ready", action: false };
-const INPUT_ABSENT = { tone: "warning", text: "Input tools unavailable", action: true };
+const INPUT_ABSENT = { tone: "warning", text: "Jarvis cannot type or click", action: true };
 const INPUT_READY = { tone: "ok", text: "Keys ready; pointer ready", action: true };
 const LOCAL_ABSENT = { tone: "warning", text: "Not set up", action: true };
 const LOCAL_READY = { tone: "ok", text: "Ready: small", action: false };
@@ -1772,11 +1772,11 @@ function verifySatellite(gate, sessionSource) {
         ["a folder Setup has yet to set up", unavailable("not-set-up"), { tone: "ok", text: "This computer", action: true,
             hint: "Nothing is set up here yet, so this is the main computer" }, "main-host"],
         ["an unread package", unavailable("package-unread"), { tone: "warning", text: "Cannot read", action: true,
-            hint: "The Jarvis package in your home folder did not say which computer runs Jarvis. Change reads it again." }, "main-host"],
+            hint: "Jarvis in your home folder did not say which computer is the main one. Change reads it again." }, "main-host"],
         ["an older package", unavailable("package-old"), { tone: "ok", text: "This computer",
             hint: "Jarvis is too old in this folder. [Update it](page:vgs.jarvis/Settings/setupPackage)." }, "none"],
         ["a home missing its session program", unavailable("package"), { tone: "ok", text: "This computer",
-            hint: "The Jarvis package in your home folder has no session program. Repair it on the Home folder step." }, "none"],
+            hint: "A part of Jarvis is missing in this home folder. Repair it on the Home folder step." }, "none"],
         ["reachable", satellite({}), { tone: "ok", text: "jarvis: answers · checked " + clock, action: true }, "main-host"],
         ["not reachable", satellite({ reachable: false, cause: "main-unreachable" }), { tone: "ok", text: "jarvis: does not answer · checked " + clock,
             action: true, hint: "Requests wait here until jarvis answers" }, "main-host"],

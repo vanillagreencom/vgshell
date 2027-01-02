@@ -276,7 +276,7 @@ _updates_engine_fail() { # CAUSE
   # This failure takes priority because another part's remedy may reboot.
   _updates_failed_title=""
   _updates_part "Quickshell engine"
-  _updates_fail "Quickshell engine" "Quickshell engine failed. $1 $_updates_engine_retry" \
+  _updates_fail "Quickshell engine" "Quickshell, the program VGS runs on, needs attention. $1 $_updates_engine_retry" \
     "Quickshell engine needs attention" "$1 $_updates_engine_retry" update-all
 }
 
