@@ -25,6 +25,7 @@ PopupWindow {
     property int modalHolds: 0
     property bool modalSuspended: false
     property real motionProgress: 0
+    property bool readyToMap: false
     readonly property real cardOpacity: card.opacity
     readonly property real cardTranslateY: cardOffset.y
     signal built(var instance)
@@ -47,7 +48,12 @@ PopupWindow {
     // popupwindow.cpp completeWindow), after these bindings first settle.
     readonly property bool sharesGrab: PopupGrab.shares(anchorItem)
     grabFocus: !sharesGrab
-    visible: anchorItem !== null
+    // The first expose can hold the GUI thread through a whole frame. Let
+    // the bar's animation driver give the card its first positive value
+    // before mapping it (VGS-3026 Home trace press2.bOYF414m). Keep the
+    // latch set through the close so reaching zero still dismisses normally.
+    visible: readyToMap && anchorItem !== null
+    onMotionProgressChanged: if (!closing && motionProgress > 0) readyToMap = true
     // The room the output leaves, `size.window.gutter` in from each edge: a
     // plugin wider or taller than that is laid out at the room's size, since
     // the plugin fills its card, and the compositor's slide keeps the
@@ -73,7 +79,9 @@ PopupWindow {
     mask: Region { x: sized.x; y: sized.y; width: Math.ceil(sized.width); height: Math.ceil(sized.height) }
     Component.onCompleted: {
         PopupGrab.enroll(popup);
-        Qt.callLater(() => setMotion(1, false));
+        Qt.callLater(() => {
+            if (!closing && !destroying) setMotion(1, false);
+        });
     }
     Component.onDestruction: {
         // Disable/unload can destroy the host without an animated hide.
@@ -97,7 +105,7 @@ PopupWindow {
     // after the compositor closes the xdg_popup, so that path cannot commit
     // a closing frame.
     onVisibleChanged: {
-        if (!visible && !destroying) {
+        if (!visible && readyToMap && !destroying) {
             // A separate modal layer ends the popup's grab. Keep the
             // plugin alive until the modal releases its hold; the same
             // PopupWindow can then map again and take its grab back.
@@ -175,6 +183,7 @@ PopupWindow {
     function requestDismiss() {
         if (closing) return;
         closing = true;
+        firstFramePending = false;
         setMotion(0, true);
     }
 
@@ -191,7 +200,9 @@ PopupWindow {
     function reopenFromHost() {
         slot.resetCloseState();
         closing = false;
-        visible = true;
+        if (readyToMap) visible = true;
+        firstFramePending = true;
+        if (sized.shownWindow) sized.shown.arm();
         // Another panel can have taken the grab during the close motion.
         PopupGrab.join(popup);
         setMotion(1, false);
@@ -233,6 +244,44 @@ PopupWindow {
     Connections {
         target: sized
         function onSurfaceChanged() { popup.keptHeight = Math.max(popup.keptHeight, sized.surface); }
+    }
+
+    // The bar row reads the first swap via SurfaceHeight's existing latch.
+    // Pair the card's polished values to that sync in the same order as
+    // FrameLatch. Reading opacity at swap delivery can see a later step.
+    property bool firstFramePending: true
+    property var firstPolishes: []
+    property var firstSynced: null
+    Connections {
+        target: popup.firstFramePending && sized.shown.armed ? sized.window : null
+        function onAfterAnimating() {
+            const content = slot.instance;
+            popup.firstPolishes.push({
+                opacity: card.opacity,
+                width: content && content.visible ? content.width : 0,
+                height: content && content.visible ? content.height : 0
+            });
+        }
+        function onAfterSynchronizing() {
+            popup.firstSynced = popup.firstPolishes.length ? popup.firstPolishes.shift() : null;
+        }
+    }
+    Connections {
+        target: popup.firstFramePending ? sized.shown : null
+        // FrameLatch disarms before it emits fired. Keep the last sync
+        // through that transition and clear only for a new arm.
+        function onArmedChanged() {
+            if (!sized.shown.armed) return;
+            popup.firstPolishes = [];
+            popup.firstSynced = null;
+        }
+        function onFired() {
+            const drawn = popup.firstSynced;
+            popup.firstFramePending = false;
+            if (drawn === null) return;
+            console.info("summon popup: first frame plugin=" + popup.pluginId + " opacity=" + drawn.opacity
+                + " width=" + drawn.width + " height=" + drawn.height);
+        }
     }
 
     // The anchor follows every move of the item or an ancestor. The

@@ -186,10 +186,45 @@ calendar_click_box() {
   read -r x y < <(python3 -c 'import json,sys; x,y,w,h=json.loads(sys.argv[1]); print(int(x + w / 2), int(y + h / 2))' "$1") || return
   click "$x" "$y" && echo ok
 }
+
+# bar-controls and clock click the real widget. The first swapped frame
+# must already have a built, sized card with positive opacity. A later
+# animation step cannot repair a blank first frame. The VGS-3026 Home
+# trace (press2.bOYF414m, Clock closed at 60 ms) read opacity 0 on its
+# first polish. The motion control at 120 ms read 0.448632. These are
+# frame values, not a time budget or a compositor presentation reading.
+bar_clock_first_frame() { # LOG_OFFSET
+  local line attempt
+  smoke_poll_tries 200 1
+  for ((attempt = 0; attempt < smoke_poll_n; attempt++)); do
+    line="$(tail -c "+$(( $1 + 1 ))" -- "$instance_log" | awk '
+      !found && /summon popup: first frame plugin=vgs[.]clock / {
+        found = 1
+        for (i = 1; i <= NF; ++i) {
+          split($i, pair, "=")
+          values[pair[1]] = pair[2] + 0
+        }
+        print (values["opacity"] > 0 && values["width"] > 0 && values["height"] > 0 ? "ok" : $0)
+      }')" || return 1
+    if [[ -n $line ]]; then
+      echo "$line"
+      return
+    fi
+    sleep 0.2
+  done
+  echo "missing first frame"
+}
 bar_clock_click() {
-  local box
+  local box count offset
   box="$(ipc smoke descendantGeometry "$(bar_key)" vgs.clock | py_reply 'import json,sys; print(json.dumps(next(r["box"] for r in json.load(sys.stdin) if r["type"] == "BarItem")))')" || return
-  calendar_click_box "$box"
+  count="$(ipc smoke pluginInstances panel vgs.clock)" || return
+  if [[ $count != 0 ]]; then
+    calendar_click_box "$box"
+    return
+  fi
+  offset="$(stat -c %s -- "$instance_log")" || return
+  calendar_click_box "$box" >/dev/null || return
+  bar_clock_first_frame "$offset"
 }
 calendar_summon() { ipc shell summon panel vgs.clock '{}'; }
 calendar_day() { calendar_click_box "$(ipc smoke itemGeometry panel vgs.clock Button "$1")"; }
