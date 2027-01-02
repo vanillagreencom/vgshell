@@ -38,7 +38,11 @@ const Timestamp = load(path.join(__dirname, "..", "shell", "Commons", "Timestamp
 const PageReference = load(path.join(__dirname, "..", "shell", "Commons", "PageReference.js"));
 // Node has no Qt; the table reads a 24-hour locale.
 Timestamp.Qt = { locale: () => ({ timeFormat: () => "HH:mm" }) };
-const modules = { "qs.Commons 1.0": { TextList: load(path.join(__dirname, "..", "shell", "Commons", "TextList.js")) } };
+const modules = { "qs.Commons 1.0": {
+    TextList: load(path.join(__dirname, "..", "shell", "Commons", "TextList.js")),
+    SettingValues: load(path.join(__dirname, "..", "shell", "Commons", "SettingValues.js")),
+    Reply: load(path.join(__dirname, "..", "shell", "Commons", "Reply.js"))
+} };
 const same = (got, want, message) => assert.deepEqual(JSON.parse(JSON.stringify(got)), JSON.parse(JSON.stringify(want)), message || "");
 
 const NOW = Date.parse("2026-10-10T12:00:00Z");
@@ -129,7 +133,7 @@ const BADGE = { ok: "success", info: "info", warning: "warning", danger: "danger
 // The sentences that send the user to the sign-in step's row, read
 // from the logic: their words are not this suite's to pin.
 const SIGN_IN_LINK = "](page:vgs.google-drive/Settings/connection)";
-const INVALID = "The folder pair list is not valid, so VGS copies nothing.";
+const INVALID = { error: { kind: "pairs-invalid", detail: "pair=docs rule=repository-inside" } };
 const signedOut = { kind: "credential-absent", account: "token" };
 // The pair list the runner could not read: it reads no pair and refuses
 // every pair change (bin/google-drive readPairs).
@@ -166,15 +170,15 @@ const STATES = [
     ["pair list not readable", invalid(), "Sync failed", "danger", "cloud-alert", NO_FOOT, INVALID, false],
     ["signed out", well({ state: "authorization-required", pairs: [Object.assign({}, DOCS, { state: "authorization-required", lastError: signedOut })], lastError: Object.assign({ pair: "docs" }, signedOut) }), "Sign-in needed", "danger", "cloud-alert", NO_FOOT, { error: signedOut }],
     ["syncing while another pair needs a sign-in", record({ state: "running", pairs: [Object.assign({}, DOCS, { state: "running" }), INBOX], conflicts: [] }), "Sign-in needed", "danger", "cloud-alert", HELD, LINKED],
-    ["syncing while another pair failed", well({ state: "running", pairs: [Object.assign({}, DOCS, { state: "running" }), Object.assign({}, INBOX, { state: "error", lastError: { kind: "source-missing" } })], lastError: { kind: "source-missing", pair: "inbox" }, conflicts: CONFLICTS.slice(0, 1) }), "Sync failed", "danger", "cloud-alert", HELD, "A Google Drive folder of a folder pair does not exist."],
+    ["syncing while another pair failed", well({ state: "running", pairs: [Object.assign({}, DOCS, { state: "running" }), Object.assign({}, INBOX, { state: "error", lastError: { kind: "source-missing" } })], lastError: { kind: "source-missing", pair: "inbox" }, conflicts: CONFLICTS.slice(0, 1) }), "Sync failed", "danger", "cloud-alert", HELD, { error: { kind: "source-missing" } }],
     ["empty review", well(), "Up to date", "ok", "cloud-check", SYNC, undefined],
     ["data old", well({ staleAfter: iso(NOW) }), "Out of date", "warning", "cloud-alert", SYNC, undefined],
     ["never synced", well({ lastSuccess: null, staleAfter: null }), "Not synced yet", "info", "cloud", SYNC, undefined],
     ["syncing", well({ state: "running", pairs: [Object.assign({}, DOCS, { state: "running" })] }), "Syncing", "info", "cloud-sync", HELD, undefined],
     ["paused", well({ state: "paused", paused: true, pairs: [PAUSED_DOCS] }), "Paused", "info", "cloud-off", HELD, undefined],
     ["every pair paused on its own", well({ state: "paused", pairs: [PAUSED_DOCS] }), "Paused", "info", "cloud-off", NO_FOOT, undefined],
-    ["error", well({ state: "error", lastError: { kind: "source-missing", pair: "docs" } }), "Sync failed", "danger", "cloud-alert", SYNC, "A Google Drive folder of a folder pair does not exist."],
-    ["offline", well({ state: "offline", lastError: { kind: "offline", pair: "docs" } }), "Offline", "warning", "cloud-off", SYNC, "Google Drive cannot be reached. VGS tries again at the next sync."],
+    ["error", well({ state: "error", lastError: { kind: "source-missing", pair: "docs" } }), "Sync failed", "danger", "cloud-alert", SYNC, { error: { kind: "source-missing" } }],
+    ["offline", well({ state: "offline", lastError: { kind: "offline", pair: "docs" } }), "Offline", "warning", "cloud-off", SYNC, { error: { kind: "offline" } }],
     ["keyring locked", well({ state: "authorization-required", pairs: [Object.assign({}, DOCS, { state: "authorization-required", lastError: { kind: "credential-locked", account: "client-id" } })], lastError: { kind: "credential-locked", account: "client-id", pair: "docs" } }), "Sign-in needed", "danger", "cloud-alert", SYNC, "Your keyring is locked. Unlock it to sync."],
     ["sign-in needed", record({ conflicts: [] }), "Sign-in needed", "danger", "cloud-alert", SYNC, LINKED],
     ["a file that needs you and a note", well({ conflicts: CONFLICTS.slice(0, 2) }), "1 file needs you", "warning", "cloud-alert", SYNC, NEEDS_SEEN],
@@ -360,7 +364,7 @@ function verifyTwoWay(L) {
             assert.equal(shown[0].detail, COPY_HISTORY_TEXT[kind], "copy history says nothing left the other side: " + kind);
         }
     for (const [kind, operation, mayHaveChanged] of [
-        ["rclone-failed", "two-way", true], ["deletion-limit", "two-way", false],
+        ["rclone-failed", "two-way", true],
         ["bisync-recovery-required", "two-way", true], ["comparison-changed", "initialize", false], ["credential-absent", "initialize", false],
         ["rclone-failed", "exports", true]
     ]) {
@@ -370,6 +374,144 @@ function verifyTwoWay(L) {
         assert.equal(values.lastSync, NOW - HOUR, "failure never advances success");
         assert.equal(L.problemCallout(values.cloud, NOW).tone, "danger");
         assert.ok(values.sync.hint.length <= Core.STATUS_HINT_MAX, "typed failure still fits the status contract");
+    }
+    // bin/google-drive tracks changes per pair. A saved stop from before
+    // VGS-3021 can also report false after an earlier pass uploaded a file.
+    const uploaded = Object.assign({}, ready, { lastSuccess: iso(NOW), changes: { added: 1, updated: 0 } });
+    const identity = Object.assign({}, ready, { id: "identity", label: "Identity", remote: "Identity", local: "/home/me/identity" });
+    const stoppedPass = "This pass changed no files. Earlier work may have changed files.";
+    for (const [label, earlierPairs, pair, mayHaveChanged, consequence] of [
+        ["Docs uploaded before Identity stopped", [uploaded], identity, false, stoppedPass],
+        ["saved stop after an earlier upload", [], ready, false, stoppedPass],
+        ["stop after earlier work", [], ready, true, "Some files may already have changed."]
+    ]) {
+        const lastError = { kind: "deletion-limit", at: iso(NOW), exit: 1, mayHaveChanged };
+        const stopped = Object.assign({}, pair, { state: "error", lastError });
+        const judged = L.parseStatus(JSON.stringify(tw({ state: "error", pairs: [...earlierPairs, stopped],
+            lastError: Object.assign({ pair: stopped.id }, lastError),
+            attention: { reasons: ["error"], key: "0123456789abcdef", notified: false } })));
+        assert.equal(judged.ok, true, label);
+        const rec = judged.record;
+        const values = L.statusValues(rec, signedIn, "", "", NOW, HOME);
+        const panel = L.problemCallout(values.cloud, NOW);
+        const notice = L.notification(rec);
+        same(values.cloud.lastError, { kind: "deletion-limit", mayHaveChanged }, "the panel receives the runner's change flag");
+        assert.equal(values.lastSync, NOW - HOUR, "a deletion stop never advances success");
+        same([panel.tone, panel.action], ["danger", { label: "Review the folder pairs", tab: "Settings" }]);
+        const expected = "Sync stopped at the fixed 50% deletion limit for one folder. " + consequence
+            + " Check both folders. Undo unintended deletions or renames before retrying.";
+        for (const [view, message] of [["panel", panel.text], ["Details", values.sync.hint], ["notice", notice.message]]) {
+            assert.doesNotMatch(message, /allowance/i, view);
+            assert.doesNotMatch(message, /This sync changed none/i, label + ": " + view);
+            assert.equal(message, expected, label + ": " + view + " reports the deletion stop and its effect");
+            assert.ok(message.length < Core.STATUS_HINT_MAX, view + " fits the Details hint");
+        }
+    }
+    // bin/google-drive deletionSummary samples the 3,000-file fixture
+    // in test-google-drive-runner.js. Only the terminal shows every name.
+    const limit = { kind: "deletion-limit", at: iso(NOW), exit: 1, operation: "two-way", mayHaveChanged: false };
+    const blocked = { ...ready, state: "error", lastError: limit };
+    const rec = tw({ state: "error", pairs: [blocked], lastError: { pair: blocked.id, ...limit } });
+    const stop = L.deletionStop(rec);
+    assert.ok(stop, "the current deletion stop is available");
+    assert.equal(stop.id, "docs", "the stopped pair can request its preview");
+    const digest = "a".repeat(64);
+    const drive = { side: "drive", count: 3000, folderCount: 6,
+        folders: [0, 1, 2, 3].map(i => ({ path: "folder-" + i, count: 500 })),
+        files: [0, 1, 2, 3].map(i => "folder-0/000" + i + "-" + "é".repeat(81) + "…") };
+    const local = { side: "local", count: 2, folderCount: 1, folders: [{ path: ".", count: 2 }],
+        files: ["<b>report.txt", "[plan](page:sample).txt"] };
+    const sides = [drive, local];
+    const plan = { pair: "docs", digest, sides };
+    const line = value => JSON.stringify(value) + "\n";
+    const answer = L.deletionAnswer(stop.id, true, line(plan), "");
+    const values = L.statusValues(rec, signedIn, "", "", NOW, HOME);
+    L.publishDeletion(values, answer);
+    assert.ok(values.cloud.deletion.sides, "the large summary is available");
+    same(values.cloud.deletion.sides, sides, "the bounded samples and all counts survive publication");
+    assert.match(L.deletionLines(drive), /2996 more files/);
+    assert.match(L.deletionLines(drive), /2 more folders/);
+    assert.match(L.deletionLines(drive), /folder-3 \(500\)/);
+    assert.match(L.deletionLines(local), /\[plan\]\(page:sample\)/);
+    assert.doesNotMatch(L.deletionLines(local), /more/);
+    same(values.cloud.deletion.action, { label: "Allow once", tui: "allow-once", args: ["docs", digest] });
+    const published = Core.statusWrite(JSON.parse(fs.readFileSync(MANIFEST, "utf8")), {}, "cloud", values.cloud);
+    assert.equal(published.ok, true, "the status provider accepts the entire review");
+    same(published.values.cloud.deletion, values.cloud.deletion, "publication keeps the complete action");
+    assert.equal(JSON.parse(fs.readFileSync(MANIFEST, "utf8")).tui["allow-once"].script, "tui/allow-once.sh");
+    assert.equal(L.problemCallout(values.cloud, NOW).action.label, "Review the folder pairs");
+    for (const [label, changes] of [
+        ["paused", { paused: true }], ["copy", { twoWaySync: false }], ["running", { state: "running" }],
+        ["missing pair", { pairs: [] }], ["paused pair", { pairs: [{ ...blocked, state: "paused" }] }],
+        ["setup", { pairs: [{ ...blocked, operation: "initialize" }] }],
+        ["different failure", { pairs: [{ ...blocked, lastError: { kind: "offline" } }] }]
+    ]) assert.equal(L.deletionStop({ ...rec, ...changes }), null, label);
+    for (const change of [{ label: "Other" }, { remote: "Other" }, { local: "/home/me/other" },
+        { lastError: { ...limit, at: iso(NOW + 1) } }])
+        assert.notEqual(L.deletionStop({ ...rec, pairs: [{ ...blocked, ...change }] }).key, stop.key, "a changed stop invalidates the old request");
+    for (const [label, output] of [
+        ["truncated", line(plan).slice(0, -1)], ["malformed", "{"], ["another pair", line({ ...plan, pair: "other" })],
+        ["bad digest", line({ ...plan, digest: "bad" })], ["empty", line({ ...plan, sides: [] })],
+        ["extra field", line({ ...plan, count: 2 })], ["wrong side", line({ ...plan, sides: [{ ...drive, side: "both" }] })],
+        ["duplicate", line({ ...plan, sides: [drive, drive] })], ["unordered", line({ ...plan, sides: sides.slice().reverse() })],
+        ["missing sample", line({ ...plan, sides: [{ ...drive, files: drive.files.slice(1) }] })],
+        ["folder count", line({ ...plan, sides: [{ ...local, folders: [{ path: ".", count: 1 }] }] })],
+        ["unsafe path", line({ ...plan, sides: [{ ...local, files: ["../x", "y"] }] })],
+        ["control", line({ ...plan, sides: [{ ...local, files: ["a\u202eb", "y"] }] })],
+        ["long name", line({ ...plan, sides: [{ ...local, files: ["文".repeat(97), "y"] }] })]
+    ]) {
+        const refused = L.deletionAnswer(stop.id, true, output, "");
+        assert.equal(refused.action, undefined, label);
+        assert.ok(refused.problem.length > 0, label);
+    }
+    const refusals = new Set();
+    for (const reason of ["not-stopped", "paused", "binding", "credentials", "changed", "incomplete", "ambiguous", "all-files", "preview-failed", "busy"]) {
+        const exit = reason === "busy" ? 75 : 1;
+        const failure = L.deletionAnswer(stop.id, false, line(plan), "deletion-preview exit=" + exit + " google-drive: refused: allow=" + reason);
+        assert.equal(failure.action, undefined, reason);
+        assert.ok(failure.problem.length > 0 && !failure.problem.includes("allow="), reason);
+        assert.ok(!refusals.has(failure.problem), reason + " has its own explanation");
+        refusals.add(failure.problem);
+    }
+    const newer = { ...blocked, id: "inbox", lastError: { ...limit, at: iso(NOW + 1) } };
+    const latestStop = L.deletionStop({ ...rec, pairs: [blocked, newer] });
+    assert.ok(latestStop, "the newest failure also has a preview");
+    assert.equal(latestStop.id, "inbox", "the newest failure owns the preview");
+    assert.equal(L.deletionStop({ ...rec, pairs: [blocked, { ...newer, lastError: { ...newer.lastError, kind: "interrupted" } }] }), null,
+        "an older stop cannot borrow a different failure's callout");
+    assert.equal(L.deletionStop(null), null, "no record offers no action");
+    const heavyStatus = L.statusValues(rec, signedIn, "", "", NOW, HOME);
+    const room = Core.STATUS_MAX_BYTES - Buffer.byteLength(JSON.stringify(heavyStatus)) - 400;
+    heavyStatus.cloud.problem = "文".repeat(Math.floor(room / 3));
+    L.publishDeletion(heavyStatus, answer);
+    assert.ok(Buffer.byteLength(JSON.stringify(heavyStatus)) <= Core.STATUS_MAX_BYTES, "the compact review fits");
+    same(heavyStatus.cloud.deletion.action, answer.action, "the compact review keeps the attended action");
+    same(heavyStatus.cloud.deletion.sides.map(s => [s.side, s.count, s.folderCount]), [["drive", 3000, 6], ["local", 2, 1]]);
+    assert.match(L.deletionLines(heavyStatus.cloud.deletion.sides[0]), /3000 more files/);
+    same(answer.sides, sides, "compaction does not change the cached answer");
+    // Errors from readCredential and renderStatus must carry their cause
+    // and next step even in Details, where an oversized hint loses both.
+    for (const [kind, cause, step] of [
+        ["secret-tool-failed", /keyring.*error/i, /check/i],
+        ["secret-tool-timeout", /time/i, /try again/i],
+        ["interrupted", /unknown/i, /check both folders/i],
+        ["rclone-failed", /unknown/i, /check both folders/i],
+        ["identity-unknown", /identify/i, /check/i],
+        ["local-root-missing", /folder on this computer/i, /restore/i],
+        ["listing-ambiguous", /same name/i, /rename/i],
+        ["listing-unreadable", /list/i, /check/i],
+        ["baseline-evidence-unreadable", /records/i, /compare/i]
+    ]) {
+        const lastError = { kind, operation: "two-way", mayHaveChanged: kind === "interrupted" || kind === "rclone-failed" };
+        const rec = tw({ state: "error", pairs: [Object.assign({}, ready, { state: "error", lastError })], lastError,
+            attention: { reasons: ["error"], key: "0123456789abcdef", notified: false } });
+        const values = L.statusValues(rec, signedIn, "", "", NOW, HOME);
+        for (const message of [L.problemCallout(values.cloud, NOW).text, values.sync.hint, L.notification(rec).message]) {
+            assert.match(message, cause, kind);
+            assert.match(message, step, kind);
+            if (lastError.mayHaveChanged) assert.match(message, /may have changed/i, kind);
+            assert.doesNotMatch(message, /secret-tool|rclone-failed|identity-unknown|at the next sync/i, kind);
+        }
     }
     for (const kind of ["copy-back-failed", "folder-refused", "removal-unverified"])
         assert.ok(L.errorText({ kind, detail: "Shared/$& plan.pdf" }).includes("\u201cShared/$& plan.pdf\u201d"), kind + " quotes its file");
@@ -427,7 +569,7 @@ function verifyTwoWay(L) {
         const detail = "Shared/" + name;
         for (const [kind, message] of [
             ["taken-out", "Not in your trash: " + what + " stays in its owner's Google Drive."],
-            ["refused", (what === "a file" ? "A file" : what) + " is back on this computer."],
+            ["refused", (what === "a file" ? "A file" : what) + " is back on this computer. If you still want it removed, ask the owner for help."],
             ["view-only", "Google's version of " + what + " is here now. VGS keeps yours for 30 days."]
         ]) {
             const shown = noteRow(noted(kind, [detail]));
@@ -435,9 +577,9 @@ function verifyTwoWay(L) {
             assert.equal(shown.row.name, name, kind);
         }
         for (const [kind, message] of [
-            ["copy-back-failed", "VGS could not copy " + what + " from Google Drive to this computer."],
-            ["removal-unverified", "VGS could not tell where " + what + " is on Google Drive."],
-            ["folder-refused", "Google does not let you add " + what + " to its folder on Google Drive, so the sync stopped."]
+            ["copy-back-failed", "VGS could not copy " + what + " from Google Drive. The cause is unknown. Check that it opens there before retrying."],
+            ["removal-unverified", "VGS could not confirm whether Google removed " + what + ". Check the folder on Google Drive before trying again."],
+            ["folder-refused", "Google refused to add " + what + " to its folder. Move it to a folder you can change before retrying."]
         ]) {
             const lastError = { kind, detail, operation: "two-way" };
             const broken = tw({ state: "error", pairs: [Object.assign({}, ready, { state: "error", lastError })],
@@ -445,7 +587,7 @@ function verifyTwoWay(L) {
             assert.equal(L.notification(broken).message, message, kind);
             const panel = L.problemCallout(L.cloudValue(broken, ""), NOW);
             assert.ok(panel.text.includes("\u201c" + detail + "\u201d"), kind);
-            if (kind !== "removal-unverified") assert.ok(panel.text.length > message.length, kind);
+            assert.ok(panel.text.length > message.length, kind);
         }
     }
     const signIn = tw({ attention: { reasons: ["authorization-required"], key: NOTE.key, notified: false } });
@@ -470,10 +612,9 @@ function verifyTwoWay(L) {
     const unknown = noteRow(noted("waiting", checking, { unverified: checking[0] }));
     assert.ok(unknown.row.detail.includes(L.errorText({ kind: "removal-unverified", detail: checking[0] })));
     same([unknown.notice, unknown.headline], [null, "ok"], "a rate limit during verification leaves a named waiting row");
-    for (const kind of ["taken-out", "refused"]) {
-        const by = owners => noteRow(noted(kind, ["a.pdf", "b.pdf"], { owners })).row.detail;
-        assert.ok(by([OWNER]).includes(OWNER) && !by([OWNER, "x@example.com"]).includes(OWNER), kind + ": one owner is named, several are not");
-    }
+    const by = owners => noteRow(noted("taken-out", ["a.pdf", "b.pdf"], { owners })).row.detail;
+    assert.ok(by([OWNER]).includes(OWNER) && !by([OWNER, "x@example.com"]).includes(OWNER), "one owner is named, several are not");
+    assert.ok(!noteRow(noted("refused", ["a.pdf"], { owners: [OWNER] })).row.detail.includes(OWNER), "a removal refusal omits the account");
     assert.ok(!noteRow(noted("refused", ["a.pdf"], { owners: [] })).row.detail.includes("undefined"));
     const stands = { localPath: "/home/me/gdrive/a.pdf" };
     assert.equal(noteRow(noted("refused", ["a.pdf"], stands)).row.file, stands.localPath, "a file that is back opens");
@@ -751,7 +892,7 @@ function verify(L) {
 
     // pairList: done while the runner reads the list, else its repair.
     same(step(values.pairList), ["ok", null, false]);
-    const genericPairListProblem = L.errorText({ kind: "pairs-invalid" });
+    const genericPairListProblem = L.ERROR_TEXT["pairs-invalid"];
     const pairProblems = [
         ["a pair rule", "pair=docs rule=repository-inside", "docs"],
         ["not JSON", "pairs-file=not-json", "file is damaged"],
@@ -762,7 +903,13 @@ function verify(L) {
     ];
     const seenPairProblemText = new Set();
     for (const [label, detail, word] of pairProblems) {
-        const value = L.statusValues(invalid(detail), null, "", "", NOW, HOME).pairList;
+        const rec = invalid(detail);
+        const values = L.statusValues(rec, null, "", "", NOW, HOME);
+        const value = values.pairList;
+        for (const message of [values.sync.hint, L.notification(rec).message, L.problemCallout(values.cloud, NOW).text]) {
+            assert.ok(message.includes(word), label + ": the cause reaches each view");
+            assert.match(message, /start .*list again/i, label + ": the repair reaches each view");
+        }
         same(step(value), ["danger", true, false], label + ": the repair is offered");
         assert.ok(value.hint.length <= L.HINT_MAX, label + ": hint ceiling");
         assert.ok(value.hint.includes(word), label + ": sentence category");
@@ -947,6 +1094,35 @@ function verify(L) {
     for (const [label, rec, want] of CALLOUT_ROWS) same(callout(rec), want, "callout: " + label);
     const textOf = rec => L.problemCallout(L.cloudValue(rec, ""), NOW).text;
     assert.notEqual(textOf(SIGNED_OUT), textOf(REFUSED), "a sign-in never made reads apart from one Google refused");
+
+    // renderStatus ranks states separately from the newest error. Pausing
+    // Identity keeps its deletion stop, but the displayed cause is Docs.
+    const stopped = Object.assign({}, INBOX, { state: "paused", id: "identity", label: "Identity",
+        lastError: { kind: "deletion-limit", at: iso(NOW), operation: "two-way", mayHaveChanged: false } });
+    const latest = Object.assign({ pair: stopped.id }, stopped.lastError);
+    const offline = { kind: "offline", at: iso(NOW - 1000), operation: "two-way", mayHaveChanged: true };
+    const older = Object.assign({}, offline, { at: iso(NOW - 2000), mayHaveChanged: false });
+    const failure = { kind: "interrupted", at: iso(NOW - 1000), operation: "two-way", mayHaveChanged: true };
+    for (const [label, state, pairs, expected] of [
+        ["offline beside a paused deletion stop", "offline", [Object.assign({}, DOCS, { state: "offline", lastError: offline }), stopped], offline],
+        ["newest of two offline pairs", "offline", [Object.assign({}, DOCS, { state: "offline", lastError: older }),
+            Object.assign({}, INBOX, { state: "offline", lastError: offline }), stopped], offline],
+        ["failed beside a paused deletion stop", "error", [Object.assign({}, DOCS, { state: "error", lastError: failure }), stopped], failure],
+        ["sign-in beside a paused deletion stop", "authorization-required", [INBOX, stopped], INBOX.lastError],
+        ["failed while another pair runs", "running", [Object.assign({}, DOCS, { state: "error", lastError: failure }),
+            Object.assign({}, stopped, { state: "running" })], failure]
+    ]) {
+        const rec = well({ state, pairs, lastError: latest });
+        const values = L.statusValues(rec, null, "", "", NOW, HOME);
+        const panel = L.problemCallout(values.cloud, NOW);
+        assert.equal(values.sync.hint, L.errorText(expected), label + ": Details");
+        if (state === "authorization-required") assert.equal(panel.action.tui, "connect", label);
+        else assert.equal(panel.text, L.errorText(expected), label + ": panel");
+        if (state === "error") {
+            const notice = L.notification(Object.assign({}, rec, { attention: { reasons: ["error"], key: "0123456789abcdef", notified: false } }));
+            assert.equal(notice.message, L.errorText(expected), label + ": notice");
+        }
+    }
 
     // A review row's open ends as the core file route answers: opened, a
     // file that is gone, or anything else.
@@ -1165,10 +1341,53 @@ function verify(L) {
         assert.ok(L.errorText(error).includes(SIGN_IN_LINK), JSON.stringify(error) + ": links the sign-in step");
     assert.notEqual(L.errorText(signedOut), L.errorText({ kind: "credential-absent", account: "client-id" }), "a missing sign-in is no missing key");
 
-    // A failed request reads as a sentence.
-    assert.notEqual(L.problemText("start", "start exit=1 google-drive: refused: units=absent"), L.problemText("start", "start exit=1 google-drive: refused: busy"), "absent units name their own fix");
-    assert.equal(L.problemText("pause", "pause exit=1 google-drive: refused: state-lock=timeout"), "VGS could not pause the Google Drive sync.");
+    // RunnerClient sends the operation and first refusal. The service must
+    // explain the next step without publishing the log line, key or path.
+    for (const [operation, line, cause, step] of [
+        ["start", "start exit=1 google-drive: refused: units=absent", /hourly sync/i, /Set up again/],
+        ["start", "start exit=1 google-drive: refused: systemctl=failed args=start,--no-block,vgs-google-drive.service exit=1", /start/i, /Set up again/],
+        ["pause", "pause exit=1 google-drive: refused: state-lock=timeout", /wait/i, /Pause/],
+        ["resume", "resume exit=1 google-drive: refused: control=not-json", /damaged/i, /check/i],
+        ["dismiss", "dismiss exit=1 google-drive: refused: dismiss=unknown key=0123456789abcdef", /no longer/i, /reopen/i],
+        ["dismiss", "dismiss exit=1 google-drive: refused: dismiss=needs-you key=0123456789abcdef", /needs/i, /review/i],
+        ["dismiss-all", "dismiss-all exit=1", /may already/i, /check/i],
+        ["service-mode", "service-mode exit=1 google-drive: refused: control=unreadable-EACCES", /read/i, /check/i],
+        ["mode-migration", "refused: user-config=changed path=/home/me/config", /changed/i, /wait/i],
+        ["mode-migration", "refused: user-config=unwritable path=/home/me/config", /save/i, /try again/i],
+        ["mode-migration", "refused: user-config=unreadable path=/home/me/config", /read/i, /try again/i],
+        ["mode-migration", "refused: user-config=unavailable path=/home/me/config", /unavailable/i, /check/i],
+        ["initialize", "refused: tui=initialize reason=busy-other", /another/i, /close/i],
+        ["probe", "probe start=failed", /start/i, /reopen/i],
+        ["status", "status record refused: status=not-json", /damaged/i, /reopen/i],
+        ["status", "status record unreadable: Permission denied", /read/i, /check/i]
+    ]) {
+        const message = L.problemText(operation, line);
+        assert.match(message, cause, line);
+        assert.match(message, step, line);
+        assert.doesNotMatch(message, /refused:|exit=|[a-f0-9]{16}|\/home\/me|EACCES|status=|user-config=/, line);
+        assert.ok(message.length <= Core.STATUS_HINT_MAX, line);
+    }
     assert.equal(L.problemText("", ""), "");
+    for (const [operation, reply, cause, step] of [
+        ["sync", "unknown: sync", /service/i, /reopen/i],
+        ["dismiss", "error: private detail", /may already/i, /check/i],
+        ["dismiss-all", "unknown: dismiss-all", /service/i, /reopen/i],
+        ["settings", "refused: manager=none", /disabled/i, /enable/i],
+        ["settings", "refused: page-open=unsaved", /could not be saved/i, /check your edits/i],
+        ["settings", "refused: page-open=cancelled", /cancelled/i, /finish editing, then try again/i],
+        ["settings", "unknown: vgs.google-drive", /no longer available/i, /check that Google Drive is enabled and try again/i],
+        ["window", "unknown: vgs.google-drive", /cause is unknown/i, /try the action again/i],
+        ["window", "refused: tui=initialize reason=busy-other", /another/i, /close/i],
+        ["file", "refused: tui=core/edit reason=busy-other", /another/i, /close/i],
+        ["file", "refused: file=\"/home/me/a.txt\" reason=unreadable", /read/i, /check/i],
+        ["folder", "refused: file=\"/home/me/old\" reason=not-a-folder", /folder/i, /check/i],
+        ["folder", "refused: file=\"/home/me/old\" reason=unreadable", /read/i, /check/i]
+    ]) {
+        const message = L.panelProblem(operation, reply);
+        assert.match(message, cause, reply);
+        assert.match(message, step, reply);
+        assert.doesNotMatch(message, /private detail|\/home\/me|refused:|reason=/, reply);
+    }
 
     // A held answer reads by its reason, in the line RunnerClient hands the
     // service: the operation, the exit and the runner's refusal
@@ -1199,6 +1418,17 @@ function verify(L) {
 verify(load(file, modules));
 
 const controls = [
+    ["a deletion review belongs to its pair", "plan.pair !== id", "false"],
+    ["a deletion review requires its final newline", 'JSON.stringify(plan) + "\\n" !== output', "false"],
+    ["a deletion review cannot exceed the status limit", "if (answer.sides && Commons.SettingValues.utf8Bytes(JSON.stringify(values)) > 65536)", "if (false)"],
+    ["a deletion review cannot run while paused", 'record.paused || !record.twoWaySync || record.copyModeMigration', '!record.twoWaySync || record.copyModeMigration'],
+    ["a deletion preview requires every sample", "side.files.length !== Math.min(4, side.count)", "false"],
+    ["an empty summary never offers approval", "|| plan.sides.length === 0", ""],
+    ["a preview uses the runner's losing side", 'side.side !== "local" && side.side !== "drive"', 'false'],
+    ["a preview preserves its folder totals", 'if (remaining < omitted || (omitted === 0 && remaining !== 0))', 'if (false)'],
+    ["a preview counts omitted files", 'if (files > 0) lines.push(files +', 'if (false) lines.push(files +'],
+    ["a preview bounds the displayed names", 'Array.from(name).length <= 96', 'true'],
+    ["a deletion stop warns about earlier work even with a false flag", ' Earlier work may have changed files.', ''],
     ["a warning count takes the normal fill", 'return tone === "warning" || tone === "danger" ? tone : "normal";', 'return tone === "danger" ? tone : "normal";'],
     ["a danger count takes the normal fill", 'return tone === "warning" || tone === "danger" ? tone : "normal";', 'return tone === "warning" ? tone : "normal";'],
     ["the first pair waits for a sign-in", 'if (presence !== null && presence.token.presence !== "present")\n        return', 'if (false)\n        return'],
@@ -1218,7 +1448,7 @@ const controls = [
     ["only a token's row carries a user", '(c.account !== "token" || !isAddress(c.user))', "!isAddress(c.user)"],
     ["idle data reads by its age", "return now < staleAfter ? CURRENT : OUT_OF_DATE;", "return CURRENT;"],
     ["a pair whose units are absent reads not set up", "return cloud.pairs.length > 0 ? withCause(", "return false ? withCause("],
-    ["a connection needed or a failure wins over files to review", "if (danger.length > 0) return", "if (false) return"],
+    ["a connection needed or a failure wins over files to review", "if (danger !== undefined) return", "if (false) return"],
     ["another pair's failure wins over a running sync", "return cloud.state === state || cloud.pairs.some(function (p) { return p.state === state; });", "return cloud.state === state;"],
     ["a missing token reads as a connection", "if (error.kind === \"credential-absent\" && error.account === \"token\")", "if (false)"],
     ["the published error keeps its account", '["account", "detail", "operation", "mayHaveChanged", "reason"]', '["detail", "operation", "mayHaveChanged", "reason"]'],
@@ -1236,15 +1466,22 @@ const controls = [
     ["a refused sign-in offers Sign in again", "    return CALLOUTS[\"sign-in-refused\"];\n}", "    return null;\n}"],
     ["a missing token is no missing key", "CALLOUTS[error.account === \"token\" ? \"signed-out\" : \"keys-missing\"]", "CALLOUTS[\"keys-missing\"]"],
     ["a locked keyring offers no sign-in", "if (error !== null && error.kind === \"credential-locked\") return CALLOUTS[\"keyring-locked\"];", ""],
-    ["a callout reads the pair in the headline's state", "return pair === undefined ? cloud.lastError : pair.lastError;", "return cloud.lastError;"],
-    ["an offline sync says so", "if (cloud.state === \"offline\") return CALLOUTS.offline;", ""],
+    ["a callout reads the pair in the headline's state", "return newest === null ? record.lastError : newest;", "return record.lastError;"],
+    ["the newest matching error wins", 'if (newest === null || String(error.at).localeCompare(String(newest.at)) > 0) newest = error;', 'if (newest === null) newest = error;'],
+    ["an offline sync says so", 'if (cloud.state === "offline") return { tone: "warning", text: errorText(cloud.lastError, true), action: null };', ""],
+    ["a vanished dismissal has its own remedy", 'if (operation === "dismiss" && reason === "dismiss=unknown")', "if (false)"],
+    ["a read error on the keyring is distinct from a timeout", '"secret-tool-failed": "The keyring returned an error. VGS could not read the Google Drive keys. Check that your keyring opens, then try again."', '"secret-tool-failed": "VGS could not read the Google Drive keys in time. Wait for the keyring to respond, then try again."'],
     ["a failed sync names its fix", "action: hasOwn(FAILED_ACTIONS, kind) ? FAILED_ACTIONS[kind] : null };", "action: null };"],
     ["out-of-date units offer their fix", "if (cloud.units === \"stale\") return CALLOUTS.stale;", ""],
     ["no pairs offer no setup", 'if (head.cause === "no-pairs" && values !== undefined) return firstPairCallout(values);', ""],
     ["absent units offer their fix", "if (head.cause === \"not-set-up\") return CALLOUTS[\"not-set-up\"];", ""],
     ["an unreadable pair list offers its repair in the popover", "action: { label: \"Start the list again\", tui: \"reset-pairs\" } };", "action: null };"],
     ["the popover says a pause", 'if (cloud.paused) return { kind: "text", text: (head.cause', 'if (false) return { kind: "text", text: (head.cause'],
-    ["a gone file reads as a failure to open", "return / reason=missing$/.test(reply) ? \"gone\" : \"failed\";", "return \"failed\";"],
+    ["a gone file reads as a failure to open", 'return /^refused: file=.* reason=missing$/.test(reply) ? "gone" : "failed";', 'return "failed";'],
+    ["an unsaved edit needs a save step", 'if (reply === "refused: page-open=unsaved")', 'if (false)'],
+    ["a cancelled open needs an editing step", 'if (reply === "refused: page-open=cancelled")', 'if (false)'],
+    ["an unavailable page names the plugin", 'if (reply.indexOf("unknown: ") === 0)', 'if (false)'],
+    ["an unknown window refusal says how to retry", 'Try the action again.', ''],
     ["a note keeps its review instead of the pair list", "if (cloud.conflictCount > 0 || problemCallout(", "if (problemCallout("],
     ["the fold line counts the record's notes", "var noteCount = cloud.conflictCount - cloud.needsYou;", "var noteCount = notes.length;"],
     ["the notes the list leaves out are counted", "notesRest = noteCount - notes.length;", "notesRest = 0;"],

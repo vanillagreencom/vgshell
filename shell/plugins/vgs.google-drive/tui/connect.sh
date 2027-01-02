@@ -22,10 +22,18 @@ if vgs_tui_logged "$log" "$runner" authorize >>"$log"; then
   exit 0
 fi
 refusal="$(tail -c "+$((logged + 1))" -- "$log" | grep '^google-drive: refused: ' | tail -n 1)" || refusal=""
-case "$refusal" in
-  *"credential=absent account=client-"*) vgs_tui_failed "$log" "Add the client ID and the client secret on the Google Drive page in Settings first." ;;
-  *credential=locked*) vgs_tui_failed "$log" "Your keyring is locked. Unlock it, then try again." ;;
-  *authorize=no-token*) vgs_tui_failed "$log" "Google did not finish the sign-in. Try again, and allow access in the browser." ;;
-  *) vgs_tui_failed "$log" "VGS could not sign you in to Google." ;;
+case "${refusal#google-drive: refused: }" in
+  "credential=absent account=client-id") sentence="The client ID is missing. Add it on the Google Drive page in Settings, then sign in again." ;;
+  "credential=absent account=client-secret") sentence="The client secret is missing. Add it on the Google Drive page in Settings, then sign in again." ;;
+  "credential=locked "*) sentence="Your keyring is locked. Unlock it, then try again." ;;
+  "credential=secret-tool-timeout "*) sentence="Sign-in stopped because the keyring did not answer in time. Wait for it to open, then try again." ;;
+  "credential=secret-tool-failed "*) sentence="VGS could not read the Google Drive keys. The keyring returned an error. Check that it opens, then try again." ;;
+  "authorize=failed "*) sentence="The sign-in program stopped before it finished. Check that your browser opens and you can reach Google, then try again." ;;
+  authorize=no-token) sentence="Google did not finish the sign-in. Try again, and allow access in the browser." ;;
+  "clear=failed "*) sentence="VGS could not clear the previous sign-in from the keyring. Check that it opens, then sign in again." ;;
+  "store=failed account=token") sentence="VGS could not save the new sign-in in the keyring. You are signed out. Check that the keyring opens. Sign in again." ;;
+  state-lock=timeout) sentence="VGS waited too long for access to the sync records. Your sign-in may have been saved. Check Google account in Google Drive settings before trying again." ;;
+  *) sentence="The cause is unknown. Check Google account in Google Drive settings to see if you are signed in. Try again if needed." ;;
 esac
+vgs_tui_failed "$log" "$sentence"
 exit 1

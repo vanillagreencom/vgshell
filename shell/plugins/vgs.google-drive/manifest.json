@@ -31,7 +31,8 @@
     "reset-pairs": { "script": "tui/reset-pairs.sh", "title": "Start the folder pair list again", "requires": ["node", "gum"] },
     "connect": { "script": "tui/connect.sh", "title": "Sign in to Google", "requires": ["node", "rclone", "secret-tool", "xdg-open", "curl"] },
     "sign-out": { "script": "tui/sign-out.sh", "title": "Sign out of Google Drive", "requires": ["node", "secret-tool"] },
-    "initialize": { "script": "tui/initialize.sh", "title": "Set up two-way sync", "requires": ["node", "rclone", "flock", "secret-tool", "gum"] }
+    "initialize": { "script": "tui/initialize.sh", "title": "Set up two-way sync", "requires": ["node", "rclone", "flock", "secret-tool", "gum"] },
+    "allow-once": { "script": "tui/allow-once.sh", "title": "Allow once", "requires": ["node", "rclone", "flock", "secret-tool", "gum"] }
   },
   "settings": { "twoWaySync": true },
   "schema": {

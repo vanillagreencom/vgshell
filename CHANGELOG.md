@@ -10,6 +10,8 @@
 
 - Dev Tools lists a missing program under a name that you can read, with the name of the plugin that needs it.
 
+- When two-way sync stops at the deletion limit, the Google Drive flyout can show how many files would be removed from each side and a sample of their names. Select Allow once to review the full list by folder in the terminal. Keep both folders unchanged on every computer until sync finishes. The usual limit applies to every repeat.
+
 - Every list in Settings works in one way: a cross in the entry removes it after a question, and the last row adds one. An entry with several fields opens in place. For plugins, use `EntryList` in place of `RowAction` with `removesItem`, which is gone. A `list` setting takes `noun`, what one entry is called, and `summary`, the fields that a closed entry shows.
 
 - Bluetooth shows the listening mode of connected AirPods Pro 3 and AirPods Max with a Lightning port under My devices, in the flyout and in System Settings, and changes it: Noise cancellation, Transparency, Adaptive on AirPods Pro 3, or Off. When the AirPods refuse a mode, the control goes back to the mode they use. AirPods Pro 3 also show the battery of the left one, the right one and the case, each while it reports. VGS talks to the AirPods only while Bluetooth is open, and does not call them back when they leave.

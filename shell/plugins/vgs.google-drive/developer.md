@@ -30,6 +30,20 @@ Off keeps the two `copy --update` legs and its inventory/export protection. Befo
 
 On downloads native exports only into the pair state's `exports/` folder, with an ephemeral native-only allow-list, the existing export formats and local overwrite recovery. It never uploads from there or adds these files to bisync history. A local ordinary path colliding with a current native export name holds before bisync because Drive can import an `.xlsx` onto a same-named Sheet. Genuine Office files remain included. Native export rename/removal can leave an earlier download, as in Off.
 
+## Allow once
+
+`deletionStop` selects the unpaused two-way pair behind the deletion warning. The service requests `deletion-preview` and discards stale replies. It withdraws the offer while the terminal is pending or running. When that state clears, it refreshes status and requests a new preview if the stop remains, even after a failed launch with no end record.
+
+`deletionSummary` reports file and parent folder totals per affected side, with up to four folders and four file paths each. `deletionAnswer` checks the counts and samples. If the status would exceed 64 KiB, `publishDeletion` drops the samples and keeps the totals and action.
+
+Under the pair lock, `deletionPlan` checks the binding, access files and saved listings. It refuses pending folder work. `dryDeletionQueue` runs bisync on copies of the listings in a private work directory. `reviewedFiles` checks the queue and totals against both filtered inventories. Each removal needs a matching original on both sides and an unchanged file on the side that would lose it. Each side must retain an ordinary file.
+
+The panel passes the pair ID and digest to [allow-once.sh](tui/allow-once.sh). `allowVerb` holds the pair lock through review and sync. It rebuilds the plan before asking and after consent. The digest binds the pair, stop, history, current evidence and every removal, including paths outside the summary. The runner rechecks credentials and controls before starting. Other writers must stay paused through sync because rclone scans the folders again.
+
+`showDeletions` lists all files by side and folder. It pipes the review to `less` when available if the line count exceeds the terminal height. Otherwise it writes directly. A failed write or pager stops the review before the question. The question names the file counts for affected sides and defaults to No.
+
+`runPairTwoWay` uses the 100% limit for the approved first pass only. Every repeat and later sync uses 50%. The runner saves no permission.
+
 ## Files Google refuses
 
 rclone ends a run with "Must run --resync" when Google answers one trash, upload or conflict with 403. `refusals` in [bin/google-drive](bin/google-drive) reads that output and accepts it only when such answers are all that failed. A rate limit is not one of them. Every other critical failure drops the binding and needs setup.
@@ -70,7 +84,7 @@ A pair's `notes` hold what became of files Google refused, one note for each run
 
 New records carry an operation tag. Untagged records remain historical copy events; toggling the mode never rewords them into completed deletions. `bisyncRecords` consumes rclone's reported actions and actual backup bytes, not VGS rename matching. Only a successful operation, or one that failed in refused trashes alone, promotes upstream actions to completed notes. A failed operation retains generic partial local recovery and never claims a queued removal completed. Recovery generation age controls the local keep; active undecidable conflict variants remain until settled.
 
-Status names the next route, the pinned active route, initialization readiness, local recovery and export locations. Nonzero bisync preserves lastSuccess; it never uses the copy leg's partial-download success exception. Some files can change before failure. Only an actual pre-mutation refusal, such as the deletion-limit stop, says no synced file changed. Paused automatic runs do no sync, initialization or pruning; an explicit initialization can establish a paused pair without resuming it.
+Status names the next route, the pinned active route, initialization readiness, local recovery and export locations. Nonzero bisync preserves lastSuccess; it never uses the copy leg's partial-download success exception. Some files can change before failure. The deletion limit stops the current pass, but earlier passes or pending folder work may already have changed files. Paused automatic runs do no sync, initialization or pruning; an explicit initialization can establish a paused pair without resuming it.
 
 `conflictRow` owns local actions. A kept copy can offer its folder; duplicate and unreadable Drive objects require action in Drive. A local file opens through the core's file route. A missing file keeps its row and explains the failure.
 

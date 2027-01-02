@@ -49,7 +49,13 @@ if answer="$(vgs_tui_logged "$log" "$runner" pair-add --definition "$definition"
   # The pair stands; the runner could not install the hourly sync.
   if [[ $'\n'"$answer" == *$'\n'install=failed* ]]; then
     vgs_tui_success "VGS added $label."
-    vgs_tui_failed "$log" "VGS could not set up the hourly sync. Select Set up again beside Hourly sync on the Google Drive page in Settings."
+    case "$answer" in
+      *$'\n'"install=failed systemctl=failed args=daemon-reload "*) cause="The system could not reload the hourly sync settings." ;;
+      *$'\n'"install=failed systemctl=failed args=enable,--now,vgs-google-drive.timer "*) cause="The system could not turn on the hourly sync." ;;
+      *$'\n'"install=failed systemctl=missing"*) cause="VGS could not set up the hourly sync." ;;
+      *) cause="VGS could not set up the hourly sync. The cause is unknown." ;;
+    esac
+    vgs_tui_failed "$log" "$cause" "Select Set up again beside Hourly sync on the Google Drive page in Settings."
     exit 1
   fi
   vgs_tui_success "Added $label. With Two-way sync on, choose Set up two-way sync on the Google Drive page. Otherwise the next sync copies files both ways. If a file is in both folders, the newer one replaces the older one."
@@ -58,6 +64,7 @@ fi
 # The refusal this run logged, not an earlier run's.
 refusal="$(tail -c "+$((logged + 1))" -- "$log" | grep '^google-drive: refused: ' | tail -n 1)" || refusal=""
 case "$refusal" in
+  *"pairs=invalid pairs-file=unreadable-"*) sentence="VGS could not add the pair because it could not read the list. Check access to the folder pair list in Google Drive settings, then try again." ;;
   *pairs=invalid*) sentence="The folder pair list is not valid. Select Start the folder pair list again on the Google Drive page in Settings." ;;
   *rule=home-or-above*) sentence="Choose a folder inside your home folder, not your home folder itself." ;;
   *rule=repository-root*) sentence="Choose a folder that is not a Git repository." ;;
@@ -65,13 +72,16 @@ case "$refusal" in
   *rule=vgs-overlap* | *rule=unit-overlap*) sentence="Choose a folder outside the folders that hold VGS and your system services." ;;
   *rule=drive-root*) sentence="Choose a Google Drive folder, not the whole Drive." ;;
   *rule=drive-shortcut*) sentence="This folder belongs to another person, and your Google Drive holds only a shortcut to it. VGS cannot sync a shortcut. Choose a folder in your own My Drive." ;;
-  *rule=local-overlap* | *rule=remote-overlap*) sentence="This folder overlaps a folder of another folder pair." ;;
+  *rule=local-overlap* | *rule=remote-overlap*) sentence="This folder overlaps a folder of another folder pair. Choose a different folder outside that pair." ;;
   *rule=state-overlap*) sentence="Choose a folder outside the folder where VGS keeps its Google Drive records." ;;
   *rule=remote) sentence="Enter the Google Drive folder as a path, such as Documents/Taxes." ;;
   *rule=local) sentence="Enter the folder on this computer as a full path, such as $HOME/Documents." ;;
   *rule=duplicate-id*) sentence="A folder pair with this name exists. Choose another name." ;;
   *rule=label*) sentence="Enter a name of 1 to 64 characters." ;;
-  *) sentence="VGS could not add the folder pair." ;;
+  *state-lock=timeout*) sentence="VGS waited too long for access to the sync records. Wait for other Google Drive tasks to finish, then try again." ;;
+  *runtime-dir=unset*) sentence="VGS could not save the pair because the session folder is missing. Sign out of this computer and back in, then try again." ;;
+  *unit-argument=control-character*) sentence="VGS could not set up hourly sync for the first pair. A folder path contains a control character. Check the paths for your session and VGS settings." ;;
+  *) sentence="VGS could not confirm the new folder pair. The cause is unknown. Check the list in Google Drive settings before adding the pair again." ;;
 esac
 vgs_tui_failed "$log" "$sentence"
 exit 1

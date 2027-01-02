@@ -210,6 +210,7 @@ Item {
             service.act(["start"]);
             service.accept(JSON.stringify(old));
             compare(service.modeAdmission, "pending");
+            verify(lastSync().hint.includes("settings file"), "the failed migration names the unwritable settings");
             compare(ProcessRegistry.runningWithVerb("service-mode").length, 0);
             compare(running("start"), null);
             compare(root.notifications.length, 0);
@@ -334,6 +335,8 @@ Item {
             compare(service.modeConfirmed, null);
             compare(service.problem, "service-mode");
             compare(lastSync().tone, "danger", "the mirror failure stays visible while startup waits");
+            verify(lastSync().hint.includes("Sync now"), "the mirror failure explains the blocked button");
+            verify(!lastSync().hint.includes("mirror-write-failed"), "the log line stays out of Details");
             service.act(["start"]);
             compare(running("service-mode").command.slice(1), ["service-mode", "true"]);
             compare(running("start"), null);
@@ -377,6 +380,84 @@ Item {
             running("start").finish(0, 0, "", "");
         }
 
+        function stoppedRecord() {
+            const rec = pausedRecord();
+            rec.state = "error";
+            rec.paused = false;
+            rec.pairs[0].state = "error";
+            const failure = { kind: "deletion-limit", operation: "two-way", at: "2026-11-07T21:00:00Z", mayHaveChanged: false };
+            rec.pairs[0].lastError = failure;
+            rec.lastError = Object.assign({ pair: "docs" }, failure);
+            return rec;
+        }
+
+        function beginPreview() {
+            admitDefault();
+            running("service-mode").finish(0, 0, "", "");
+            settleReads();
+            const rec = stoppedRecord();
+            service.accept(JSON.stringify(rec));
+            compare(running("deletion-preview").command.slice(1), ["deletion-preview", "--pair", "docs"]);
+            return rec;
+        }
+
+        function previewLine() {
+            return JSON.stringify({ pair: "docs", digest: "a".repeat(64),
+                sides: [{ side: "drive", count: 1, folderCount: 1, folders: [{ path: ".", count: 1 }], files: ["a.txt"] }] }) + "\n";
+        }
+
+        function test_failed_launch_without_an_end_record_refreshes_once() {
+            const rec = beginPreview();
+            running("deletion-preview").finish(0, 0, previewLine(), "");
+            const endedAt = null;
+            service.shell = Object.assign({}, service.shell, { tui: { state: { "allow-once": { running: true, endedAt } } } });
+            compare(lastValue("cloud").deletion, undefined);
+            compare(running("status"), null, "pending launch only withdraws the offer");
+            service.shell = Object.assign({}, service.shell, { tui: { state: { "allow-once": { running: false, endedAt } } } });
+            verify(running("status") !== null, "the failed launch removes pending without changing endedAt");
+            running("status").finish(0, 0, "", "");
+            compare(running("status"), null, "only one status refresh");
+            service.accept(JSON.stringify(rec));
+            running("deletion-preview").finish(0, 0, previewLine(), "");
+            compare(lastValue("cloud").deletion.action.args, ["docs", "a".repeat(64)]);
+            compare(running("start"), null);
+        }
+
+        function test_preview_follows_one_stop_and_refreshes_after_refusal() {
+            const rec = beginPreview();
+            service.accept(JSON.stringify(rec));
+            running("deletion-preview").finish(0, 0, previewLine(), "");
+            compare(lastValue("cloud").deletion.action.args, ["docs", "a".repeat(64)]);
+            service.accept(JSON.stringify(rec));
+            compare(running("deletion-preview"), null, "a repeated status write asks for no new list");
+            service.shell = Object.assign({}, service.shell, { tui: { state: { "allow-once": { running: true, endedAt: null } } } });
+            compare(lastValue("cloud").deletion, undefined, "the open question removes the offer");
+            service.shell = Object.assign({}, service.shell, { tui: { state: { "allow-once": { running: false, endedAt: "2026-11-07T22:00:00Z", code: 1 } } } });
+            verify(running("status") !== null, "a refusal refreshes the status");
+            settleReads();
+            service.accept(JSON.stringify(rec));
+            compare(running("deletion-preview").command.slice(1), ["deletion-preview", "--pair", "docs"]);
+            running("deletion-preview").finish(75, 0, "", "google-drive: refused: allow=busy\n");
+            compare(service.heldReason, "", "a busy pair is no rename hold");
+            verify(lastValue("cloud").deletion.problem.includes("Wait"));
+            compare(lastValue("cloud").deletion.action, undefined);
+            compare(running("start"), null, "a preview never starts a sync");
+        }
+
+        function test_earlier_preview_cannot_return_after_a_changed_stop() {
+            const rec = beginPreview();
+            rec.pairs[0].lastError.at = "2026-11-07T22:00:00Z";
+            rec.lastError.at = rec.pairs[0].lastError.at;
+            service.accept(JSON.stringify(rec));
+            running("deletion-preview").finish(0, 0, previewLine(), "");
+            compare(lastValue("cloud").deletion, undefined, "the older response cannot authorize the new stop");
+            verify(running("deletion-preview") !== null);
+            selected(false);
+            running("deletion-preview").finish(0, 0, previewLine(), "");
+            compare(lastValue("cloud").deletion, undefined, "a changed mode discards the answer");
+            compare(running("start"), null);
+        }
+
         function test_initialize_tui_completion_refreshes_status() {
             admitDefault();
             running("service-mode").finish(0, 0, "", "");
@@ -401,6 +482,7 @@ Item {
             compare(lastValue("lastSync"), null);
             compare(lastValue("pairs"), null);
             compare(lastSync().tone, "danger");
+            verify(lastSync().hint.includes("damaged"), "the unreadable record explains the lost status");
             service.act(["start"]);
             compare(running("start"), null, "unreadable state does not start a sync");
             selected(false);

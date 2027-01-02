@@ -2,6 +2,8 @@
 // The Google Drive runner, shell/plugins/vgs.google-drive/bin/google-drive, end to
 // end against rclone's `local` backend. Existing copy cases explicitly select
 // Off; the two-way table runs real bisync after the production initializer.
+// A failed preview keeps rclone diagnostics off the setup screen. A busy
+// initializer reports its diagnostic on stderr, while run keeps its receipt.
 // No fixture fabricates rclone history. A Drive-side add and change reach
 // the mirror after one run; a local edit since the last download keeps
 // both versions and reads `both-changed`; a Drive deletion keeps the file and
@@ -65,6 +67,7 @@
 //
 // The controls at the end edit a copy of the runner, one rule at a time,
 // and require the case that rule serves to fail on the copy.
+// loads: shell/plugins/vgs.google-drive/tui/allow-once.sh -- the attended cases resolve the public script from the plugin directory
 "use strict";
 const assert = require("node:assert/strict");
 const childProcess = require("node:child_process");
@@ -91,7 +94,7 @@ function which(command) {
 }
 
 const HOST = {};
-for (const tool of ["rclone", "flock", "bash", "mkfifo"]) {
+for (const tool of ["rclone", "flock", "bash", "mkfifo", "script"]) {
     HOST[tool] = which(tool);
     if (HOST[tool] === null) {
         console.log("test-google-drive-runner: unavailable: " + tool + "=missing");
@@ -199,6 +202,7 @@ function world(options) {
 const fs = require("fs");
 const path = require("path");
 const stub = ${JSON.stringify(w.stub)};
+if (process.argv[2] === "style") process.exit(0);
 fs.appendFileSync(stub + "/confirm.calls", JSON.stringify(process.argv.slice(2)) + "\\n");
 if (fs.existsSync(stub + "/edit-at-confirm")) fs.writeFileSync(${JSON.stringify(path.join(w.mirror, "edit.txt"))}, "changed after comparison\\n");
 // Lock files an editor makes and removes beside an open document while the
@@ -219,6 +223,18 @@ if (fs.existsSync(stub + "/pause-at-confirm")) {
   c.pausedPairs = ["docs"];
   fs.writeFileSync(file, JSON.stringify(c));
 }
+if (fs.existsSync(stub + "/remove-at-confirm")) fs.unlinkSync(fs.readFileSync(stub + "/remove-at-confirm", "utf8"));
+if (fs.existsSync(stub + "/swap-at-confirm")) {
+  const [restored, removed] = JSON.parse(fs.readFileSync(stub + "/swap-at-confirm", "utf8"));
+  const mirror = ${JSON.stringify(w.mirror)};
+  const source = path.join(${JSON.stringify(w.drive)}, "Docs", restored);
+  const dest = path.join(mirror, restored);
+  fs.copyFileSync(source, dest);
+  const time = fs.statSync(source).mtime;
+  fs.utimesSync(dest, time, time);
+  fs.unlinkSync(path.join(mirror, removed));
+}
+if (fs.existsSync(stub + "/closed-question")) process.exit(130);
 process.exit(fs.existsSync(stub + "/decline") ? 1 : 0);
 `, 0o755);
     fs.symlinkSync(HOST.flock, path.join(w.bin, "flock"));
@@ -308,7 +324,7 @@ for (const name of all ? found : found.slice(0, 1)) {
     //   limit   { at, code, reason }: from call AT on, Google asks to wait
     //   killAt  the write that ends with a kill of the runner
     //   removeNext  paths, of which the user deletes here the one after
-    //           the written file at its write
+    //           the written file at its write, or a batch in that place
     // A code of 0 is no answer, curl's exit 28. The write moves the file to
     // the `second` folder, which stands for its owner's Drive.
     write(path.join(w.bin, "curl"), `#!${process.execPath}
@@ -381,7 +397,10 @@ if (argv.includes("--request")) {
     if (url.searchParams.get("removeParents") !== parent) answer(400, { error: { code: 400 } });
     if (!write.keepInFolder) {
         fs.renameSync(file, path.join(second, path.basename(file)));
-        if (google.removeNext) fs.unlinkSync(path.join(mirror, google.removeNext[google.removeNext.indexOf(rel) + 1]));
+        if (google.removeNext) {
+            const next = google.removeNext[google.removeNext.indexOf(rel) + 1];
+            for (const name of [].concat(next)) fs.unlinkSync(path.join(mirror, name));
+        }
         if (google.killAt === rel) process.kill(process.ppid, "SIGKILL");
     }
     if (write.patchLost) answer(0, "");
@@ -721,7 +740,11 @@ if [[ $3 == bisync && -f $stub/kill-at-bisync ]]; then
   printf '%s' "$((left - 1))" >"$stub/kill-at-bisync"
   if [[ $left == 1 ]]; then kill -KILL "$PPID"; exit 1; fi
 fi
-if [[ $3 == bisync && " $* " != *" --dry-run "* && -f $stub/refuse-trash ]]; then
+if [[ $3 == bisync && " $* " == *" --dry-run "* && -f $stub/omit-queue ]]; then
+  ${JSON.stringify(HOST.rclone)} "$@" "\${native_excludes[@]}" 2>"$stub/preview.err"
+  status=$?
+  ${JSON.stringify(process.execPath)} -e 'const s = require("fs").readFileSync(process.argv[1], "utf8"); process.stderr.write(s.replace(/^.*Queue delete.*$/m, ""))' "$stub/preview.err"
+elif [[ $3 == bisync && " $* " != *" --dry-run "* && -f $stub/refuse-trash ]]; then
   ${JSON.stringify(process.execPath)} "$stub/refuse.js" "$stub" lock
   ${JSON.stringify(HOST.rclone)} "$@" "\${native_excludes[@]}" 2>"$stub/refuse.err"
   status=$?
@@ -729,6 +752,10 @@ if [[ $3 == bisync && " $* " != *" --dry-run "* && -f $stub/refuse-trash ]]; the
 else
   ${JSON.stringify(HOST.rclone)} "$@" "\${native_excludes[@]}"
   status=$?
+fi
+if [[ $status == 0 && $3 == bisync && " $* " == *" --dry-run "* && -f $stub/fail-preview ]]; then
+  printf '%s\\n' "$(<"$stub/fail-preview")" >&2
+  status=1
 fi
 if [[ $status == 0 && $3 == bisync && " $* " != *" --resync "* && -f $stub/fail-normal-bisync ]]; then
   printf '2026/11/07 22:40:59 ERROR : Bisync aborted. Please try again.\\n' >&2
@@ -1016,6 +1043,10 @@ async function caseBusy(runner) {
         const second = cli(w, ["run"], runner);
         assert.equal(second.status, 75, second.stderr);
         assert.equal(second.stdout, "pair=docs result=busy\n");
+        const setup = cli(w, ["initialize", "--pair", "docs"], runner);
+        assert.equal(setup.status, 75);
+        assert.match(setup.stderr, /^pair=docs result=busy$/m);
+        assert.equal(setup.stdout, "", "a busy initializer keeps its diagnostic off the screen");
         assert.equal(rcloneCalls(w).length, before, "a busy run starts no rclone");
     } finally {
         if (release(w)) await first.done;
@@ -2954,8 +2985,9 @@ function casePruneConflictStorage(runner) {
 
 // Deletion is available only through the admitted bisync route, never a
 // standalone destructive command. Copy backup is download-only.
+const approvedPasses = new Map();
 function assertNoDeletingArgv(w) {
-    for (const call of rcloneCalls(w)) {
+    for (const [index, call] of rcloneCalls(w).entries()) {
         const words = call.argv;
         const shown = JSON.stringify(words);
         assert.ok(!/^(sync|move|moveto|delete|deletefile|purge|rmdir|rmdirs|cleanup|dedupe)$/.test(words[2]), shown);
@@ -2964,7 +2996,12 @@ function assertNoDeletingArgv(w) {
             assert.ok(!["--force", "--ignore-errors", "--inplace", "--backup-dir2", "--ignore-listing-checksum", "--no-slow-hash", "--slow-hash-sync-only"].includes(word), shown);
         }
         if (words[2] === "bisync") {
-            assert.equal(words[words.indexOf("--max-delete") + 1], "50", shown);
+            const approved = approvedPasses.get(w.stub)?.get(index);
+            assert.equal(words[words.indexOf("--max-delete") + 1], approved === undefined ? "50" : "100", shown);
+            if (approved !== undefined) {
+                assert.equal(words.includes("--dry-run"), approved, shown);
+                assert.ok(!words.includes("--resync"), shown);
+            }
             assert.equal(words[words.indexOf("--max-lock") + 1], "2m", shown);
             assert.ok(words.includes("--recover") && words.includes("--resilient"), shown);
         }
@@ -3274,6 +3311,33 @@ function caseInitializationPreparation(runner, only) {
             assert.equal(JSON.parse(read(path.join(w.state, "pairs/docs/state.json"))).baseline, null, name + ": no baseline stored");
         }
     }
+}
+
+// Both previews run real local bisync. The stand-in adds a network failure
+// to the first dry run. The second reaches the confirmation and declines.
+function caseInitializationPreview(runner) {
+    const w = twoWayWorld(runner);
+    const failure = path.join(w.stub, "fail-preview");
+    write(failure, OFFLINE_LINE);
+    const before = snapshot([w.mirror, w.drive]);
+    const failed = cli(w, ["initialize", "--pair", "docs"], runner);
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /initialize=preview-failed /);
+    assert.ok(failed.stderr.includes(OFFLINE_LINE));
+    assert.ok(!failed.stdout.includes(OFFLINE_LINE), "a failed preview keeps diagnostics off the screen");
+    assert.ok(failed.stdout.includes("connection") && failed.stdout.includes(w.mirror) && failed.stdout.includes("vgsdrive:Docs"));
+    assert.deepEqual(jsonLines(path.join(w.stub, "confirm.calls")), []);
+    fs.unlinkSync(failure);
+    write(path.join(w.stub, "decline"), "");
+    const declined = cli(w, ["initialize", "--pair", "docs"], runner);
+    assert.equal(declined.status, 0);
+    const preview = declined.stderr.split("\n").find(line => line.includes("Synching Path1"));
+    assert.ok(preview && declined.stdout.includes(preview), "a successful preview reaches the screen");
+    assert.deepEqual(jsonLines(path.join(w.stub, "confirm.calls")).map(call => call.slice(0, 2)), [["confirm", "--default=false"]]);
+    const passes = rcloneCalls(w).filter(c => c.argv[2] === "bisync");
+    assert.equal(passes.length, 2);
+    assert.ok(passes.every(c => c.argv.includes("--dry-run")));
+    assert.deepEqual(snapshot([w.mirror, w.drive]), before);
 }
 
 // A folder on one side alone is named before the consent and made on the
@@ -3636,6 +3700,270 @@ function caseCrossPairConvergence(runner) {
     assert.equal(fs.existsSync(path.join(w.drive, "Docs", "moved.txt")), false);
     assert.equal(read(path.join(second, "moved.txt")), "cross-pair bytes\n");
     assert.equal(read(path.join(w.drive, "Identity", "moved.txt")), "cross-pair bytes\n");
+}
+
+// Only the recorded deletes pass once. The fixture runs a normal first
+// stop, the preview and a separate attended invocation of the runner.
+function deletionStop(runner, side = "drive", count = 20) {
+    const w = twoWayWorld(runner);
+    initialize(w, runner);
+    const root = side === "drive" ? w.mirror : path.join(w.drive, "Docs");
+    for (let i = 0; i < count; i++) fs.unlinkSync(path.join(root, "neutral-" + i + ".txt"));
+    assert.equal(cli(w, ["run"], runner).status, 1);
+    assert.equal(pairState(w).lastError.kind, "deletion-limit");
+    return w;
+}
+
+// Enumerate the permitted calls from each reviewed invocation. Every
+// other call in every fixture still has to carry the normal limit.
+function recordApproval(w, start, approved) {
+    if (!approvedPasses.has(w.stub)) approvedPasses.set(w.stub, new Map());
+    const calls = rcloneCalls(w).map((call, index) => ({ call, index }))
+        .filter(({ call, index }) => index >= start && call.argv[2] === "bisync");
+    for (const [position, { index }] of calls.entries()) {
+        if (position === 0 || approved !== undefined && position === 1) approvedPasses.get(w.stub).set(index, true);
+        if (approved === true && position === 2) approvedPasses.get(w.stub).set(index, false);
+    }
+}
+
+function deletionPreview(w, runner) {
+    const start = rcloneCalls(w).length;
+    const out = cli(w, ["deletion-preview", "--pair", "docs"], runner);
+    recordApproval(w, start);
+    assert.equal(out.status, 0, "stopped pair offers a preview: " + out.stderr.slice(-300));
+    const plan = JSON.parse(out.stdout);
+    assert.equal(plan.pair, "docs");
+    assert.match(plan.digest, /^[0-9a-f]{64}$/);
+    return plan;
+}
+
+function allowOnce(w, plan, approved = false) {
+    const start = rcloneCalls(w).length;
+    const env = Object.assign({}, w.env, {
+        SHELL: HOST.bash,
+        VGS_PLUGIN_DIR: path.dirname(path.dirname(RUNNER)),
+        VGS_TUI_LIB: path.join(__dirname, "../bin/lib/tui.sh")
+    });
+    for (const tool of ["grep", "tail", "mkdir", "stty", "stat"]) {
+        const dest = path.join(w.bin, tool);
+        if (!fs.existsSync(dest)) fs.symlinkSync(which(tool), dest);
+    }
+    const args = [HOST.bash, path.join(env.VGS_PLUGIN_DIR, "tui/allow-once.sh"), plan.pair, plan.digest];
+    const command = args.map(word => "'" + word.replaceAll("'", "'\\''") + "'").join(" ");
+    const out = childProcess.spawnSync(HOST.script, ["-qec", command, "/dev/null"], {
+        env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"]
+    });
+    assert.notEqual(out.status, null, "terminal did not finish");
+    recordApproval(w, start, approved);
+    // script(1) can lose the tail of a large PTY write. The public TUI
+    // redirects diagnostics to its log and displays the plain result.
+    out.log = read(path.join(w.state, "setup.log"));
+    assert.equal(out.stdout.includes("Elapsed time"), false, "rclone diagnostics must stay off the terminal");
+    assert.equal(out.stdout.includes("allow="), false, "diagnostic keys must stay off the terminal");
+    return out;
+}
+
+function deletePasses(w) {
+    return rcloneCalls(w).filter(c => c.argv[2] === "bisync").map(({ argv }) =>
+        [argv[argv.indexOf("--max-delete") + 1], argv.includes("--dry-run")]);
+}
+
+// Real listings, 3,000 long names and a same-count change in the middle.
+// The panel gets samples; the pager must receive every full name.
+function caseAllowLarge(runner) {
+    const w = twoWayWorld(runner);
+    const names = Array.from({ length: 3000 }, (_, i) =>
+        "folder-" + Math.floor(i / 500) + "/" + String(i).padStart(4, "0") + "-" + "é".repeat(110) + ".txt");
+    for (const name of names) equalFile(w, name, "file\n");
+    const replacement = "folder-3/retained.txt";
+    equalFile(w, replacement, "retained\n");
+    initialize(w, runner);
+    for (const name of names) removeHere(w, name);
+    for (let i = 0; i < 2; i++) fs.unlinkSync(path.join(w.drive, "Docs", "neutral-" + i + ".txt"));
+    assert.equal(cli(w, ["run"], runner).status, 1);
+    assert.equal(pairState(w).lastError.kind, "deletion-limit");
+    const plan = deletionPreview(w, runner);
+    assert.deepEqual(plan.sides, [
+        { side: "drive", count: 3000, folderCount: 6,
+            folders: [0, 1, 2, 3].map(i => ({ path: "folder-" + i, count: 500 })),
+            files: names.slice(0, 4).map(name => Array.from(name).slice(0, 95).join("") + "…") },
+        { side: "local", count: 2, folderCount: 1, folders: [{ path: ".", count: 2 }], files: ["neutral-0.txt", "neutral-1.txt"] }
+    ]);
+    assert.deepEqual(Object.keys(plan), ["pair", "digest", "sides"]);
+    const pager = path.join(w.stub, "review");
+    write(path.join(w.bin, "less"), "#!" + process.execPath + "\n" +
+        "const fs = require('fs');\n" +
+        "fs.writeFileSync(" + JSON.stringify(pager) + ", fs.readFileSync(0));\n" +
+        "if (fs.existsSync(" + JSON.stringify(path.join(w.stub, "pager-failed")) + ")) process.exit(1);\n", 0o755);
+    const start = deletePasses(w).length;
+    const calls = jsonLines(path.join(w.stub, "confirm.calls")).length;
+    write(path.join(w.stub, "pager-failed"), "");
+    assert.equal(allowOnce(w, plan).status, 1);
+    assert.equal(jsonLines(path.join(w.stub, "confirm.calls")).length, calls);
+    fs.unlinkSync(path.join(w.stub, "pager-failed"));
+    const middle = names[1500];
+    write(path.join(w.stub, "swap-at-confirm"), JSON.stringify([middle, replacement]));
+    const out = allowOnce(w, plan);
+    assert.equal(out.status, 1);
+    assert.ok(out.stdout.includes("The list changed"), "the refusal reaches the terminal");
+    assert.equal((out.log.match(/Elapsed time/g) || []).length, 2, "both dry passes reached the log");
+    assert.ok(out.log.includes("google-drive: refused: allow=changed"), "the second plan's refusal reached the log");
+    assert.deepEqual(deletePasses(w).slice(start), [["100", true], ["100", true], ["100", true]]);
+    const review = read(pager);
+    assert.ok(review.includes(w.mirror) && review.includes("Docs"));
+    const displayed = review.split("\n").filter(line => line.startsWith("    ")).map(line => line.slice(4));
+    assert.deepEqual(displayed, names.map(name => path.basename(name)).concat("neutral-0.txt", "neutral-1.txt"), "every full name reaches the pager");
+    for (let i = 0; i < 6; i++) assert.ok(review.includes("  folder-" + i + " (500)\n"));
+    assert.ok(review.includes("Google Drive (3000)") && review.includes("This computer (2)"));
+    assert.equal(jsonLines(path.join(w.stub, "confirm.calls")).length, calls + 1);
+    const next = deletionPreview(w, runner);
+    assert.deepEqual(next.sides, plan.sides, "the middle change leaves the whole summary identical");
+    assert.notEqual(next.digest, plan.digest);
+    assert.ok(onDrive(w, replacement) && onDrive(w, middle));
+    assert.ok(deletePasses(w).slice(start).every(([, dry]) => dry));
+    assertNoDeletingArgv(w);
+}
+
+function caseAllowOnce(runner, side = "drive") {
+    const w = deletionStop(runner, side);
+    const before = snapshot([w.mirror, w.drive]);
+    const state = read(path.join(w.state, "pairs/docs/state.json"));
+    const plan = deletionPreview(w, runner);
+    const names = Array.from({ length: 20 }, (_, i) => "neutral-" + i + ".txt").sort();
+    assert.deepEqual(plan.sides, [{ side, count: 20, folderCount: 1, folders: [{ path: ".", count: 20 }], files: names.slice(0, 4) }]);
+    assert.deepEqual(snapshot([w.mirror, w.drive]), before);
+    assert.equal(read(path.join(w.state, "pairs/docs/state.json")), state);
+    const start = deletePasses(w).length;
+    const out = allowOnce(w, plan, true);
+    assert.equal(out.status, 0, out.stdout.slice(-300));
+    for (const name of names) {
+        assert.ok(out.stdout.includes(name), "the terminal shows " + name);
+        assert.ok(!onDrive(w, name) && !here(w, name));
+    }
+    assert.ok(out.stdout.includes(w.mirror) && out.stdout.includes("Docs"));
+    const question = jsonLines(path.join(w.stub, "confirm.calls")).at(-1);
+    assert.equal(question[0], "confirm");
+    assert.ok(question.includes("--default=false"));
+    assert.ok(question.join(" ").replace(/\s+/g, " ").includes("Remove 20 files from " + (side === "drive" ? "Google Drive" : "this computer") + " and sync this pair once?"));
+    assert.deepEqual(deletePasses(w).slice(start), [["100", true], ["100", true], ["100", false]]);
+    assert.equal(status(w, runner).pairs[0].lastError, null);
+    assert.equal(allowOnce(w, plan).status, 1, "no second use");
+    for (let i = 20; i < 23; i++) removeHere(w, "neutral-" + i + ".txt");
+    const next = snapshot([w.mirror, w.drive]);
+    assert.equal(cli(w, ["run"], runner).status, 1);
+    assert.equal(pairState(w).lastError.kind, "deletion-limit");
+    assert.deepEqual(snapshot([w.mirror, w.drive]), next);
+    assert.deepEqual(deletePasses(w).slice(start + 3), [["50", false]]);
+    assertNoDeletingArgv(w);
+}
+
+function caseAllowRefusal(runner) {
+    const w = deletionStop(runner, "local");
+    const plan = deletionPreview(w, runner);
+    assert.equal(plan.sides[0].side, "local");
+    assert.equal(plan.sides[0].count, 20);
+    const before = snapshot([w.mirror, w.drive]);
+    const start = deletePasses(w).length;
+    const args = ["allow-once", "--pair", "docs", "--digest", plan.digest];
+    assert.equal(cli(w, args, runner).status, 1, "no unattended approval");
+    for (const marker of ["decline", "closed-question"]) {
+        write(path.join(w.stub, marker), "");
+        const out = allowOnce(w, plan);
+        assert.equal(out.status, marker === "decline" ? 0 : 1, marker);
+        fs.unlinkSync(path.join(w.stub, marker));
+        assert.deepEqual(snapshot([w.mirror, w.drive]), before);
+    }
+    assert.ok(deletePasses(w).slice(start).every(([, dry]) => dry));
+    assert.equal(pairState(w).lastError.kind, "deletion-limit");
+}
+
+function caseAllowChanged(runner) {
+    const w = deletionStop(runner);
+    const plan = deletionPreview(w, runner);
+    removeHere(w, "neutral-20.txt");
+    const before = snapshot([w.mirror, w.drive]);
+    const start = deletePasses(w).length;
+    const calls = jsonLines(path.join(w.stub, "confirm.calls")).length;
+    const stale = allowOnce(w, plan);
+    assert.equal(stale.status, 1);
+    assert.match(stale.log, /allow=changed/);
+    assert.equal(jsonLines(path.join(w.stub, "confirm.calls")).length, calls);
+    assert.deepEqual(snapshot([w.mirror, w.drive]), before);
+    const next = deletionPreview(w, runner);
+    assert.notEqual(next.digest, plan.digest);
+    write(path.join(w.stub, "remove-at-confirm"), path.join(w.mirror, "neutral-21.txt"));
+    const changed = allowOnce(w, next);
+    assert.equal(changed.status, 1);
+    assert.match(changed.log, /allow=changed/);
+    assert.equal(jsonLines(path.join(w.stub, "confirm.calls")).length, calls + 1);
+    assert.ok(onDrive(w, "neutral-21.txt"));
+    assert.ok(deletePasses(w).slice(start).every(([, dry]) => dry));
+    assert.equal(pairState(w).lastError.kind, "deletion-limit");
+}
+
+// An incomplete view, a hidden replacement and a missing access file
+// must never lead to approval. All of these follow an ordinary stop.
+function caseAllowEvidence(runner) {
+    const w = deletionStop(runner);
+    const plan = deletionPreview(w, runner);
+    const start = deletePasses(w).length;
+    for (const [marker, data, reason] of [
+        ["links", JSON.stringify(["neutral-0.txt"]), "ambiguous"],
+        ["duplicate-file-listing", "", "ambiguous"],
+        ["fail-preview", OFFLINE_LINE, "preview-failed"],
+        ["omit-queue", "", "incomplete"]
+    ]) {
+        write(path.join(w.stub, marker), data);
+        const out = allowOnce(w, plan);
+        assert.equal(out.status, 1, marker);
+        assert.ok(out.log.includes("allow=" + reason), marker);
+        fs.unlinkSync(path.join(w.stub, marker));
+    }
+    assert.equal(cli(w, ["pause", "--pair", "docs"], runner).status, 0);
+    assert.match(allowOnce(w, plan).log, /allow=paused/);
+    assert.equal(cli(w, ["resume", "--pair", "docs"], runner).status, 0);
+    removeHere(w, "RCLONE_TEST");
+    const out = allowOnce(w, plan);
+    assert.equal(out.status, 1);
+    assert.match(out.log, /allow=incomplete/);
+    assert.ok(deletePasses(w).slice(start).every(([, dry]) => dry));
+    assert.equal(pairState(w).lastError.kind, "deletion-limit");
+    assert.ok(onDrive(w, "neutral-0.txt"));
+    assertNoDeletingArgv(w);
+}
+
+// The first approved run can settle a Drive refusal. That settlement
+// never lends its higher limit to the repeat.
+function caseAllowRepeat(runner) {
+    const rel = "theirs/x.txt";
+    const w = refusedWorld(runner, { [rel]: {} });
+    removeHere(w, rel);
+    for (let i = 0; i < 20; i++) removeHere(w, "neutral-" + i + ".txt");
+    assert.equal(cli(w, ["run"], runner).status, 1);
+    assert.equal(pairState(w).lastError.kind, "deletion-limit");
+    const plan = deletionPreview(w, runner);
+    const start = deletePasses(w).length;
+    const out = allowOnce(w, plan, true);
+    assert.equal(out.status, 1, "the repeat hit the usual limit");
+    assert.match(out.log, /allow=sync-failed/);
+    assert.equal(pairState(w).lastError.kind, "deletion-limit");
+    assert.equal(pairState(w).lastError.mayHaveChanged, true);
+    assert.deepEqual(deletePasses(w).slice(start), [["100", true], ["100", true], ["100", false], ["50", false]]);
+    assert.ok(!onDrive(w, rel) && fs.existsSync(path.join(w.second, "x.txt")));
+    assertNoDeletingArgv(w);
+}
+
+function caseAllowAllFiles(runner) {
+    const w = deletionStop(runner, "drive", 24);
+    const before = snapshot([w.mirror, w.drive]);
+    const start = rcloneCalls(w).length;
+    const out = cli(w, ["deletion-preview", "--pair", "docs"], runner);
+    recordApproval(w, start);
+    assert.equal(out.status, 1);
+    assert.match(out.stderr, /allow=all-files/);
+    assert.equal(out.stdout, "");
+    assert.deepEqual(snapshot([w.mirror, w.drive]), before);
+    assertNoDeletingArgv(w);
 }
 
 function caseTwoWayModeAndSafety(runner) {
@@ -4561,6 +4889,29 @@ function caseRefusedRepeats(runner) {
     assert.ok(status(w, runner).lastSuccess > last && !onDrive(w, names[5]));
 }
 
+// A deletion stop protects the second pass only. The first pass already
+// uploaded a file and the runner took a refused file out of the shared folder.
+function caseDeletionLimitAfterRefusal(runner) {
+    const rel = "theirs/x.txt";
+    const files = { [rel]: {} };
+    const w = refusedWorld(runner, files);
+    const batch = Array.from({ length: 20 }, (_, i) => "neutral-" + i + ".txt");
+    google(w, { files, removeNext: [rel, batch] });
+    removeHere(w, rel);
+    write(path.join(w.mirror, "new.txt"), "uploaded on the first pass\n");
+    const last = status(w, runner).lastSuccess;
+    const passes = normalBisyncs(w);
+    assert.equal(cli(w, ["run"], runner).status, 1);
+    assert.equal(normalBisyncs(w) - passes, 2);
+    assert.equal(read(path.join(w.drive, "Docs", "new.txt")), "uploaded on the first pass\n");
+    assert.ok(!onDrive(w, rel) && fs.existsSync(path.join(w.second, "x.txt")));
+    assert.ok(batch.every(name => !here(w, name) && onDrive(w, name)));
+    const report = status(w, runner);
+    assert.equal(report.lastSuccess, last);
+    assert.equal(report.pairs[0].lastError.kind, "deletion-limit");
+    assert.equal(report.pairs[0].lastError.mayHaveChanged, true);
+}
+
 function caseRefusedFolders(runner, only) {
     const rows = [
         { name: "with content", rule: {}, content: true },
@@ -4610,6 +4961,9 @@ function caseFolderRateLimit(runner, only) {
         { name: "children", at: 3 },
         { name: "write", at: 4 },
         { name: "verify", at: 5 },
+        { name: "deletion limit after folder removal", at: 1, deletionLimit: true },
+        { name: "deletion limit after folder restoration", at: 1, deletionLimit: true, restore: true },
+        { name: "deletion limit after folder replacement", at: 1, deletionLimit: true, replaced: true },
         { name: "replacement", at: 3 },
         { name: "local folder returns", at: 3 },
         { name: "folder gains content", at: 3 }
@@ -4636,13 +4990,26 @@ function caseFolderRateLimit(runner, only) {
         assert.deepEqual([waiting.paths, waiting.folders, waiting.unverified], [[rel], true, row.name === "verify" ? rel : undefined], row.name);
         assert.equal(googleCalls(w).length, row.at, row.name + ": no direct calls after the rate limit");
         assert.ok(!rcloneCalls(w).some(c => c.argv[2] === "copy" && c.argv[4].endsWith("/exports")), row.name + ": no export after the rate limit");
-        if (row.name === "replacement") {
+        if (row.name === "replacement" || row.replaced) {
             fs.renameSync(remote, path.join(w.second, "original"));
             fs.mkdirSync(remote);
         }
         if (row.name === "local folder returns") fs.mkdirSync(path.join(w.mirror, rel));
         if (row.name === "folder gains content") drive(w, rel + "/new.txt", "new\n");
+        if (row.restore) files[rel] = { get: { capabilities: { canTrash: false, canRemoveMyDriveParent: false } } };
         google(w, { files });
+        if (row.deletionLimit) {
+            for (let i = 0; i < 20; i++) removeHere(w, "neutral-" + i + ".txt");
+            const passes = normalBisyncs(w);
+            assert.equal(cli(w, ["run"], runner).status, 1, row.name);
+            assert.equal(normalBisyncs(w) - passes, 1, row.name);
+            assert.equal(onDrive(w, rel), !!(row.replaced || row.restore), row.name);
+            assert.equal(here(w, rel), !!row.restore, row.name);
+            const error = status(w, runner).pairs[0].lastError;
+            assert.equal(error.kind, "deletion-limit", row.name);
+            assert.equal(error.mayHaveChanged, !row.replaced, row.name);
+            continue;
+        }
         runOk(w, runner);
         const retry = googleCalls(w, row.at);
         const stands = ["replacement", "local folder returns", "folder gains content"].includes(row.name);
@@ -4858,8 +5225,8 @@ async function controls() {
         "        bisyncRecords(pair, state, result, report, backup, \"initialize\");",
         r => caseTwoWayConvergence(r, "remote-delete"), "remote-delete: recovery exists");
     await twoWayControl("normal resync restores removals",
-        "const result = rclone(bisyncArgs(pair, backup), env, secrets, lock);",
-        "const result = rclone(bisyncArgs(pair, backup).concat([\"--resync\", \"--resync-mode\", \"newer\"]), env, secrets, lock);",
+        "const result = rclone(bisyncArgs(pair, backup, bisyncFilters(pair), false, allow), env, secrets, lock);",
+        "const result = rclone(bisyncArgs(pair, backup, bisyncFilters(pair), false, allow).concat([\"--resync\", \"--resync-mode\", \"newer\"]), env, secrets, lock);",
         r => caseTwoWayConvergence(r, "local-delete"), "local-delete: old path absent");
     await twoWayControl("local recovery",
         '"--conflict-resolve", "newer", "--conflict-loser", "delete", "--backup-dir1", backup,',
@@ -5009,6 +5376,7 @@ async function main() {
     caseModeAdmission();
     caseInitializationAttention();
     caseInitializationPreparation();
+    caseInitializationPreview();
     caseInitializationFolders();
     caseSharedFolderShortcut();
     caseInitializationOrder();
@@ -5022,6 +5390,14 @@ async function main() {
     caseFolderConvergence();
     caseCrossPairConvergence();
     caseTwoWayModeAndSafety();
+    caseAllowLarge();
+    caseAllowOnce();
+    caseAllowOnce(undefined, "local");
+    caseAllowRefusal();
+    caseAllowChanged();
+    caseAllowAllFiles();
+    caseAllowEvidence();
+    caseAllowRepeat();
     caseTwoWayBinding();
     caseTwoWayConflictsAndNative();
     await caseCopyAttemptInvalidation();
@@ -5036,6 +5412,7 @@ async function main() {
     caseCopyBackFails();
     caseRefusedKilled();
     caseRefusedRepeats();
+    caseDeletionLimitAfterRefusal();
     caseRefusedFolders();
     caseFolderRateLimit();
     caseDriveNameEncoding();

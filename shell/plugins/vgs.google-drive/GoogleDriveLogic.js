@@ -77,31 +77,43 @@ var BADGE_TONES = { ok: "success", info: "info", warning: "warning", danger: "da
 // `detail` names. A kind not listed here is
 // a sync error.
 var ERROR_TEXT = {
-    offline: "Google Drive cannot be reached. VGS tries again at the next sync.",
+    offline: "VGS lost the connection to Google Drive. Check your connection before retrying.",
     "authorization-refused": "Google did not accept the sign-in. [Sign in again on the Google Drive page](page:vgs.google-drive/Settings/connection).",
     "credential-absent": "A Google Cloud key or the sign-in is missing. Add both keys, then [sign in on the Google Drive page](page:vgs.google-drive/Settings/connection).",
     "credential-locked": "Your keyring is locked. Unlock it to sync.",
-    "source-missing": "A Google Drive folder of a folder pair does not exist.",
+    "source-missing": "VGS could not find a folder. Check both folders in the pair and restore the missing one before retrying.",
     "rclone-missing": "rclone is not installed.",
     "secret-tool-missing": "VGS cannot read your keyring.",
-    "secret-tool-failed": "VGS cannot read your keyring.",
-    "secret-tool-timeout": "VGS cannot read your keyring.",
-    interrupted: "The last sync stopped before it finished.",
+    "secret-tool-failed": "The keyring returned an error. VGS could not read the Google Drive keys. Check that your keyring opens, then try again.",
+    "secret-tool-timeout": "VGS could not read the Google Drive keys in time. Wait for the keyring to respond, then try again.",
+    interrupted: "The sync stopped before it finished. The cause is unknown.",
+    "local-root-missing": "VGS could not find the folder on this computer. Restore it before retrying.",
+    "identity-unknown": "VGS could not identify the Google account or folder. Check the sign-in and both folders before retrying.",
+    "identity-unreadable": "VGS could not read the folder details on Google Drive. Check that the folder opens there before retrying.",
+    "listing-unreadable": "VGS could not read the file list. Check that both folders open before retrying.",
+    "listing-ambiguous": "VGS found items with the same name on Google Drive. Rename them there before retrying.",
+    "access-path-occupied": "A shortcut uses the name VGS needs to check folder access. Move the shortcut out of the synced folder before retrying.",
+    "access-file-missing": "A file VGS uses to check folder access is missing. Check both folders before setting up sync again.",
+    "folders-differ": "The folders still differ. Compare them before setting up sync again.",
+    "comparison-incomplete": "VGS could not finish comparing the folders. Check that both open before retrying.",
+    "identity-changed": "The account or folder changed during setup. Check both folders and the sign-in before retrying.",
+    "native-export-in-sync-root": "A downloaded Google document is in a synced folder. Move it out before setting up sync again.",
+    "export-destination-exists": "A copy already exists in the separate copies folder. Compare the copies before retrying.",
     "initialization-required": "Sync stopped because two-way sync is not set up. Set up two-way sync to review and confirm the changes.",
-    "baseline-evidence-unreadable": "VGS cannot read the earlier sync records. Keep the folders paused and review them before setup.",
-    "deletion-limit": "The sync would remove more than half of a folder, so it stopped. Review the removals or large rename with Jarvis before a one-run allowance.",
-    "bisync-recovery-required": "The two-way sync history cannot be recovered. Review the folders with Jarvis, then use Set up two-way sync on the [Google Drive page](page:vgs.google-drive/Settings/initialization).",
-    "identity-shortcut": "The Google Drive folder of this pair belongs to another person, and your Google Drive holds only a shortcut to it. VGS cannot sync a shortcut. Remove this pair and add one with a folder in your own My Drive.",
+    "baseline-evidence-unreadable": "VGS cannot read the earlier sync records. Keep the folders paused and compare them before setup.",
+    "deletion-limit": "Sync stopped at the fixed 50% deletion limit for one folder.",
+    "bisync-recovery-required": "The two-way sync history is missing or out of date. Compare both folders, then use Set up two-way sync.",
+    "identity-shortcut": "VGS cannot sync a Google Drive shortcut. Remove this pair and add one with a folder in My Drive.",
     "pairs-invalid": "The folder pair list is not valid, so VGS copies nothing."
 };
 
-// The toast gives the result. The panel adds the advice and full path.
+// Both views give the next step. The panel can also show the full path.
 var FILE_ERRORS = {
-    "copy-back-failed": { result: "VGS could not copy {file} from Google Drive to this computer.", advice: " The file is still on Google Drive. VGS tries again at the next sync." },
-    "removal-unverified": { result: "VGS could not tell where {file} is on Google Drive.", advice: "" },
-    "folder-refused": { result: "Google does not let you add {file} to its folder on Google Drive, so the sync stopped.", advice: " Move the file to a folder that you can change." }
+    "copy-back-failed": "VGS could not copy {file} from Google Drive. The cause is unknown. Check that it opens there before retrying.",
+    "removal-unverified": "VGS could not confirm whether Google removed {file}. Check the folder on Google Drive before trying again.",
+    "folder-refused": "Google refused to add {file} to its folder. Move it to a folder you can change before retrying."
 };
-var ERROR_DEFAULT = "The sync stopped with an error. VGS tries again at the next sync.";
+var ERROR_DEFAULT = "The sync failed for an unknown reason.";
 var INITIALIZATION_REASONS = {
     "baseline-missing": "Two-way sync is not set up",
     "roots-changed": "The paired folders changed",
@@ -109,7 +121,7 @@ var INITIALIZATION_REASONS = {
     "shortcut-copy": "Set up two-way sync to keep copies of Google Drive shortcuts here",
     "filters-changed": "Other files are left out of the sync now",
     "history-missing": "The saved two-way sync records are missing",
-    "history-unreadable": "The saved two-way sync records cannot be read",
+    "history-unreadable": "VGS cannot read the saved sync records. Compare both folders before setup",
     "identity-changed": "The account or a folder changed",
     "native-export-in-sync-root": "A downloaded Google document is inside a synced folder"
 };
@@ -136,18 +148,18 @@ var CONFLICT_TEXT = {
     renamed: "This was renamed to {to} on Google Drive, and now exists with both names. If you do not need this one, delete it here and on Google Drive.",
     "two-way-removed-locally": "You deleted this here, so it is now in the trash of Google Drive.",
     "two-way-removed-on-drive": "Deleted on Google Drive, so it is gone here too. VGS keeps a copy for 30 days.",
-    "two-way-removed-on-drive-expired": "Deleted on Google Drive, so it is gone here too. The copy that VGS kept is gone.",
+    "two-way-removed-on-drive-expired": "Deleted on Google Drive, so it is gone here too. VGS no longer has a copy. Check the trash on Google Drive if you need it.",
     "two-way-renamed": "Renamed to {to}.",
     "two-way-both-changed-local-recovery": "Changed here and on Google Drive. The newer version, from Google Drive, is here now. VGS keeps yours for 30 days, so that you can compare.",
     "two-way-both-changed-drive-trash": "Changed here and on Google Drive. Your newer version is on Google Drive now. The other one is in its trash.",
     "two-way-both-changed-drive-revisions": "Changed here and on Google Drive. Your newer version is on Google Drive now. You find the other one in the version history there.",
     "local-recovery-completed": "VGS keeps a copy of this file for 30 days. It does not know if the file was deleted or changed in both places.",
-    "local-recovery-partial": "The operation did not finish. VGS kept these local bytes in Kept copies for 30 days. Some files can already have changed.",
-    "local-recovery-expired": "The copy that VGS kept of this file is gone. VGS does not know if the file was deleted or changed in both places.",
+    "local-recovery-partial": "The sync stopped for an unknown reason. Files may have changed. Compare both folders with the copy VGS keeps for 30 days.",
+    "local-recovery-expired": "VGS no longer has a copy. It cannot tell whether this file was deleted or changed in both places. Check both folders and the trash on Google Drive.",
     "exports-recovery-completed": "VGS downloaded this Google document again and keeps your earlier copy for 30 days. The document itself stays on Google Drive.",
-    "exports-recovery-partial": "The Google document download did not finish. VGS kept these local bytes in Kept copies for 30 days. Check the separate copies folder.",
+    "exports-recovery-partial": "The download stopped for an unknown reason. It may have replaced copies. Compare the separate copies with the version VGS keeps for 30 days.",
     "initialize-recovery-completed": "VGS kept this copy during the setup, for 30 days. It does not know if the file was deleted or changed in both places.",
-    "initialize-recovery-partial": "Setup did not finish. VGS kept these local bytes in Kept copies for 30 days. Some files can already have changed. Compare the folders again before new consent.",
+    "initialize-recovery-partial": "Setup stopped for an unknown reason. Files may have changed. Compare both folders with the copy VGS keeps for 30 days before confirming setup again.",
     "conflict-unresolved": "Changed here and on Google Drive at the same time, so VGS kept both. Choose which one you need. VGS deletes neither.",
     "duplicate-identical": "This file is on Google Drive more than once, with the same content. Nothing is lost. Keep one and delete the others there.",
     "duplicate-identical-shared": "This file is on Google Drive more than once, with the same content. Nothing is lost. Only {owner}, who shared them, can delete one.",
@@ -190,15 +202,15 @@ var PLACE_MARK = " \u203a ";
 var REASON_TEXT = [
     { pattern: /dangling shortcut/, text: "This Google Drive shortcut points to a file VGS cannot open, so nothing was copied. If you do not need the shortcut, remove it in Google Drive." }
 ];
-var REASON_DEFAULT = "VGS could not copy this file from Google Drive. It tries again at each sync. If the file still does not copy, check that it opens in Google Drive.";
+var REASON_DEFAULT = "VGS could not copy this file from Google Drive. The cause is unknown. Check that it opens there before retrying.";
 
 var PAIR_RULE_TEXT = {
     shape: "Folder pair {id} is not a valid folder pair.",
     id: "Folder pair {id} has an invalid ID.",
-    label: "Folder pair {id} has an invalid name.",
-    remote: "Folder pair {id} has an invalid Google Drive folder.",
+    label: "Folder pair {id} needs a name of 1 to 64 characters without control characters.",
+    remote: "Folder pair {id} needs a Google Drive path without empty parts, dots or control characters.",
     "drive-root": "Folder pair {id} uses the whole Drive.",
-    local: "Folder pair {id} has an invalid folder on this computer.",
+    local: "Folder pair {id} needs a full folder path on this computer without a final slash or parent steps.",
     "home-or-above": "Folder pair {id} uses your home folder or a folder above it.",
     "repository-root": "Folder pair {id} uses a Git repository.",
     "state-overlap": "Folder pair {id} overlaps the folder where VGS keeps its Google Drive records.",
@@ -210,7 +222,7 @@ var PAIR_RULE_TEXT = {
     "remote-overlap": "Folder pair {id} overlaps another Google Drive folder pair."
 };
 
-var PAIRS_RESET_HINT = "Start again to keep the damaged file and make an empty list.";
+var PAIRS_RESET_HINT = "Start the list again to keep the old file and make an empty list.";
 
 // The runner's exit while its rename from the plugin's previous name is
 // held (bin/google-drive, the rename): a sync of that name's service runs,
@@ -248,16 +260,15 @@ function heldReason(line) {
 
 // What a failed request to the runner reads as, by its operation.
 var PROBLEM_TEXT = {
-    start: "VGS could not start a sync.",
-    pause: "VGS could not pause the Google Drive sync.",
-    resume: "VGS could not resume the Google Drive sync.",
-    status: "VGS could not read the Google Drive status.",
+    start: "VGS could not confirm that sync started.",
+    pause: "VGS could not confirm that sync paused.",
+    resume: "VGS could not confirm that sync resumed.",
+    status: "VGS could not read the sync status.",
     probe: "VGS could not check the Google Drive keys.",
-    "service-mode": "VGS could not save the sync mode for the hourly runner. Sync now is held until this succeeds.",
-    "mode-migration": "VGS could not save the sync choice for these folder pairs. Sync now waits until VGS can save it.",
-    initialize: "VGS could not open the two-way sync setup window.",
-    dismiss: "VGS could not remove the file from the list.",
-    "dismiss-all": "VGS could not remove the files from the list."
+    "service-mode": "VGS could not confirm the sync choice. Sync now waits for it to be saved.",
+    "mode-migration": "VGS could not save the sync choice for these folder pairs. Sync now waits for it to be saved.",
+    dismiss: "VGS could not confirm that the file left the list.",
+    "dismiss-all": "VGS could not confirm that the files left the list."
 };
 
 // Where a file that needs the user is shown: the bar icon's popover.
@@ -451,23 +462,32 @@ function referenceLiteral(text) {
 // its row on Settings, which the Details tab's sync value opens as well.
 function errorText(error, references, toast) {
     if (error === null) return "";
+    if (error.kind === "pairs-invalid") return pairListResetHint(error);
     if (error.kind === "credential-absent" && error.account === "token") return SIGNED_OUT_TEXT;
     var text = hasOwn(ERROR_TEXT, error.kind) ? ERROR_TEXT[error.kind] : ERROR_DEFAULT;
     if (hasOwn(FILE_ERRORS, error.kind)) {
-        var failure = FILE_ERRORS[error.kind];
-        text = failure.result.replace("{file}", function () {
+        text = FILE_ERRORS[error.kind].replace("{file}", function () {
             if (toast) return noticeFile(error.detail);
             if (!isText(error.detail)) return "a file";
             var detail = "\u201c" + error.detail + "\u201d";
             return references ? referenceLiteral(detail) : detail;
         });
-        if (toast) return text;
-        text += failure.advice;
+        if (toast) return text + (error.mayHaveChanged === true ? " Other files may have changed." : "");
+        return text + " Other files may have changed. Check both folders.";
     }
-    if (error.operation === "exports") return "The Google document download did not finish. Check the separate copies and Kept copies; the ordinary-file sync may have finished.";
-    if (error.operation === "initialize") text = "Setup did not finish. Compare the folders again and review the preview before new consent. " + (hasOwn(ERROR_TEXT, error.kind) ? ERROR_TEXT[error.kind] : "");
-    if (error.mayHaveChanged === true) text += " Some files can already have changed. Review the active folders and Kept copies before retrying.";
-    else if (error.mayHaveChanged === false) text += " The step that stopped changed none of your files.";
+    if (error.operation === "exports") return "The Google document download stopped. It may have replaced copies. Check the separate copies and Kept copies before retrying.";
+    if (error.kind === "deletion-limit") {
+        if (error.mayHaveChanged === false) text += " This pass changed no files. Earlier work may have changed files.";
+        else text += " Some files may already have changed.";
+        return text + " Check both folders. Undo unintended deletions or renames before retrying.";
+    }
+    if (error.operation === "initialize") {
+        var cause = hasOwn(ERROR_TEXT, error.kind) ? text : "The cause is unknown.";
+        return "Setup stopped. " + cause + " Files may have changed. Compare both folders before confirming setup again.";
+    }
+    if (error.mayHaveChanged === true) text += " Files may have changed. Check both folders and Kept copies before retrying.";
+    else if (error.mayHaveChanged === false) text += " This attempt changed no active sync file.";
+    if (error.mayHaveChanged !== true && (error.kind === "interrupted" || !hasOwn(ERROR_TEXT, error.kind))) text += " Check both folders before retrying.";
     return text;
 }
 
@@ -476,9 +496,9 @@ function errorText(error, references, toast) {
 function pairListProblem(error) {
     if (error === null || error.kind !== "pairs-invalid" || !isText(error.detail)) return ERROR_TEXT["pairs-invalid"];
     if (error.detail === "pairs-file=not-json") return "The folder pair list file is damaged.";
-    if (/^pairs-file=unreadable-/.test(error.detail)) return "VGS cannot read the folder pair list file.";
+    if (/^pairs-file=unreadable-/.test(error.detail)) return "VGS cannot read the folder pair list file. Check that you can read it first.";
     if (error.detail === "pairs-file=shape") return "The folder pair list file does not hold a list of folder pairs.";
-    var match = /^pair=([^ ]+) rule=([^ ]+)$/.exec(error.detail);
+    var match = /^pair=([a-z0-9-]{1,32}|\?) rule=([^ ]+)$/.exec(error.detail);
     if (match !== null && hasOwn(PAIR_RULE_TEXT, match[2])) {
         var id = match[1] === "?" ? "entry" : match[1];
         return PAIR_RULE_TEXT[match[2]].replace("{id}", function () { return referenceLiteral(id); });
@@ -497,8 +517,44 @@ function reasonText(reason) {
 
 function problemText(operation, firstLine) {
     if (operation === "") return "";
-    if (operation === "start" && firstLine.indexOf("units=absent") !== -1) return "Set up the hourly sync again first.";
-    return hasOwn(PROBLEM_TEXT, operation) ? PROBLEM_TEXT[operation] : "VGS could not reach the Google Drive sync.";
+    if (operation === "initialize") return panelProblem("window", firstLine);
+    var text = hasOwn(PROBLEM_TEXT, operation) ? PROBLEM_TEXT[operation] : "VGS could not reach Google Drive.";
+    if (operation === "mode-migration") {
+        if (/^refused: user-config=changed( |$)/.test(firstLine)) return text + " Settings changed during the save. Wait for VGS to try again.";
+        if (/^refused: user-config=unavailable( |$)/.test(firstLine)) return text + " Settings are unavailable. Check that VGS can read its settings file.";
+        if (firstLine.indexOf("refused: user-config=") === 0) return text + " " + Commons.Reply.line(firstLine);
+    }
+    if (operation === "status") {
+        if (firstLine === "status record refused: status=not-json") return text + " The record is damaged. Reopen VGS to read a fresh status.";
+        if (firstLine.indexOf("status record refused: ") === 0) return text + " The record is invalid. Reopen VGS to read a fresh status.";
+        if (firstLine.indexOf("status record unreadable: ") === 0) return text + " Check access to the Google Drive status file, then reopen VGS.";
+    }
+    if (operation === "probe" && firstLine.indexOf("probe answer refused: ") === 0)
+        return text + " The answer was invalid. Reopen VGS to check again.";
+    // RunnerClient prefixes a refusal with the verb and exit code. Only
+    // the runner's first refusal word selects a message, never its data.
+    var refusal = /^\S+ exit=1 google-drive: refused: (\S+)/.exec(firstLine);
+    var reason = refusal === null ? "" : refusal[1];
+    if (operation === "start" && reason === "units=absent") return SCHEDULE_HINTS.failed;
+    if (operation === "start" && reason === "systemctl=failed")
+        return "The system could not start Google Drive sync. Check Hourly sync in Google Drive settings and choose Set up again.";
+    if (reason === "state-lock=timeout") {
+        var retry = operation === "pause" ? "press Pause again" : operation === "resume" ? "press Resume again" : "try again";
+        return text + " VGS waited too long for access to the sync records. Wait a moment, then " + retry + ".";
+    }
+    if (reason === "runtime-dir=unset") return text + " The session folder is missing. Sign out and back in before retrying.";
+    if (reason === "flock=failed") return text + " VGS could not secure the sync records. Check access to the session folder before retrying.";
+    if (reason.indexOf("control=unreadable-") === 0) return text + " VGS could not read the sync settings. Check access to the Google Drive settings file.";
+    if (/^control=(not-json|shape|two-way-shape|mode-admission-shape)$/.test(reason))
+        return text + " The saved sync settings are damaged. Check the settings before retrying.";
+    if (operation === "dismiss" && reason === "dismiss=unknown") return "The file is no longer on this list. Reopen Google Drive to see the current list.";
+    if (operation === "dismiss" && reason === "dismiss=needs-you") return "The file still needs your attention. Review it under Needs you before dismissing it.";
+    if (firstLine === operation + " start=failed" || firstLine.indexOf(operation + " start=failed ") === 0)
+        return text + " The sync program did not start. Reopen VGS and try again.";
+    if (operation === "dismiss" || operation === "dismiss-all") return text + " The list may already have changed. Check it before trying again.";
+    if (operation === "pause" || operation === "resume") return text + " The setting may already have changed. Check the sync state before retrying.";
+    if (operation === "start") return text + " The cause is unknown. Check the sync state before retrying.";
+    return text + " The cause is unknown. Reopen VGS to try again.";
 }
 
 
@@ -587,7 +643,7 @@ function cloudValue(record, problem) {
         units: record.units,
         lastSuccess: msOf(record.lastSuccess),
         staleAfter: msOf(record.staleAfter),
-        lastError: publishedError(record.lastError),
+        lastError: publishedError(causeError(record, dangerCause(record) || record.state)),
         pairs: record.pairs.map(function (p) {
             var own = record.conflicts.filter(function (c) { return c.pair === p.id; });
             return { id: p.id, label: p.label, remote: p.remote, local: p.local, state: p.state,
@@ -623,10 +679,8 @@ function headline(cloud, now) {
     if (cloud === undefined || cloud === null) return null;
     if (cloud.state === "not-set-up")
         return cloud.pairs.length > 0 ? withCause(STATE_VIEW["not-set-up"], "not-set-up") : withCause(NO_PAIRS, "no-pairs");
-    var danger = DANGER_STATES.filter(function (state) {
-        return cloud.state === state || cloud.pairs.some(function (p) { return p.state === state; });
-    });
-    if (danger.length > 0) return withCause(STATE_VIEW[danger[0]], danger[0]);
+    var danger = dangerCause(cloud);
+    if (danger !== undefined) return withCause(STATE_VIEW[danger], danger);
     if (cloud.state === "initialization-required" || cloud.pairs.some(function (p) { return p.state === "initialization-required"; }))
         return withCause(STATE_VIEW["initialization-required"], "initialization-required");
     if (cloud.needsYou > 0) return { text: needsLine(cloud.needsYou), tone: "warning", icon: "cloud-alert", cause: "needs-you" };
@@ -635,6 +689,12 @@ function headline(cloud, now) {
 
 // The states that need the user, in the runner's order (PAIR_PRECEDENCE).
 var DANGER_STATES = ["authorization-required", "error"];
+
+function dangerCause(cloud) {
+    return DANGER_STATES.find(function (state) {
+        return cloud.state === state || cloud.pairs.some(function (p) { return p.state === state; });
+    });
+}
 
 function withCause(view, cause) {
     return { text: view.text, tone: view.tone, icon: view.icon, cause: cause };
@@ -677,7 +737,7 @@ function syncValue(cloud, now) {
     var hint = headlineHint(cloud, head);
     // Details hints have a byte/length limit. Keep the full cause in the
     // popover rather than cutting a page reference in half.
-    if (hint !== "") value.hint = hint.length > HINT_MAX ? "The operation did not finish. " + NEEDS_HINT : hint;
+    if (hint !== "") value.hint = hint.length > HINT_MAX ? "The sync stopped. Open Google Drive in the bar to see why and what to do." : hint;
     return value;
 }
 
@@ -686,7 +746,7 @@ var SCHEDULE_HINTS = {
     on: "Google Drive syncs every hour while you are logged in, also while VGS is closed.",
     off: "Google Drive syncs every hour while you are logged in. This starts with your first folder pair.",
     stale: "The hourly sync is out of date. Choose Set up again.",
-    failed: "The hourly sync could not start. Press Set up again beside Hourly sync."
+    failed: "The hourly sync is missing. Press Set up again beside Hourly sync."
 };
 
 // Whether the hourly units UNITS want Set up again: while they are out of
@@ -799,7 +859,7 @@ function presences(presence) {
 // first, since an unlock answers it.
 function keyringView(states) {
     if (states.indexOf("locked") !== -1) return { tone: "warning", text: "Keyring locked", hint: "Unlock your keyring so VGS can read the keys" };
-    if (states.indexOf("unavailable") !== -1) return { tone: "warning", text: "Keyring not readable", hint: "VGS cannot read your keyring" };
+    if (states.indexOf("unavailable") !== -1) return { tone: "warning", text: "Keyring not readable", hint: "VGS could not check the keys. Check that your keyring opens, then reopen VGS." };
     return null;
 }
 
@@ -921,6 +981,7 @@ function statusValues(record, presence, problem, held, now, home) {
         values.account = accountValue(presence, record);
     }
     if (record === null && problem !== "") values.sync = { tone: "danger", text: "Status unavailable", hint: problem };
+    if (record !== null && problem !== "" && values.sync.hint === undefined) values.sync.hint = problem;
     if (held !== "") {
         if (!hasOwn(HELD_VIEW, held)) throw new Error("google-drive: held reason " + JSON.stringify(held) + " is not one of " + Object.keys(HELD_VIEW).join(", "));
         values.sync = Object.assign({}, HELD_VIEW[held]);
@@ -1001,16 +1062,14 @@ function panelHeader(cloud, now, timeText) {
 // footer's Sync now. Panel draws any page reference as plain words because
 // the bottom action already opens that page: each notice has at most one link.
 var CALLOUTS = {
-    "signed-out": { tone: "danger", text: "Your files are safe here and in Google Drive. Sign in to start the sync.", action: { label: "Sign in", tui: "connect" } },
-    "sign-in-refused": { tone: "danger", text: "Your files are safe here and in Google Drive. Sign in again to resume the sync.", action: { label: "Sign in again", tui: "connect" } },
-    "keys-missing": { tone: "danger", text: "Add the Client ID and the Client secret, then sign in. Your files are safe here and in Google Drive.", action: { label: "Add the keys", tab: "Settings/keys" } },
-    "keyring-locked": { tone: "danger", text: "VGS cannot read the Google Drive keys. Unlock your keyring, then use Sync now.", action: null },
-    offline: { tone: "warning", text: "Your files stay as the last complete sync left them. VGS tries again at the next sync.", action: null },
+    "signed-out": { tone: "danger", text: "Google Drive is not signed in. Sign in to start the sync.", action: { label: "Sign in", tui: "connect" } },
+    "sign-in-refused": { tone: "danger", text: "Google did not accept the sign-in. Sign in again to resume the sync.", action: { label: "Sign in again", tui: "connect" } },
+    "keys-missing": { tone: "danger", text: "VGS needs both Google Cloud keys to sync. Add the Client ID and the Client secret, then sign in.", action: { label: "Add the keys", tab: "Settings/keys" } },
+    "keyring-locked": { tone: "danger", text: "Your keyring is locked. Unlock it, then use Sync now.", action: null },
     "first-pair": { tone: "warning", text: "Hourly sync starts with the first pair.", action: { label: "Add a folder pair", tui: "add-pair" } },
-    "not-set-up": { tone: "warning", text: "Hourly sync could not start.", action: { label: "Set up again", tui: "setup" } },
+    "not-set-up": { tone: "warning", text: SCHEDULE_HINTS.failed, action: { label: "Set up again", tui: "setup" } },
     stale: { tone: "warning", text: SCHEDULE_HINTS.stale, action: { label: "Open Settings", tab: "Settings/schedule" } }
 };
-var PAIRS_STOPPED = "VGS copies nothing until you start the list again.";
 // A failed sync's fix by its error kind, where one place holds it.
 var FAILED_ACTIONS = {
     "source-missing": { label: "Check the folder pairs", tab: "Settings" },
@@ -1022,13 +1081,112 @@ var FAILED_ACTIONS = {
 // The error kinds a sign-in or a key answers.
 var SIGN_IN_KINDS = ["authorization-refused", "credential-absent", "credential-locked"];
 
-// The error behind the headline's CAUSE, a state: the whole sync's while
-// it is in that state, else the first pair's in it, else the whole
-// sync's last error.
-function causeError(cloud, cause) {
-    if (cloud.state === cause && cloud.lastError !== null) return cloud.lastError;
-    var pair = cloud.pairs.find(function (p) { return p.state === cause && p.lastError !== null; });
-    return pair === undefined ? cloud.lastError : pair.lastError;
+// renderStatus ranks states separately from errors. Select the newest
+// matching pair before publication drops timestamps. A list failure has
+// no pair. Notices also count the standing failure of a running pair.
+function causeError(record, cause, standing) {
+    var newest = null;
+    for (var pair of record.pairs) {
+        var error = pair.lastError;
+        if (error === null) continue;
+        if (pair.state !== cause && !(standing && pair.state === "running"
+            && SIGN_IN_KINDS.indexOf(error.kind) === -1
+            && error.kind !== "offline" && error.kind !== "initialization-required")) continue;
+        if (newest === null || String(error.at).localeCompare(String(newest.at)) > 0) newest = error;
+    }
+    return newest === null ? record.lastError : newest;
+}
+
+// The same stopped pair as the callout, before publication drops the
+// attempt time. A later status write alone does not change the request.
+function deletionStop(record) {
+    if (record === null || record.state !== "error" || record.paused || !record.twoWaySync || record.copyModeMigration) return null;
+    var error = causeError(record, dangerCause(record) || record.state);
+    if (error === null || error.kind !== "deletion-limit" || error.operation !== "two-way" || !isText(error.at) || !isTime(error.at)) return null;
+    var pair = record.pairs.find(function (p) { return p.lastError === error; });
+    if (pair === undefined || pair.state !== "error" || pair.route !== "two-way" || pair.operation !== "two-way"
+        || pair.initialization.state !== "ready" || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(pair.id)) return null;
+    return { id: pair.id, key: JSON.stringify([pair.id, pair.label, pair.local, pair.remote, error]) };
+}
+
+// The runner's deletionSummary gives totals and up to four samples of
+// each kind per side. The digest covers the full list shown in the terminal.
+var DELETION_PROBLEMS = {
+    "not-stopped": "This pair is no longer stopped at the deletion limit. Check the current sync state.",
+    paused: "This pair is paused. Resume it before checking the list again.",
+    binding: "VGS could not verify the account or folders. Check the sign-in and both folders.",
+    credentials: "VGS could not read the keys or sign-in. Check your keyring and Google account.",
+    changed: "The list changed. Check both folders before reviewing the list again.",
+    incomplete: "VGS could not verify the whole list of removals. Compare both folders before trying again.",
+    ambiguous: "VGS could not identify every file. Check for duplicate or unclear names in both folders.",
+    "all-files": "This sync would remove every file in a folder. Restore the files you want to keep before retrying.",
+    "preview-failed": "VGS could not check the removals. Check your connection and access to both folders.",
+    busy: "Another sync or setup holds this pair. Wait for it to finish before checking the list again."
+};
+
+function deletionAnswer(id, ok, output, line) {
+    var incomplete = { problem: DELETION_PROBLEMS.incomplete };
+    if (!ok) {
+        var refusal = /^deletion-preview exit=(?:1|75) google-drive: refused: allow=([a-z-]+)$/.exec(line);
+        return { problem: refusal !== null && hasOwn(DELETION_PROBLEMS, refusal[1])
+            ? DELETION_PROBLEMS[refusal[1]] : DELETION_PROBLEMS["preview-failed"] };
+    }
+    if (!isText(output)) return incomplete;
+    var plan;
+    try { plan = JSON.parse(output); }
+    catch (e) { return incomplete; }
+    if (!isObject(plan) || Object.keys(plan).length !== 3 || plan.pair !== id || !isText(plan.digest)
+        || !/^[0-9a-f]{64}$/.test(plan.digest) || !Array.isArray(plan.sides) || plan.sides.length === 0
+        || JSON.stringify(plan) + "\n" !== output) return incomplete;
+    var previous = "";
+    for (var side of plan.sides) {
+        if (!isObject(side) || Object.keys(side).length !== 5 || (side.side !== "local" && side.side !== "drive")
+            || side.side <= previous || !Number.isSafeInteger(side.count) || !Number.isSafeInteger(side.folderCount)
+            || side.folderCount < 1 || side.folderCount > side.count || !Array.isArray(side.files)
+            || side.files.length !== Math.min(4, side.count) || !side.files.every(deletionName)
+            || !Array.isArray(side.folders) || side.folders.length !== Math.min(4, side.folderCount)) return incomplete;
+        var remaining = side.count;
+        for (var folder of side.folders) {
+            if (!isObject(folder) || Object.keys(folder).length !== 2 || !Number.isSafeInteger(folder.count) || folder.count < 1
+                || (folder.path !== "." && !deletionName(folder.path))) return incomplete;
+            remaining -= folder.count;
+        }
+        var omitted = side.folderCount - side.folders.length;
+        if (remaining < omitted || (omitted === 0 && remaining !== 0)) return incomplete;
+        previous = side.side;
+    }
+    return { sides: plan.sides, action: { label: "Allow once", tui: "allow-once", args: [id, plan.digest] } };
+}
+
+function deletionName(name) {
+    return isText(name) && name.trim() === name && Array.from(name).length <= 96 && !NOT_PRINTABLE.test(name)
+        && !/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufffd]/.test(name)
+        && !name.split("/").some(function (part) { return part === "" || part === "." || part === ".."; });
+}
+
+// The panel draws these lines as plain text. The compact status can omit
+// all samples, but the omitted counts and action still cover every file.
+function deletionLines(side) {
+    var lines = side.folders.map(function (folder) {
+        return (folder.path === "." ? "Top folder" : folder.path) + " (" + folder.count + ")";
+    });
+    var folders = side.folderCount - side.folders.length;
+    if (folders > 0) lines.push(folders + (folders === 1 ? " more folder" : " more folders"));
+    lines = lines.concat(side.files);
+    var files = side.count - side.files.length;
+    if (files > 0) lines.push(files + (files === 1 ? " more file" : " more files"));
+    return lines.join("\n");
+}
+
+// PluginLogic.statusWrite limits the whole snapshot to 64 KiB. Keep the
+// counts and the original digest when other status leaves less room.
+function publishDeletion(values, answer) {
+    values.cloud.deletion = answer;
+    if (answer.sides && Commons.SettingValues.utf8Bytes(JSON.stringify(values)) > 65536) {
+        values.cloud.deletion = { action: answer.action, sides: answer.sides.map(function (side) {
+            return { side: side.side, count: side.count, folderCount: side.folderCount, folders: [], files: [] };
+        }) };
+    }
 }
 
 function signInCallout(error) {
@@ -1042,7 +1200,42 @@ function signInCallout(error) {
 // `reason=missing`, else `failed`.
 function openFileEnd(reply) {
     if (reply === "ok") return "opened";
-    return / reason=missing$/.test(reply) ? "gone" : "failed";
+    return /^refused: file=.* reason=missing$/.test(reply) ? "gone" : "failed";
+}
+
+// The panel's direct replies come from IpcRegistry, TuiRunner and
+// Plugins.openSettingsPage. The reply can contain a path or an exception.
+function panelProblem(operation, reply) {
+    if (reply === "ok") return "";
+    if (operation === "file" || operation === "folder") {
+        var folder = operation === "folder";
+        if (reply === "refused: tui=core/edit reason=busy-other") return "Another file is open in the editor. Close it, then open this file again.";
+        if (/^refused: file=.* reason=unreadable$/.test(reply))
+            return folder ? "VGS could not read the folder. Check that you can open it in your file manager." : "VGS could not read the file. Check that you can open it in your file manager.";
+        if (/^refused: file=.* reason=not-a-folder$/.test(reply)) return "VGS could not find a folder there. Check whether it was moved or renamed.";
+        if (/^refused: file=.* reason=not-a-file$/.test(reply)) return "This path no longer points to a file. Check the folder for the file's new name.";
+        if (/^refused: file=.* reason=program$/.test(reply)) return "VGS cannot open this file because it is a program. Check it in your file manager.";
+        if (reply.indexOf("refused: edit=") === 0)
+            return folder ? "VGS refused the folder path. Check the path in your file manager." : "VGS refused the file path. Check the folder and open the file there.";
+        return folder ? "VGS could not open the folder. Check it in your file manager." : "VGS could not open the file. Check it in your file manager.";
+    }
+    if (operation === "settings") {
+        if (reply === "refused: manager=none") return "Google Drive settings could not open because Settings is disabled. Enable it and try again.";
+        if (reply === "refused: page-open=unsaved") return "Google Drive settings did not open because your changes could not be saved. Check your edits and try again.";
+        if (reply === "refused: page-open=cancelled") return "Opening Google Drive settings was cancelled. Finish editing, then try again.";
+        if (reply === "refused: screen=none") return "VGS could not find a display for Settings. Check your display and try again.";
+        if (reply.indexOf("unknown: ") === 0) return "Google Drive settings are no longer available. Check that Google Drive is enabled and try again.";
+        return "VGS could not show Google Drive settings. Open Settings and select Google Drive.";
+    }
+    if (operation === "window") {
+        if (/^refused: tui=\S+ reason=busy$/.test(reply)) return "This step is already open. Finish it there before trying again.";
+        if (/^refused: tui=\S+ reason=busy-other$/.test(reply)) return "Another request is open for this step. Close it, then try again.";
+        if (/^refused: tui=\S+ reason=(launcher-missing|disabled|undeclared|args)$/.test(reply)) return Commons.Reply.line(reply);
+        return "VGS could not open the window for this step. The cause is unknown. Try the action again.";
+    }
+    var request = operation === "sync" ? "start" : operation;
+    if (reply === "unknown: " + operation) return PROBLEM_TEXT[request] + " The service did not accept the request. Reopen Google Drive and try again.";
+    return problemText(request, reply);
 }
 
 // REVISIT(D175): Independent tasks could need separate setup actions.
@@ -1065,11 +1258,11 @@ function firstPairCallout(values) {
 function problemCallout(cloud, now, values) {
     var head = headline(cloud, now);
     if (head.cause === "authorization-required" || head.cause === "error") {
-        var error = causeError(cloud, head.cause);
+        var error = cloud.lastError;
         var kind = error === null ? "" : error.kind;
         if (head.cause === "authorization-required" || SIGN_IN_KINDS.indexOf(kind) !== -1) return signInCallout(error);
         if (kind === "pairs-invalid")
-            return { tone: "danger", text: pairListProblem(error) + " " + PAIRS_STOPPED, action: { label: "Start the list again", tui: "reset-pairs" } };
+            return { tone: "danger", text: pairListResetHint(error), action: { label: "Start the list again", tui: "reset-pairs" } };
         return { tone: "danger", text: errorText(error, true), action: hasOwn(FAILED_ACTIONS, kind) ? FAILED_ACTIONS[kind] : null };
     }
     if (head.cause === "initialization-required") {
@@ -1078,7 +1271,7 @@ function problemCallout(cloud, now, values) {
     }
     if (head.cause === "no-pairs" && values !== undefined) return firstPairCallout(values);
     if (head.cause === "not-set-up") return CALLOUTS["not-set-up"];
-    if (cloud.state === "offline") return CALLOUTS.offline;
+    if (cloud.state === "offline") return { tone: "warning", text: errorText(cloud.lastError, true), action: null };
     if (cloud.units === "stale") return CALLOUTS.stale;
     return null;
 }
@@ -1087,7 +1280,7 @@ function problemCallout(cloud, now, values) {
 // incomplete sync, otherwise every folder pair while in sync.
 var PAUSED_BODY = "Nothing is synced until you choose Resume.";
 var STATE_BODY = {
-    "out-of-date": "The hourly sync did not run. Press Sync now.",
+    "out-of-date": "The last successful sync is out of date. Press Sync now.",
     "not-synced": "No sync has finished yet. Choose Sync now."
 };
 function panelContent(cloud, now) {
@@ -1131,14 +1324,14 @@ function noteText(note, count, what) {
         break;
     case "refused":
         text = "Google did not let you remove " + what + ", so " + (one ? "it is" : "they are") + " back on this computer."
-            + (note.owners.length === 0 ? "" : " " + (owner !== "" ? owner + " owns " : "Other accounts own ") + (one ? "it." : "them."));
+            + " If you still want " + (one ? "it" : "them") + " removed, ask the owner for help.";
         break;
     case "view-only":
         text = "Google does not let you change " + what + ". " + (one ? "The Google Drive version is" : "The Google Drive versions are") + " here now. VGS keeps your version"
             + (one ? "" : "s") + " for 30 days.";
         break;
     case "waiting":
-        text = "Google asked VGS to wait. The next sync goes on with " + what + ".";
+        text = "Google asked VGS to wait. Check " + what + " before retrying.";
         if (note.unverified !== undefined) text += " " + errorText({ kind: "removal-unverified", detail: note.unverified });
         break;
     default:
@@ -1175,7 +1368,7 @@ function noteNotice(note) {
         message = "Not in your trash: " + what + (one ? " stays in its owner's Google Drive." : " stay in their owners' Google Drives.");
         break;
     case "refused":
-        message = (what === "a file" ? "A file" : what) + (one ? " is" : " are") + " back on this computer.";
+        message = (what === "a file" ? "A file" : what) + (one ? " is" : " are") + " back on this computer. If you still want " + (one ? "it" : "them") + " removed, ask the owner for help.";
         break;
     case "view-only":
         message = "Google's " + (one ? "version" : "versions") + " of " + what + (one ? " is" : " are") + " here now. VGS keeps yours for 30 days.";
@@ -1312,17 +1505,7 @@ function notification(record) {
         return note === undefined ? null : noteNotice(note);
     }
     if (reasons.indexOf("error") !== -1) {
-        // The runner combines standing reasons. Its newest error can be
-        // another pair's sign-in refusal, even while this pair still fails.
-        var error = record.lastError;
-        if (reasons.indexOf("authorization-required") !== -1) {
-            var failed = record.pairs.find(function (p) {
-                return p.lastError !== null && (p.state === "error" || p.state === "running"
-                    && SIGN_IN_KINDS.indexOf(p.lastError.kind) === -1
-                    && p.lastError.kind !== "offline" && p.lastError.kind !== "initialization-required");
-            });
-            if (failed !== undefined) error = failed.lastError;
-        }
+        var error = causeError(record, "error", true);
         return { title: "Google Drive sync failed", message: errorText(error, true, true), tone: "danger" };
     }
     // The connection step publishes the refusal to the core.

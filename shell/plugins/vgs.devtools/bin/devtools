@@ -37,6 +37,14 @@
 //       stays the source of truth. A row whose `arch` excludes the machine
 //       is left out. mise answers one `mise ls --json` and one
 //       `mise ls --global --json` per list.
+//   devtools --tree <dir> latest --json
+//       The latest version mise reports for each outdated primary tool,
+//       keyed by catalog row id. Other rows with a primary tool read null.
+//   devtools --tree <dir> update-all [--yes]
+//       Plan the installed, unpinned rows that offer update and have a
+//       newer version in latest. Print the count and one name per row.
+//       With --yes, check again and update only those rows. A failed
+//       lookup stops either form before any change.
 //   devtools --tree <dir> targets install|update|remove
 //       one line per row the verb accepts now, as list reads the rows, in
 //       the Dev Tools window's section order: `<label>\t<word>...`, the label
@@ -587,17 +595,9 @@ async function miseVersion() {
 
 async function latestMap(catalog) {
     if (!onPath("mise")) refuse("mise=absent", undefined, 1, "install mise first");
-    const r = await capture(["mise", "outdated", "--bump", "--json"]);
-    if (r.status !== 0) refuse("mise=failed args=outdated,--bump,--json exit=" + r.status, undefined, 1, r.stderr);
-    let data;
-    try {
-        data = JSON.parse(r.stdout);
-    } catch (e) {
-        refuse("mise=unparseable args=outdated,--bump,--json", undefined, 1, r.stdout.slice(0, 200));
-    }
-
+    const data = await miseJson(["outdated", "--bump", "--json"]);
     const byKey = {};
-    for (const [key, value] of Object.entries(data || {}))
+    for (const [key, value] of Object.entries(data))
         if (value !== null && typeof value === "object" && typeof value.latest === "string") byKey[key] = value.latest;
     const out = {};
     for (const section of Catalog.SECTION_NAMES)
@@ -847,9 +847,13 @@ async function rollback(catalog, id) {
 async function updateAll(catalog, yes) {
     refuseOutsideTerminal("update-all", TERMINAL_DETAIL);
     const surveyed = await survey(catalog);
-    const targets = [];
-    for (const entry of Object.values(surveyed.rows))
-        if (entry.state.actions.includes("update") && entry.state.pinned !== true) targets.push(entry);
+    const latest = await latestMap(catalog);
+    const targets = Object.values(surveyed.rows).filter(({ row, state }) => {
+        const version = latest[row.id];
+        return state.installed === true && state.actions.includes("update") && state.pinned !== true
+            && typeof state.version === "string" && state.version !== ""
+            && typeof version === "string" && version !== "" && version !== state.version;
+    });
     if (!yes) {
         process.stdout.write("devtools: update-all count=" + targets.length + "\n");
         for (const entry of targets) process.stdout.write(entry.row.name + "\n");

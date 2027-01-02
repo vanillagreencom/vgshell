@@ -22,6 +22,8 @@
 #
 # The controls at the end edit a copy of a script, one rule at a time, and
 # require its case to fail on the copy.
+# Allow once forwards a pair and digest. Its private prompt requires an
+# answer on the visible terminal, even if the caller set unattended mode.
 # Initialization's selector hands only a listed pair id to the runner;
 # the runner test owns comparison and consent, not this stand-in.
 set -euo pipefail
@@ -48,7 +50,7 @@ tools="$TMP_ROOT/tools"
 plugin="$TMP_ROOT/plugin"
 home="$TMP_ROOT/home"
 log="$home/.local/state/vgshell/google-drive/setup.log"
-mkdir -p "$tools" "$plugin/bin" "$plugin/tui" "$home"
+mkdir -p "$tools" "$plugin/bin" "$plugin/tui" "$home" "$TMP_ROOT/run"
 for tool in bash sh script stat tail grep dirname mkdir cat stty; do ln -s -- "$(command -v "$tool")" "$tools/$tool"; done
 # gum: `input` and `choose` print the next answer, `confirm` answers yes
 # for `yes`; every other use, the header's box, prints its words.
@@ -63,12 +65,13 @@ next() {
 }
 case "\$1" in
   input | choose) next; printf '\n' ;;
-  confirm) printf 'CONFIRM_PROMPT_STDERR\n' >&2; [[ \$(next) == yes ]] ;;
+  confirm) printf 'CONFIRM_PROMPT_STDERR\n' >&2; printf '%s\n' "\$@" >"$TMP_ROOT/prompt"; [[ \$(next) == yes ]] ;;
   *) printf '%s\n' "\$*" ;;
 esac
 SH
 # The runner: logs its argv as one JSON line, then answers from the mode
 # file, `fail <line>` for a refusal with that line and no other, and
+# `fail-after-list <line>` for a refusal after the pair list, and
 # `install-failed` for a pair-add that kept the pair but could not install
 # the units.
 cat >"$plugin/bin/google-drive" <<SH
@@ -76,7 +79,12 @@ cat >"$plugin/bin/google-drive" <<SH
 $(command -v python3) -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "\$@" >>"$TMP_ROOT/calls"
 mode=""
 [[ -f "$TMP_ROOT/mode" ]] && mode="\$(<"$TMP_ROOT/mode")"
-if [[ \$mode == fail* ]]; then
+if [[ \$mode == fail-after-list* && \$1 != pairs ]]; then
+  printf 'PRIVATE_OUTPUT\n'
+  printf '%s\n' "\${mode#fail-after-list }" >&2
+  exit 1
+fi
+if [[ \$mode == fail* && \$mode != fail-after-list* ]]; then
   [[ -n \${mode#fail} ]] && printf '%s\n' "\${mode#fail }" >&2
   exit 1
 fi
@@ -87,9 +95,14 @@ case "\$1" in
   pairs-reset) echo "reset=pairs.json.damaged-20261011T091349Z" ;;
   pair-add)
     echo "added=x"
-    [[ \$mode != install-failed ]] || echo "install=failed systemctl=missing" ;;
+    [[ \$mode != install-failed ]] || echo "install=failed systemctl=missing"
+    [[ \$mode != install-reload ]] || echo "install=failed systemctl=failed args=daemon-reload exit=1" ;;
   pair-remove) echo "removed=\$2" ;;
   sign-out) echo "signed-out=\$2" ;;
+  allow-once)
+    echo "Google Drive  report.txt"
+    VGS_TUI_UNATTENDED=1 "\$BASH" "\$VGS_PLUGIN_DIR/tui/allow-once.sh" --confirm 3000 2 || { [[ \$? == 1 ]] && echo canceled; exit; }
+    echo "allowed=\$3" ;;
   initialize)
     if [[ \$mode == initialize-confirm ]]; then
       "\$BASH" "\$VGS_PLUGIN_DIR/tui/initialize-confirm.sh" || exit \$?
@@ -119,7 +132,9 @@ tui() {
   status=0
   # script(1) runs the command with $SHELL, else the login shell, which
   # need not read bash's quoting.
-  env -i PATH="$tools" HOME="$home" SHELL="$tools/bash" TERM=dumb VGS_TUI_LIB="$repo/bin/lib/tui.sh" VGS_PLUGIN_ID=vgs.google-drive VGS_PLUGIN_DIR="$plugin" \
+  env -i PATH="$tools" HOME="$home" VGS_TEST_RUN=1 TMPDIR="$TMP_ROOT" XDG_CONFIG_HOME="$home/.config" \
+    XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" XDG_STATE_HOME="$home/.local/state" \
+    XDG_RUNTIME_DIR="$TMP_ROOT/run" SHELL="$tools/bash" TERM=dumb VGS_TUI_LIB="$repo/bin/lib/tui.sh" VGS_PLUGIN_ID=vgs.google-drive VGS_PLUGIN_DIR="$plugin" \
     script -qec "$command" /dev/null </dev/null >"$TMP_ROOT/screen" 2>&1 || status=$?
   if ! screen="$(tr -d '\r' <"$TMP_ROOT/screen")"; then fail "${file##*/}: the screen capture is unreadable"; exit 1; fi
   calls="$(python3 -c 'import json,sys; print(json.dumps([json.loads(l) for l in open(sys.argv[1]) if l.strip()]))' "$TMP_ROOT/calls")"
@@ -146,7 +161,13 @@ case_setup_installs() {
 }
 case_setup_failure_reads_plainly() {
   tui "$1" "fail google-drive: refused: systemctl=failed args=daemon-reload exit=1" ""
-  [[ $status == 1 ]] && shows "VGS could not set up the hourly sync." && ! shows "systemctl=failed" && grep -q -F "systemctl=failed" -- "$log"
+  [[ $status == 1 ]] && shows "could not reload" && shows "Set up again" && ! shows "systemctl=failed" && grep -q -F "systemctl=failed" -- "$log" || return 1
+  tui "$1" "fail google-drive: refused: systemctl=failed args=enable,--now,vgs-google-drive.timer exit=1" ""
+  [[ $status == 1 ]] && shows "could not turn on" && shows "Set up again" && ! shows "timer" || return 1
+  tui "$1" "fail google-drive: refused: runtime-dir=unset" ""
+  [[ $status == 1 ]] && shows "session folder is missing" && shows "Sign out of this computer" && ! shows "runtime-dir=" || return 1
+  tui "$1" "fail PRIVATE_DIAGNOSTIC" ""
+  [[ $status == 1 ]] && shows "cause is unknown" && shows "disk space" && ! shows "PRIVATE_DIAGNOSTIC"
 }
 case_connect_runs_its_direction() {
   tui "$plugin/tui/connect.sh" "" ""
@@ -154,9 +175,9 @@ case_connect_runs_its_direction() {
 }
 case_connect_reads_this_runs_refusal() {
   tui "$1" "fail google-drive: refused: credential=absent account=client-secret" ""
-  [[ $status == 1 ]] && shows "Add the client ID and the client secret" || return 1
+  [[ $status == 1 ]] && shows "client secret is missing" && shows "Google Drive page" || return 1
   tui "$1" "fail" ""
-  [[ $status == 1 && ! -s $log ]] && shows "VGS could not sign you in to Google." && ! shows "client secret"
+  [[ $status == 1 && ! -s $log ]] && shows "cause is unknown" && shows "Google account" && ! shows "client secret"
 }
 case_add_pair_defines_the_answers() {
   tui "$1" "" "$(printf '%s\n' 'My "Docs" \ 2026' '/Docs/Taxes/' "$home/gdrive/")"
@@ -175,8 +196,10 @@ case_add_pair_pairs_invalid_refusal_reads_plainly() {
 }
 case_add_pair_install_failure_reads_plainly() {
   tui "$1" "install-failed" "$(printf '%s\n' Docs Docs "$home/docs")"
-  [[ $status == 1 && $(defined) != calls=* ]] && shows "VGS could not set up the hourly sync." && ! shows "install=failed" &&
+  [[ $status == 1 && $(defined) != calls=* ]] && shows "VGS added Docs." && shows "Set up again" && ! shows "install=failed" &&
     grep -q -x -F "install=failed systemctl=missing" -- "$log" || return 1
+  tui "$1" "install-reload" "$(printf '%s\n' Docs Docs "$home/docs")"
+  [[ $status == 1 ]] && shows "VGS added Docs." && shows "could not reload" && shows "Set up again" && ! shows "systemctl=" || return 1
   tui "$1" "" "$(printf '%s\n' Docs Docs "$home/docs")"
   [[ $status == 0 ]] && ! shows "VGS could not set up the hourly sync."
 }
@@ -210,7 +233,7 @@ case_reset_pairs_reads_this_runs_refusal() {
   tui "$1" "fail google-drive: refused: pairs=valid" yes
   [[ $status == 0 ]] && ! shows "pairs=valid" || return 1
   tui "$1" "fail" yes
-  [[ $status == 1 && ! -s $log ]] && shows "The details are in" && ! shows "pairs=valid"
+  [[ $status == 1 && ! -s $log ]] && shows "cause is unknown" && shows "Check the list" && shows "moved the old list" && ! shows "pairs=valid"
 }
 case_sign_out_runs_its_direction_after_yes() {
   tui "$plugin/tui/sign-out.sh" "" yes
@@ -220,9 +243,9 @@ case_sign_out_runs_its_direction_after_yes() {
 }
 case_sign_out_reads_this_runs_refusal() {
   tui "$1" "fail google-drive: refused: credential=locked account=token" yes
-  [[ $status == 1 ]] && shows "Your keyring is locked. Unlock it, then try again." && ! shows "credential=locked" || return 1
+  [[ $status == 1 ]] && shows "Your keyring is locked." && shows "Unlock the keyring" && ! shows "credential=locked" || return 1
   tui "$1" "fail" yes
-  [[ $status == 1 ]] && shows "VGS could not sign out of Google Drive." && ! shows "keyring is locked"
+  [[ $status == 1 ]] && shows "cause is unknown" && shows "may still sync" && ! shows "keyring is locked"
 }
 case_initialize_routes_the_selected_pair() {
   tui "$1" "" "" docs
@@ -244,6 +267,61 @@ case_initialize_confirmation_is_visible() {
   tui "$plugin/tui/initialize.sh" initialize-confirm yes docs
   [[ $status == 0 && $calls == '[["pairs", "--lines"], ["initialize", "--pair", "docs"]]' ]] && shows CONFIRM_PROMPT_STDERR
 }
+# The screen is the result of the terminal task. Check the consequence and
+# next action, and that no diagnostic or private value reaches the screen.
+case_connect_keyring_failure() {
+  tui "$1" "fail google-drive: refused: credential=secret-tool-timeout account=client-id" ""
+  [[ $status == 1 ]] && shows "keyring did not answer" && shows "try again" && ! shows "credential=" || return 1
+  tui "$1" "fail google-drive: refused: credential=secret-tool-failed account=client-secret" ""
+  [[ $status == 1 ]] && shows "could not read" && shows "keyring" && ! shows "credential=" || return 1
+  tui "$1" "fail google-drive: refused: store=failed account=token" ""
+  [[ $status == 1 ]] && shows "signed out" && shows "Sign in again" && ! shows "account=token" || return 1
+  tui "$1" "fail google-drive: refused: authorize=failed exit=1" ""
+  [[ $status == 1 ]] && shows "sign-in program stopped" && shows "try again" && ! shows "authorize="
+}
+case_pair_list_unreadable() {
+  tui "$1" "fail google-drive: refused: pairs=invalid pairs-file=unreadable-EACCES" yes docs
+  [[ $status == 1 && $calls == '[["pairs", "--lines"]]' ]] && shows "Check access" && ! shows "unreadable-EACCES" || return 1
+  tui "$1" "fail google-drive: refused: pairs=invalid pairs-file=not-json" yes docs
+  [[ $status == 1 && $calls == '[["pairs", "--lines"]]' ]] && shows "Start the list again" && ! shows "pairs-file="
+}
+case_remove_unconfirmed() {
+  tui "$1" "fail-after-list google-drive: refused: pair=unknown" yes docs
+  [[ $status == 1 ]] && shows "no longer exists" && shows "current list" && ! shows "PRIVATE_OUTPUT" || return 1
+  tui "$1" "fail-after-list PRIVATE_DIAGNOSTIC" yes docs
+  [[ $status == 1 ]] && shows "may have been removed" && shows "Check the list" && shows "stops syncing" && ! shows "PRIVATE_" &&
+    grep -q -F "PRIVATE_DIAGNOSTIC" -- "$log"
+}
+case_reset_conflict() {
+  tui "$1" "fail google-drive: refused: kept=exists" yes
+  [[ $status == 1 ]] && shows "already exists" && shows "try again" && ! shows "kept=exists"
+}
+case_sign_out_unconfirmed() {
+  tui "$1" "fail google-drive: refused: sign-out=incomplete presence=present account=token" yes
+  [[ $status == 1 ]] && shows "still in the keyring" && shows "may still sync" && ! shows "presence=" || return 1
+  tui "$1" "fail google-drive: refused: sign-out=incomplete presence=unavailable account=token" yes
+  [[ $status == 1 ]] && shows "could not check" && shows "Check the sign-in" && ! shows "presence=" || return 1
+  tui "$1" "fail google-drive: refused: clear=failed exit=1 account=token" yes
+  [[ $status == 1 ]] && shows "could not clear" && shows "may still sync" && ! shows "account=token"
+}
+case_allow_once() {
+  local digest
+  printf -v digest '%064d' 0
+  tui "$1" "" yes docs "$digest"
+  [[ $status == 0 && $calls == "[[\"allow-once\", \"--pair\", \"docs\", \"--digest\", \"$digest\"]]" ]] &&
+    shows "Google Drive  report.txt" && shows CONFIRM_PROMPT_STDERR && grep -qxF -- '--default=false' "$TMP_ROOT/prompt" || return 1
+  grep -qF -- '3000 files from Google Drive and 2 files from this computer' "$TMP_ROOT/prompt" || return 1
+  tui "$1" "" no --confirm 412 0
+  [[ $status == 1 && $calls == '[]' ]] && grep -qF -- 'Remove 412 files from Google Drive and sync this pair once?' "$TMP_ROOT/prompt" || return 1
+  tui "$1" "" no --confirm 0 1
+  [[ $status == 1 && $calls == '[]' ]] && grep -qF -- 'Remove 1 file from this computer and sync this pair once?' "$TMP_ROOT/prompt" || return 1
+  tui "$1" "" no docs "$digest"
+  [[ $status == 0 ]] && shows CONFIRM_PROMPT_STDERR && shows canceled && ! shows allowed= || return 1
+  tui "$1" "fail google-drive: refused: allow=changed" yes docs "$digest"
+  [[ $status == 1 ]] && shows "The list changed" && ! shows "allow=changed" || return 1
+  tui "$1" "" yes docs invalid
+  [[ $status == 2 && $calls == '[]' ]]
+}
 case_refuses_an_argument() {
   local script
   mkdir -p -- "${log%/*}"
@@ -260,7 +338,9 @@ CASES=(case_setup_installs:setup case_setup_failure_reads_plainly:setup case_con
   case_initialize_routes_the_selected_pair:initialize
   case_initialize_keeps_the_runners_explanation:initialize
   case_initialize_confirmation_is_visible:initialize-confirm
-  case_refuses_an_argument:setup)
+  case_connect_keyring_failure:connect case_pair_list_unreadable:initialize case_pair_list_unreadable:remove-pair
+  case_remove_unconfirmed:remove-pair case_reset_conflict:reset-pairs case_sign_out_unconfirmed:sign-out
+  case_allow_once:allow-once case_refuses_an_argument:setup)
 copy_scripts
 for entry in "${CASES[@]}"; do
   case="${entry%%:*}"
@@ -273,8 +353,8 @@ CONTROL_CASES=(case_setup_installs case_connect_reads_this_runs_refusal case_add
   case_remove_pair_removes_the_named_after_yes case_remove_pair_removes_the_named_after_yes case_remove_pair_refuses_a_bad_id case_remove_pair_refuses_a_bad_id case_reset_pairs_runs_after_yes case_reset_pairs_reads_this_runs_refusal case_sign_out_runs_its_direction_after_yes case_sign_out_reads_this_runs_refusal)
 CONTROL_SCRIPTS=(setup connect add-pair add-pair add-pair add-pair remove-pair remove-pair remove-pair remove-pair reset-pairs reset-pairs sign-out sign-out)
 CONTROL_NEEDLES=('"$runner" install >>"$log"' ': >"$log"' 's="${s//\"/\\\"}";' '*rule=local-overlap* | *rule=remote-overlap*)' '*pairs=invalid*)' "*\$'\\n'install=failed*"
-  'vgs_tui_confirm "Remove this folder pair? Its files stay." || status=$?' '[[ $listed != "$id" ]] || label="$name"' '${#1} -le 256' '$1 != *[[:cntrl:]]*' '"$runner" pairs-reset' ': >"$log"' 'vgs_tui_confirm "Sign out of Google Drive?" || status=$?' '*credential=locked*)')
-CONTROL_REPLACEMENTS=('true >>"$log"' ':' ':;' '*rule=no-such-rule*)' '*pairs=no-such*)' '*no-such*' 'true' 'label="$name"' '${#1} -le 999' 'true' 'true' ':' 'true' '*credential=no-such*)')
+  'vgs_tui_confirm "Remove this folder pair? Its files stay." || status=$?' '[[ $listed != "$id" ]] || label="$name"' '${#1} -le 256' '$1 != *[[:cntrl:]]*' '"$runner" pairs-reset' ': >"$log"' 'vgs_tui_confirm "Sign out of Google Drive?" || status=$?' '"credential=locked account=token")')
+CONTROL_REPLACEMENTS=('true >>"$log"' ':' ':;' '*rule=no-such-rule*)' '*pairs=no-such*)' '*no-such*' 'true' 'label="$name"' '${#1} -le 999' 'true' 'true' ':' 'true' '"credential=no-such account=token")')
 CONTROL_CASES+=(case_initialize_routes_the_selected_pair)
 CONTROL_SCRIPTS+=(initialize)
 CONTROL_NEEDLES+=('"$runner" initialize --pair "$selected"')
@@ -287,6 +367,18 @@ CONTROL_CASES+=(case_initialize_confirmation_is_visible)
 CONTROL_SCRIPTS+=(initialize-confirm)
 CONTROL_NEEDLES+=('if [[ -t 1 ]]; then exec 2>&1; fi')
 CONTROL_REPLACEMENTS+=(':')
+CONTROL_CASES+=(case_setup_failure_reads_plainly case_connect_keyring_failure case_pair_list_unreadable case_pair_list_unreadable
+  case_remove_unconfirmed case_reset_conflict case_sign_out_unconfirmed)
+CONTROL_SCRIPTS+=(setup connect initialize remove-pair remove-pair reset-pairs sign-out)
+CONTROL_NEEDLES+=('"systemctl=failed args=daemon-reload "*)' '"store=failed account=token")'
+  '"pairs=invalid pairs-file=unreadable-"*)' '"pairs=invalid pairs-file=unreadable-"*) sentence="VGS could not read the folder pair list.'
+  '"$runner" pair-remove "$id" >>"$log"' '"google-drive: refused: kept=exists")'
+  '"sign-out=incomplete presence=unavailable account=token")')
+CONTROL_REPLACEMENTS+=('no-such)' 'no-such)' 'no-such)' 'no-such)' '"$runner" pair-remove "$id"' 'no-such)' 'no-such)')
+CONTROL_CASES+=(case_allow_once case_allow_once)
+CONTROL_SCRIPTS+=(allow-once allow-once)
+CONTROL_NEEDLES+=('unset VGS_TUI_UNATTENDED' '--default=false')
+CONTROL_REPLACEMENTS+=(':' '--default=true')
 for i in "${!CONTROL_CASES[@]}"; do
   case="${CONTROL_CASES[i]}"
   script="$plugin/tui/${CONTROL_SCRIPTS[i]}.sh"

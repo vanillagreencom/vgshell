@@ -71,6 +71,16 @@ Item {
     property var modeConfirmed: null
     property bool modeInFlight: false
     property bool syncPending: false
+    // A preview belongs to one stopped attempt. Keep only the request
+    // and its answer in memory, never a permission to sync.
+    property var deletionReview: null
+    property bool awaitingStatus: false
+    // A failed launch drops pending without an end record. One binding
+    // handles that edge and an actual end, even when both change together.
+    readonly property string allowRun: {
+        const run = shell === null ? undefined : shell.tui.state["allow-once"];
+        return run === undefined ? "" : run.running ? "running" : run.endedAt || "";
+    }
     readonly property string statusFile: Paths.stateDir + "/google-drive/status.json"
     readonly property int secretRevision: shell === null ? 0 : shell.secrets.revision
     // The end of each setup TUI's last run, whoever opened it: Settings,
@@ -83,7 +93,14 @@ Item {
         if (registered) mirrorMode();
     }
     onTwoWaySyncChanged: if (registered) mirrorMode()
-    onSecretRevisionChanged: if (registered) probe()
+    onAllowRunChanged: if (registered && shell !== null) {
+        if (allowRun === "running") publish();
+        else refresh();
+    }
+    onSecretRevisionChanged: if (registered) {
+        if (deletionReview !== null) refresh();
+        probe();
+    }
     onTuiEndsChanged: if (registered) {
         mirrorMode();
         refresh();
@@ -133,6 +150,8 @@ Item {
 
     // The runner writes the record; the watch reads it.
     function refresh() {
+        awaitingStatus = true;
+        if (deletionReview !== null) publish();
         client.request(["status", "--quiet"], (ok, out, line, code) => {
             if (root.heldAnswer(code, line)) return;
             if (!ok) {
@@ -281,6 +300,7 @@ Item {
             unreadable("status record refused: " + judged.error);
             return;
         }
+        awaitingStatus = false;
         statusRead = { kind: "loaded", record: judged.record };
         succeeded("status");
         admitMode();
@@ -302,6 +322,33 @@ Item {
         schedule();
     }
 
+    // A status write, including the notice receipt, can repeat the same
+    // stop. Only a new stop or an explicit refresh asks for another list.
+    function reviewDeletions(values) {
+        const stop = values.cloud === undefined || values.cloud.modePending || awaitingStatus || allowRun === "running" || heldReason !== ""
+            ? null : Logic.deletionStop(record);
+        if (stop === null) {
+            deletionReview = null;
+            return;
+        }
+        if (deletionReview === null || deletionReview.stop.key !== stop.key) {
+            const request = { stop, answer: null };
+            deletionReview = request;
+            client.request(["deletion-preview", "--pair", stop.id], (ok, out, line, code) => {
+                if (root.shell === null || root.deletionReview !== request) return;
+                // The pair lock also returns 75. Only an actual rename
+                // hold belongs to the service's retry timer.
+                if (code === Logic.RUNNER_HELD && line.includes("google-drive: refused: migration=held")) {
+                    root.heldAnswer(code, line);
+                    return;
+                }
+                root.deletionReview = { stop, answer: Logic.deletionAnswer(stop.id, ok, out, line) };
+                root.publish();
+            });
+        }
+        if (deletionReview.answer !== null) Logic.publishDeletion(values, deletionReview.answer);
+    }
+
     function publish() {
         if (shell === null) return;
         // Keep an upgrade's old stopped snapshot hidden until the runner
@@ -315,8 +362,17 @@ Item {
         const values = Logic.statusValues(admittedRecord, presence, failure, heldReason, Date.now(), Paths.home);
         const selected = selectedMode();
         if (values.cloud !== undefined) values.cloud.modePending = modeInFlight || modeConfirmed !== selected || record.twoWaySync !== selected;
+        reviewDeletions(values);
         const next = Object.assign({}, reported);
-        for (const key of Logic.changedKeys(reported, values)) {
+        const changed = Logic.changedKeys(reported, values);
+        // A refused status write leaves the prior value in place. Withdraw
+        // a stale action before another snapshot can exceed the shared cap.
+        if (changed.includes("cloud") && reported.cloud && reported.cloud.deletion && reported.cloud.deletion.action) {
+            const reply = shell.status.set("cloud", null);
+            if (!shell.status.isOk(reply)) console.error("google-drive: " + reply);
+            else next.cloud = null;
+        }
+        for (const key of changed) {
             const value = values[key] === undefined ? null : values[key];
             const reply = shell.status.set(key, value);
             if (!shell.status.isOk(reply)) console.error("google-drive: " + reply);

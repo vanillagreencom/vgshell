@@ -88,7 +88,11 @@ Item {
                     if (done !== undefined) done(Object.prototype.hasOwnProperty.call(root.editEnds, file) ? root.editEnds[file] : "ok");
                     return "ok";
                 }, run: (name, args) => root.record(["tui", name, args]) },
-                surfaces: { openPage: (page, tab) => root.record(["openPage", page, tab]), hide: kind => root.record(["hide", kind]) }
+                surfaces: { openPage: (page, tab, done) => {
+                    const reply = root.record(["openPage", page, tab]);
+                    done(reply);
+                    return reply;
+                }, hide: kind => root.record(["hide", kind]) }
             };
         }
 
@@ -349,7 +353,7 @@ Item {
         function test_a_gone_file_keeps_its_row_and_says_so() {
             const file = "/home/me/gdrive/taxes/2025.xlsx";
             root.editEnds = { [file]: "refused: file=\"" + file + "\" reason=missing" };
-            const sentence = "This file is no longer on this computer.";
+            const sentence = "This file is no longer on this computer. Check its folder for a new name or look for it on Google Drive.";
             verify(!displayedTextItems(panel).some(c => displayedText(c) === sentence), "the row says nothing before a click");
             panel.openFile(file);
             compare(root.calls, [["edit", file]]);
@@ -366,7 +370,40 @@ Item {
             panel.openFile(file);
             compare(root.calls, [["edit", file]]);
             compare(panel.goneFiles, []);
-            compare(panel.problem, "VGS could not open the file.");
+            compare(panel.problem, "Another file is open in the editor. Close it, then open this file again.");
+        }
+
+        function test_folder_check_reports_the_end_of_the_open() {
+            const folder = "/home/me/gdrive";
+            root.editEnds = { [folder + "/"]: "refused: file=\"" + folder + "\" reason=not-a-folder" };
+            ignoreWarning(/google-drive panel: refused: file=.* reason=not-a-folder/);
+            panel.showFolder(folder);
+            compare(root.calls, [["edit", folder + "/"]]);
+            compare(panel.problem, "VGS could not find a folder there. Check whether it was moved or renamed.");
+            root.editEnds = ({});
+            panel.showFolder(folder);
+            compare(panel.problem, "");
+        }
+
+        function test_immediate_path_refusal_needs_no_callback() {
+            panel.shell = Object.assign(shell(), { tui: { edit: () => "refused: edit=/home/me/../a.txt reason=parent" } });
+            ignoreWarning(/google-drive panel: refused: edit=.* reason=parent/);
+            panel.openFile("/home/me/../a.txt");
+            compare(panel.problem, "VGS refused the file path. Check the folder and open the file there.");
+            compare(panel.goneFiles, []);
+        }
+
+        function test_unsaved_settings_keep_the_panel_open() {
+            const surfaces = Object.assign({}, panel.shell.surfaces, { openPage: (page, tab, done) => {
+                root.record(["openPage", page, tab]);
+                done("refused: page-open=unsaved");
+                return "ok";
+            } });
+            panel.shell = Object.assign(shell(), { surfaces });
+            ignoreWarning(/google-drive panel: refused: page-open=unsaved/);
+            panel.fix(panel.callout.action);
+            compare(root.calls, [["openPage", "vgs.google-drive", "Settings/schedule"]]);
+            verify(panel.problem.includes("could not be saved"));
         }
 
         function folderButtons(item) {
@@ -446,6 +483,37 @@ Item {
                 keyClick(Qt.Key_Enter);
                 compare(root.calls, [["edit", folder]]);
             }
+        }
+
+        function test_deletion_summary_is_plain_and_attended() {
+            const value = twoWayCloud([], "error");
+            const error = { kind: "deletion-limit", operation: "two-way", mayHaveChanged: false };
+            value.lastError = error;
+            value.pairs[0].lastError = error;
+            const sides = [
+                { side: "drive", count: 3000, folderCount: 6,
+                    folders: [0, 1, 2, 3].map(i => ({ path: "folder-" + i, count: 500 })),
+                    files: ["folder-0/<b>report.txt", "folder-0/a.txt", "folder-0/b.txt", "folder-0/c.txt"] },
+                { side: "local", count: 2, folderCount: 1, folders: [{ path: ".", count: 2 }], files: ["a.txt", "b.txt"] }
+            ];
+            const digest = "a".repeat(64);
+            value.deletion = Logic.deletionAnswer("docs", true, JSON.stringify({ pair: "docs", digest, sides }) + "\n", "");
+            useCloud(value);
+            verify(find(panel, item => item.text === "Google Drive · 3000 files in 6 folders") !== null);
+            verify(find(panel, item => item.text === "This computer · 2 files in 1 folder") !== null);
+            const row = find(panel, item => typeof item.text === "string" && item.text.includes("<b>report.txt"));
+            verify(row !== null);
+            compare(row.textFormat, Text.PlainText);
+            verify(row.text.includes("folder-3 (500)") && row.text.includes("2 more folders") && row.text.includes("2996 more files"));
+            tabTo(control("Allow once"));
+            root.calls = [];
+            keyClick(Qt.Key_Return);
+            compare(root.calls, [["tui", "allow-once", ["docs", digest]], ["hide", "panel"]]);
+            const unavailable = Object.assign({}, value, { deletion: { problem: "VGS could not verify the whole list of removals." } });
+            useCloud(unavailable);
+            verify(find(panel, item => item.text === "Allow once") === null);
+            verify(find(panel, item => item.text === unavailable.deletion.problem) !== null);
+            compare(panel.callout.action.label, "Review the folder pairs");
         }
 
         function test_stopped_callout_opens_setup_for_its_folders_data() {

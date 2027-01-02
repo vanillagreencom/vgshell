@@ -16,6 +16,8 @@
 # namespaces the suite exits 77. A verb that changes the system runs on a
 # pseudo-terminal script(1) opens, as the floating TUI's is.
 #
+# Update all previews and runs only eligible installed rows that mise reports
+# as outdated. A failed lookup stops both paths before any mutation.
 # Controls run a row against a copy of the plugin with one rule removed
 # from the engine or CatalogLogic.js, and that row must fail.
 # loads: shell/plugins/vgs.devtools/* -- the cases run the plugin scripts they name
@@ -126,7 +128,8 @@ case "$1" in
     k="$(key "$2")"
     if [ -f "$st/remote/${k//\//--}" ]; then cat "$st/remote/${k//\//--}"; else printf '0.9.0\n1.0.0\n2.0.0\n'; fi ;;
   outdated)
-    if [ "${2-}" = --bump ] && [ -f "$st/outdated.json" ]; then cat "$st/outdated.json"; else printf '{}\n'; fi ;;
+    if [ "${2-}" = --bump ] && [ -f "$st/outdated.json" ]; then cat "$st/outdated.json"; else printf '{}\n'; fi
+    [ "${MISE_FAIL-}" != outdated ] || exit 3 ;;
   where) dir "$2"; echo ;;
   which)
     if [ -f "$st/which/$2" ]; then cat "$st/which/$2"; exit 0; fi
@@ -348,28 +351,48 @@ row_remove_mirror() { # PLUGIN: after row_install_order's install
     "mise [rm] [-g] [ruby] {age=0}" \
     "pacman [-Rns] [--] [libyaml]")"
 }
-row_update_all_skips_pinned() { # PLUGIN
+# The only eligible update is cmux, whose catalog id differs from its mise
+# key. Claude is pinned, Codex is current, OpenCode has the same version
+# and Gemini is absent. The Node.js folder has no known version.
+update_all_world() {
   reset_world
   mkdir -p "$state/version" "$state/requested" "$state/versions"
-  printf 'claude\ncodex\n' >"$state/installed"
+  mkdir -p "$data/installs/node"
+  printf 'claude\ncodex\nopencode\ngithub:manaflow-ai/cmux-v2\n' >"$state/installed"
   printf '2.0.0\n' >"$state/version/claude"
   printf '2.0.0\n' >"$state/versions/claude"
   printf '2.0.0\n' >"$state/requested/claude"
   printf 'latest\n' >"$state/requested/codex"
-  ENGINE_TTY=pty engine "$1" -- update-all --yes
-  [[ $status == 0 ]] && log_is "$(lines "mise [settings] [set] [upgrade.auto_prune] [false] {age=0}" "mise [up] [codex] {age=0}")"
+  printf '%s\n' '{"claude":{"latest":"3.0.0"},"opencode":{"latest":"1.0.0"},"github:manaflow-ai/cmux-v2":{"latest":"2.0.0"},"gemini":{"latest":"2.0.0"},"node":{"latest":"2.0.0"}}' >"$state/outdated.json"
 }
-
-row_update_all_confirm_count() { # PLUGIN
-  reset_world
-  mkdir -p "$state/version" "$state/requested" "$state/versions"
-  printf 'claude\ncodex\n' >"$state/installed"
-  printf '2.0.0\n' >"$state/version/claude"
-  printf '2.0.0\n' >"$state/versions/claude"
-  printf '2.0.0\n' >"$state/requested/claude"
-  printf 'latest\n' >"$state/requested/codex"
+row_update_all_skips_pinned() { # PLUGIN
+  update_all_world
   ENGINE_TTY=pty engine "$1" -- update-all
-  [[ $status == 0 ]] && grep -qxF -- 'devtools: update-all count=1' "$tmp/out"
+  [[ $status == 0 && $(cat "$tmp/out") == "$(lines 'devtools: update-all count=1' cmux)" && ! -s $log ]] || return 1
+  ENGINE_TTY=pty engine "$1" -- update-all --yes
+  [[ $status == 0 ]] && log_is "$(lines "mise [settings] [set] [upgrade.auto_prune] [false] {age=0}" "mise [up] [github:manaflow-ai/cmux-v2] {age=0}")"
+}
+row_update_all_current() { # PLUGIN
+  reset_world
+  printf 'codex\n' >"$state/installed"
+  ENGINE_TTY=pty engine "$1" -- update-all
+  [[ $status == 0 && $(cat "$tmp/out") == 'devtools: update-all count=0' && ! -s $log ]] || return 1
+  printf '%s\n' '{"codex":{"latest":""}}' >"$state/outdated.json"
+  ENGINE_TTY=pty engine "$1" -- update-all --yes
+  [[ $status == 0 && ! -s $log ]]
+}
+row_update_all_failed_lookup() { # PLUGIN
+  update_all_world
+  local args
+  for args in "" --yes; do
+    ENGINE_TTY=pty engine "$1" MISE_FAIL=outdated -- update-all ${args:+"$args"}
+    [[ $status == 1 && ! -s $log ]] && out_has 'mise=failed args=outdated,--bump,--json exit=3' || return 1
+  done
+  printf 'broken\n' >"$state/outdated.json"
+  ENGINE_TTY=pty engine "$1" -- update-all --yes
+  [[ $status == 1 && ! -s $log ]] && out_has 'mise=unparseable args=outdated,--bump,--json' || return 1
+  ENGINE_TTY=pty engine "$1" MISE_FAIL=outdated -- update codex
+  [[ $status == 0 ]] && log_is "$(lines "mise [settings] [set] [upgrade.auto_prune] [false] {age=0}" "mise [up] [codex] {age=0}")"
 }
 row_rollback_older() { # PLUGIN
   reset_world
@@ -509,8 +532,9 @@ check "use drops the channel version before adding the chosen version" log_is "$
 
 # Versions, rollback, Update all and failed records.
 
-check "update-all skips a pinned row" row_update_all_skips_pinned "$plugin"
-check "update-all TUI confirms the planned count" row_update_all_confirm_count "$plugin"
+check "update-all plans and updates only the eligible outdated row" row_update_all_skips_pinned "$plugin"
+check "update-all counts zero and changes nothing when tools are current" row_update_all_current "$plugin"
+check "failed lookups stop update-all and leave individual updates available" row_update_all_failed_lookup "$plugin"
 check "rollback switches to the newest older installed version" row_rollback_older "$plugin"
 check "a failed use is reported in the next list" row_failed_record "$plugin"
 # Where a change may run.
@@ -690,6 +714,9 @@ control no-delete-confirmation bin/devtools '    if (!confirmRemoval(section, ro
 rm -- "$stubs/docker"
 control keeps-packages bin/devtools $'            runPackages("remove", picked.manager,' $'            if (false) runPackages("remove", picked.manager,' remove_mirror_after_install
 control update-all-pinned bin/devtools 'state.pinned = pinnedRequest(state.requested, installedVersions);' 'state.pinned = false;' update_all_skips_pinned
+control update-all-current bin/devtools '&& typeof version === "string" && version !== "" && version !== state.version;' ';' update_all_current
+control update-all-unknown-version bin/devtools '&& typeof state.version === "string" && state.version !== ""' '' update_all_skips_pinned
+control update-all-same-version bin/devtools '&& version !== state.version;' ';' update_all_skips_pinned
 control rollback-older bin/devtools 'const older = installedVersionsOf(entries).filter(v => compareVersions(v, active) < 0);' 'const older = installedVersionsOf(entries).filter(v => compareVersions(v, active) > 0);' rollback_older
 control failed-record bin/devtools 'if (e instanceof Refusal && successId !== null) recordFailure(successId, e.first);' '' failed_record
 

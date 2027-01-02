@@ -37,7 +37,15 @@ Open the Google Drive page in Settings. Needs attention, at the top of the Setti
 
 The setup preview lists the folders to create where only one side has them, missing access files to create in both folders and unchanged Google document download copies to move into the separate download folder. A file on one side only stops setup, which names it. VGS keeps their subfolders. It moves only copies that match their saved sync record, and never replaces an existing download or discards a file. Edited or unknown copies and duplicate names on Drive stop setup with paths and instructions. Declining the preview creates no folders or access files and moves no copies.
 
-After a sync with Two-way sync off, or a change to the account, folders or sync rules, two-way sync waits for this review and setup again. An unused off/on toggle can reuse a completed setup. A run that would remove more than half of either folder stops for an owner-reviewed preview and one-run allowance; VGS never raises that limit automatically. A pair that an earlier version stopped because Google refused a removal starts again by itself.
+After a sync with Two-way sync off, or a change to the account, folders or sync rules, two-way sync waits for this review and setup again. An unused off/on toggle can reuse a completed setup. A pair that an earlier version stopped because Google refused a removal starts again by itself.
+
+Two-way sync stops if the next step would delete more than half the files in either folder. Some files may already have changed. Check both folders and undo unintended deletions or renames before retrying.
+
+For intended removals, open Google Drive from the bar. The flyout offers Allow once only for an unpaused pair when VGS can verify every removal and at least one synced file will remain on each side. It shows file and folder counts for each affected side and can show up to four folder names and four file paths per side.
+
+Pause other writers and keep both folders unchanged on every computer until sync finishes. Select Allow once. The terminal lists every file by side and folder. If the list opens in `less`, press q after reviewing it to reach the question.
+
+Check the removal counts for each side. No is selected first. Confirm only if every removal is right. VGS checks the full list again before syncing. The higher limit applies only to the first pass. The usual limit applies to any repeat and every later sync.
 
 Google document copies in the separate download folder can keep old names after a Drive-side rename or removal. With Two-way sync off, VGS downloads these copies into the synced folder; the setup preview handles them before two-way sync starts.
 

@@ -258,13 +258,19 @@ function missingRequirements(report) {
     return out;
 }
 
-// Every row the list holds, the sections' then the other tools'.
-function listedRows(report) {
+// The catalog rows the engine surveys for Update all. Other global mise
+// tools may share a catalog ID but are never part of that operation.
+function catalogRows(report) {
     var rows = [];
     TOOL_SECTIONS.forEach(function (section) {
-        rows = rows.concat(section.key === "other" ? report.other : report.sections[section.key]);
+        if (section.key !== "other") rows = rows.concat(report.sections[section.key]);
     });
     return rows;
+}
+
+// The installed count includes the other tools too.
+function listedRows(report) {
+    return catalogRows(report).concat(report.other);
 }
 
 function launcherReport(lines) {
@@ -577,7 +583,7 @@ function sections(catalog, entry, write) {
 }
 
 // The window's summary line from CATALOG: what mise reports, how many tools
-// are installed and how many mise can update.
+// are installed and how many Update all can act on.
 function summary(catalog) {
     if (catalog === null || catalog === undefined || catalog.tools === null) return "Loading the tools";
     var parts = [];
@@ -585,9 +591,12 @@ function summary(catalog) {
     if (tools === null) return "The tool list failed";
     parts.push(tools.mise.present ? "mise " + tools.mise.version : "mise is not installed");
     parts.push(listedRows(tools).filter(function (row) { return row.installed === true; }).length + " installed");
-    var updates = catalog.updates;
-    if (updates !== null && updates.value !== null) parts.push(updates.value.count + (updates.value.count === 1 ? " update" : " updates"));
-    else if (updates !== null) parts.push("Update check failed");
+    if (catalog.latest === null || catalog.latest === undefined) return parts.join(" · ");
+    if (catalog.latest.value === null) parts.push("Update check failed");
+    else {
+        var count = updateAllCount(catalog);
+        parts.push(count + (count === 1 ? " update" : " updates"));
+    }
     return parts.join(" · ");
 }
 
@@ -697,7 +706,16 @@ function filteredSections(sections, query, filter) {
 
 function updateAllCount(catalog) {
     if (catalog === null || catalog === undefined || catalog.tools === null || catalog.tools.value === null) return 0;
-    return listedRows(catalog.tools.value).filter(function (row) { return row.actions.indexOf("update") !== -1 && row.pinned !== true; }).length;
+    if (catalog.latest === null || catalog.latest === undefined || catalog.latest.value === null) return 0;
+    // bin/devtools updateAll uses the fresh latestMap keyed by catalog ID.
+    // mise decides which versions are newer. Only equality matters here.
+    var latest = catalog.latest.value;
+    return catalogRows(catalog.tools.value).filter(function (row) {
+        var version = latest[row.id];
+        return row.installed === true && row.actions.indexOf("update") !== -1 && row.pinned !== true
+            && typeof row.version === "string" && row.version !== ""
+            && typeof version === "string" && version !== "" && version !== row.version;
+    }).length;
 }
 
 function writeReportLine(catalog) {

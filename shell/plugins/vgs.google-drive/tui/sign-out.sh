@@ -24,8 +24,13 @@ if vgs_tui_logged "$log" "$runner" sign-out >>"$log"; then
   exit 0
 fi
 refusal="$(tail -c "+$((logged + 1))" -- "$log" | grep '^google-drive: refused: ' | tail -n 1)" || refusal=""
-case "$refusal" in
-  *credential=locked*) vgs_tui_failed "$log" "Your keyring is locked. Unlock it, then try again." ;;
-  *) vgs_tui_failed "$log" "VGS could not sign out of Google Drive." ;;
+case "${refusal#google-drive: refused: }" in
+  "credential=locked account=token") sentence="Your keyring is locked. VGS could not remove the sign-in. Sync may continue. Unlock the keyring, then try again." ;;
+  "clear=failed "*) sentence="The keyring could not clear the Google sign-in. VGS may still sync your folders. Check that the keyring opens, then try Sign out again." ;;
+  "sign-out=incomplete presence=present account=token") sentence="The Google sign-in is still in the keyring. VGS may still sync your folders. Unlock the keyring, then try Sign out again." ;;
+  "sign-out=incomplete presence=unavailable account=token") sentence="VGS could not check whether the sign-in was removed. Sync may continue. Check the sign-in on the Google Drive page in Settings before trying again." ;;
+  state-lock=timeout) sentence="VGS waited too long for access to the sync records. The sign-in may already be gone. Check Google account in Google Drive settings before trying again." ;;
+  *) sentence="VGS could not confirm sign-out. The cause is unknown. VGS may still sync your folders. Check Google account in Google Drive settings before trying again." ;;
 esac
+vgs_tui_failed "$log" "$sentence" "Sign out removes the saved sign-in. Your Google Cloud keys, folder pairs and files stay."
 exit 1

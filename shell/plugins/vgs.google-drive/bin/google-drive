@@ -188,7 +188,7 @@ const FAILURE_STATES = {
     "initialization-required": "initialization-required",
     offline: "offline"
 };
-const USAGE = "usage: google-drive run [--pair <id>] | initialize --pair <id> | status [--quiet] | attention-seen <key> | dismiss <key> | dismiss-all | probe | authorize | sign-out | install | start | pause [--pair <id>] | resume [--pair <id>] | pairs [--lines] | pairs-reset | pair-add --definition <json> | pair-remove <id>";
+const USAGE = "usage: google-drive run [--pair <id>] | initialize --pair <id> | deletion-preview --pair <id> | allow-once --pair <id> --digest <hex> | status [--quiet] | attention-seen <key> | dismiss <key> | dismiss-all | probe | authorize | sign-out | install | start | pause [--pair <id>] | resume [--pair <id>] | pairs [--lines] | pairs-reset | pair-add --definition <json> | pair-remove <id>";
 
 function bad(first) {
     process.stderr.write("google-drive: refused: " + first + "\n" + USAGE + "\n");
@@ -1641,7 +1641,7 @@ function ordinaryArgs(pair) {
     return ["--filter-from", bisyncFilters(pair), "--drive-skip-gdocs", "--disable", "ListR"];
 }
 
-function bisyncArgs(pair, backup, filters = bisyncFilters(pair), preview = false) {
+function bisyncArgs(pair, backup, filters = bisyncFilters(pair), preview = false, allow = false) {
     // Only the terminal preview uses local time. bisyncReport reads UTC.
     const logFormat = preview ? "date,time" : "date,time,UTC";
     return ["bisync", pair.local, remotePath(pair),
@@ -1649,7 +1649,7 @@ function bisyncArgs(pair, backup, filters = bisyncFilters(pair), preview = false
         "--compare", "size,modtime,checksum", "--track-renames", "--track-renames-strategy", "hash",
         "--conflict-resolve", "newer", "--conflict-loser", "delete", "--backup-dir1", backup,
         "--filters-file", filters, "--drive-skip-gdocs",
-        "--check-access", "--create-empty-src-dirs", "--max-delete", "50",
+        "--check-access", "--create-empty-src-dirs", "--max-delete", allow ? "100" : "50",
         "--resilient", "--recover", "--max-lock", "2m", "--disable", "ListR", "--verbose", "--log-format", logFormat];
 }
 
@@ -2114,7 +2114,7 @@ function localAbsent(pair, rel) {
 const REPEATS = 5;
 
 // SYNC is one two-way run: { pair, state, values, address, root, items,
-// done, env, secrets, lock }. ROOT is the pair's Drive folder id, ITEMS the
+// done, mayHaveChanged, env, secrets, lock }. ROOT is the pair's Drive folder id, ITEMS the
 // listing made before the first bisync, by path, and DONE the paths this
 // run has settled.
 function syncAccess(sync) {
@@ -2357,10 +2357,14 @@ function settleFolders(sync, folders, standing) {
             leaveOpen(sync.state, current.slice(at), false);
             return out.kind === "failed" ? out : unverifiedRemoval(rel, false);
         }
-        if (out.kind === "taken") addNote(sync.state, "taken-out", rel, out.owner, true);
+        if (out.kind === "taken") {
+            sync.mayHaveChanged = true;
+            addNote(sync.state, "taken-out", rel, out.owner, true);
+        }
         if (out.kind !== "kept" || out.owner === undefined) continue;
         try {
             fs.mkdirSync(path.join(sync.pair.local, rel), { recursive: true });
+            sync.mayHaveChanged = true;
             addNote(sync.state, "refused", rel, out.owner, true);
         } catch (error) {
             log("pair=" + sync.pair.id + " folder=not-made code=" + error.code);
@@ -2500,10 +2504,10 @@ function refreshNativeExports(pair, state, listing, env, secrets, lock) {
 }
 
 // VALUES are the credential's, for the calls Google answers directly.
-function runPairTwoWay(pair, state, env, secrets, lock, address, values) {
+function runPairTwoWay(pair, state, env, secrets, lock, address, values, approval) {
     const reason = bindingReason(pair, state);
     if (reason !== null && !releaseStuck(pair, state, env, secrets, lock, address, values)) return initializationRequired(state, reason);
-    const identity = pairIdentity(pair, env, secrets, lock, address);
+    const identity = approval ? approval.identity : pairIdentity(pair, env, secrets, lock, address);
     if (!identity.ok) return failed(state, identity.kind, { mayHaveChanged: false });
     if (!sameBinding(state.baseline, identity.binding)) return initializationRequired(state, "identity-changed");
     if (!state.baseline.shortcuts) {
@@ -2513,19 +2517,20 @@ function runPairTwoWay(pair, state, env, secrets, lock, address, values) {
         if (plan.paths.length) return initializationRequired(state, "shortcut-copy");
         state.baseline.shortcuts = [];
     }
-    const listing = nativeListing(pair, env, secrets, lock, state.baseline.shortcuts);
+    const listing = approval ? approval.native : nativeListing(pair, env, secrets, lock, state.baseline.shortcuts);
     if (!listing.ok) return rcloneFailed(state, listing, false);
     const collision = nativeCollision(pair, listing.items);
     if (collision !== null) return initializationRequired(state, "native-export-in-sync-root");
     if (isPaused(readControl(), pair.id)) return Object.assign(state, { state: "paused" });
     state.records = pruneConflictStorage(pair.id, state.records || [], pair.local);
     const sync = { pair: pair, state: state, values: values, address: address, root: identity.binding.remoteIdentity,
-        items: new Map(listing.items.map(i => [i.Path, i])), done: new Set(), env: env, secrets: secrets, lock: lock };
+        items: new Map(listing.items.map(i => [i.Path, i])), done: new Set(), mayHaveChanged: false,
+        env: env, secrets: secrets, lock: lock };
     const folders = new Map();
-    const bisync = () => {
+    const bisync = (allow = false) => {
         const backup = recoveryDirectory(pair);
         const startedAt = Date.now();
-        const result = rclone(bisyncArgs(pair, backup), env, secrets, lock);
+        const result = rclone(bisyncArgs(pair, backup, bisyncFilters(pair), false, allow), env, secrets, lock);
         const report = bisyncReport(result, startedAt);
         if (report.refused !== null && report.refused.restore) restoreListings(pair, state, () => state.baseline, startedAt);
         bisyncRecords(pair, state, result, report, backup);
@@ -2541,7 +2546,7 @@ function runPairTwoWay(pair, state, env, secrets, lock, address, values) {
         if (pending !== undefined) return pending.kind === "waiting" ? unfinished() : rcloneFailed(state, pending.result);
         if (isPaused(readControl(), pair.id)) return Object.assign(state, { state: "paused" });
     }
-    let { result, refused } = bisync();
+    let { result, refused } = bisync(approval !== undefined);
     // A refusal leaves rclone's listings marked failed and keeps it from
     // removing emptied folders, so a pass follows each one that settled.
     for (let repeats = 0; refused !== null; repeats += 1) {
@@ -2556,6 +2561,9 @@ function runPairTwoWay(pair, state, env, secrets, lock, address, values) {
         if (end.kind === "waiting" || end.kind === "open") return unfinished();
         if (end.kind === "failed") return rcloneFailed(state, end.result);
         if (isPaused(readControl(), pair.id)) return Object.assign(state, { state: "paused" });
+        // A deletion stop protects only this pass. The previous pass and
+        // the work to settle its refusals could already have changed files.
+        sync.mayHaveChanged = true;
         ({ result, refused } = bisync());
     }
     if (!result.ok) {
@@ -2563,7 +2571,7 @@ function runPairTwoWay(pair, state, env, secrets, lock, address, values) {
             state.baseline = null;
             delete state.openFolders;
         }
-        return failed(state, result.kind, { exit: result.exit, mayHaveChanged: result.kind !== "deletion-limit" });
+        return failed(state, result.kind, { exit: result.exit, mayHaveChanged: sync.mayHaveChanged || result.kind !== "deletion-limit" });
     }
     settleOpen(pair, state);
     const folderEnd = settleFolders(sync, folders);
@@ -2600,6 +2608,11 @@ function initializeRefusal(result, pair) {
     case "comparison-incomplete": case "listing-unreadable": action = "Make every file readable and available for a complete comparison before trying again"; break;
     case "comparison-changed": case "control-changed": case "filters-changed": case "roots-changed": case "account-changed":
         action = "Keep these folders, account and sync settings unchanged, then review setup again"; break;
+    case "preview-failed":
+        if (result.cause === "offline") action = "VGS lost the connection to Google Drive during the preview. Check your connection, then try setup again";
+        else if (result.cause === "authorization-refused") action = "Google refused the sign-in during the preview. Sign in again, then retry setup";
+        else action = "VGS could not preview the changes. The cause is unknown. Check your connection and access to both folders, then try setup again";
+        break;
     case "confirmation-failed": action = "Open setup in a terminal and answer the confirmation again"; break;
     case "preparation-failed": action = "Make this location writable, then review setup again; any copies already moved were kept"; break;
     default: action = "Check the connection and file access, then review setup again";
@@ -2616,7 +2629,7 @@ function initializeVerb(words) {
     const pair = read.pairs.find(p => p.id === id);
     if (pair === undefined) refuse("pair=unknown");
     const fd = lockFd(pairLock(id), ["-n"]);
-    if (fd === null) { process.stdout.write("pair=" + id + " result=busy\n"); process.exit(EXIT_BUSY); }
+    if (fd === null) { process.stderr.write("pair=" + id + " result=busy\n"); process.exit(EXIT_BUSY); }
     try {
         const control = readControl();
         if (control.error) initializeRefusal({ kind: "control-unreadable" }, pair);
@@ -2655,8 +2668,8 @@ function initializeVerb(words) {
         const previewArgs = bisyncArgs(pair, backup, previewFilters, true).filter(arg => !before.access || arg !== "--check-access");
         try { preview = rclone(previewArgs.concat(["--resync", "--resync-mode", "newer", "--dry-run"]), env, secrets, fd); }
         finally { fs.rmSync(previewFilters, { force: true }); }
+        if (!preview.ok) initializeRefusal({ kind: "preview-failed", cause: preview.kind }, pair);
         process.stdout.write(preview.stderr);
-        if (!preview.ok) initializeRefusal({ kind: "preview-failed" }, pair);
         // The declaration's TUI owns this visible terminal. No unattended
         // mode, argv --yes, or setting write supplies initialization consent.
         const promptEnv = { VGS_TUI_LIB: process.env.VGS_TUI_LIB || "" };
@@ -2781,66 +2794,279 @@ function initializeVerb(words) {
     }
 }
 
+// A widened limit is a single, attended first pass. Only an intact stop
+// and both original listings may supply a review. No permission is saved.
+function stoppedPair(id) {
+    const read = readPairs();
+    const pair = read.pairs.find(p => p.id === id);
+    const control = readControl();
+    if (read.error !== null || pair === undefined || control.error || !control.twoWaySync || control.modeAdmitted !== true)
+        refuse("allow=not-stopped");
+    if (isPaused(control, id)) refuse("allow=paused");
+    const state = readPairState(id);
+    if (state.state !== "error" || state.route !== "two-way" || state.lastError?.kind !== "deletion-limit"
+        || state.lastError.operation !== "two-way" || state.startedAt !== null || state.waitingForLogin)
+        refuse("allow=not-stopped");
+    if (bindingReason(pair, state) !== null || !Array.isArray(state.baseline.shortcuts)) refuse("allow=binding");
+    if (state.openFolders !== undefined || !baselineEvidence(pair).ok) refuse("allow=incomplete");
+    const credential = readCredential();
+    if (credential.kind !== "found") refuse("allow=credentials");
+    return { pair, state, credential };
+}
+
+function reviewable(text) {
+    return typeof text === "string" && text.trim() === text && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\uFFFD]/u.test(text);
+}
+
+// Compare the actual dry-run queue with the two complete filtered listings.
+// A queued delete must have one surviving, unchanged file and a matching
+// original on both sides. No inference from the original percentage.
+function reviewedFiles(result, history, current) {
+    const report = bisyncReport(result);
+    const lines = result.stderr.replace(/\x1b\[[0-9;]*m/g, "");
+    // rclone 1.76.1 local bisync --dry-run prints a final file and directory
+    // count, including skipped moves into backup. A partial queue is unsafe.
+    const totals = Array.from(lines.matchAll(/^Deleted:\s+(\d+) \(files\),\s+(\d+) \(dirs\)/gm));
+    if (totals.length !== 1 || Number(totals[0][1]) !== report.queued.size || totals[0][2] !== "0"
+        || (lines.match(/\bQueue delete\s+-/g) || []).length !== report.queued.size
+        || !lines.includes("Bisync successful") || /\b(?:ERROR|CRITICAL|WARNING)\s*:/.test(lines))
+        refuse("allow=incomplete");
+    const files = [];
+    for (const [name, side] of report.queued) {
+        if (!relativePath(name) || !reviewable(name) || path.posix.basename(name) === "RCLONE_TEST") refuse("allow=ambiguous");
+        const index = side === "Path1" ? 0 : 1;
+        const item = current[index].get(name);
+        if (!item || item.IsDir || current[1 - index].has(name)
+            || history.some(list => list.files.get(name) !== listedMd5(item))) refuse("allow=incomplete");
+        files.push({ side: index === 0 ? "local" : "drive", path: name });
+    }
+    if (files.length === 0) refuse("allow=changed");
+    for (const [index, list] of current.entries()) {
+        for (const [name, item] of list) {
+            const other = current[1 - index].get(name);
+            if (item.IsDir) {
+                if (!other?.IsDir) refuse("allow=incomplete");
+            } else if (other === undefined && report.queued.get(name) !== "Path" + (index + 1)) {
+                refuse("allow=incomplete");
+            }
+        }
+        if (![...list.values()].some(item => !item.IsDir && path.posix.basename(item.Path) !== "RCLONE_TEST" && !report.queued.has(item.Path)))
+            refuse("allow=all-files");
+    }
+    return files.sort((a, b) => a.side === b.side ? (a.path < b.path ? -1 : 1) : a.side < b.side ? -1 : 1);
+}
+
+// Copy only the real last-good listings to a private workdir. A dry run
+// writes its own .lst-dry and recovery artifacts, never the live history.
+function dryDeletionQueue(pair, history, env, secrets, fd) {
+    const dir = fs.mkdtempSync(path.join(pairDir(pair.id), ".preview-"));
+    try {
+        const stem = path.basename(listingStem(pair));
+        for (const [index, original] of history.entries())
+            fs.writeFileSync(path.join(dir, stem + ".path" + (index + 1) + ".lst"), original.bytes, { mode: 0o600 });
+        const args = bisyncArgs(pair, path.join(dir, "backup"), bisyncFilters(pair), false, true);
+        args[args.indexOf("--workdir") + 1] = dir;
+        return rclone(args.concat("--dry-run"), env, secrets, fd);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+// Sample only after sorting the complete names. Count code points so a
+// displayed ellipsis never splits a surrogate pair.
+function sampleName(name) {
+    const points = Array.from(name);
+    return points.length > 96 ? points.slice(0, 95).join("") + "…" : name;
+}
+
+function deletionGroups(files) {
+    const groups = [];
+    for (const side of ["drive", "local"]) {
+        const paths = files.filter(file => file.side === side).map(file => file.path);
+        if (paths.length === 0) continue;
+        const folders = new Map();
+        for (const name of paths) {
+            const folder = path.posix.dirname(name);
+            if (!folders.has(folder)) folders.set(folder, []);
+            folders.get(folder).push(path.posix.basename(name));
+        }
+        const ordered = [...folders.keys()].sort().map(folder => ({ path: folder, names: folders.get(folder) }));
+        groups.push({ side, paths, folders: ordered });
+    }
+    return groups;
+}
+
+function deletionSummary({ side, paths, folders }) {
+    return { side, count: paths.length, folderCount: folders.length,
+        folders: folders.slice(0, 4).map(folder => ({ path: sampleName(folder.path), count: folder.names.length })),
+        files: paths.slice(0, 4).map(sampleName) };
+}
+
+// Names are data on the terminal or the pager's stdin, never arguments.
+// The question must wait for a complete write or a successful pager exit.
+function showDeletions(pair, groups) {
+    const lines = ["Local folder: " + pair.local, "Google Drive folder: " + pair.remote];
+    for (const group of groups) {
+        lines.push("", (group.side === "drive" ? "Google Drive" : "This computer") + " (" + group.paths.length + ")");
+        for (const folder of group.folders) {
+            lines.push("  " + folder.path + " (" + folder.names.length + ")");
+            for (const name of folder.names) lines.push("    " + name);
+        }
+    }
+    const text = lines.join("\n") + "\n";
+    const pager = lines.length > (process.stdout.rows || 24) ? which("less") : null;
+    if (pager !== null) {
+        const result = run(pager, ["--"], { input: text, stdio: ["pipe", "inherit", "inherit"],
+            env: childEnv({ TERM: process.env.TERM || "dumb", LESSSECURE: "1", LESSHISTFILE: "-" }) });
+        if (result.error || result.status !== 0) refuse("allow=confirmation");
+    } else {
+        try { fs.writeFileSync(1, text); }
+        catch (_error) { refuse("allow=confirmation"); }
+    }
+}
+
+function deletionPlan(id, fd) {
+    const { pair, state, credential } = stoppedPair(id);
+    if (![pair.label, pair.local, pair.remote].every(reviewable)) refuse("allow=ambiguous");
+    const env = rcloneEnv(credential.values);
+    const secrets = CREDENTIAL_PARTS.map(part => credential.values[part]);
+    const identity = pairIdentity(pair, env, secrets, fd, credential.address);
+    if (!identity.ok || !sameBinding(state.baseline, identity.binding)) refuse("allow=binding");
+    // Normal listings skip shortcuts. A newly hidden path is no proof of
+    // deletion, and the original exclusions must still cover their copies.
+    const shortcuts = shortcutPlan(pair, state, readInventory(id), env, secrets, fd);
+    if (!shortcuts.ok || JSON.stringify(shortcuts.paths) !== JSON.stringify(state.baseline.shortcuts))
+        refuse("allow=" + (shortcuts.kind === "listing-ambiguous" ? "ambiguous" : "incomplete"));
+    const native = nativeListing(pair, env, secrets, fd, state.baseline.shortcuts);
+    if (!native.ok && native.kind === "listing-ambiguous") refuse("allow=ambiguous");
+    if (!native.ok || nativeCollision(pair, native.items) !== null) refuse("allow=incomplete");
+    const history = [1, 2].map(n => readBisyncListing(listingStem(pair) + ".path" + n + ".lst"));
+    if (history.includes(null)) refuse("allow=incomplete");
+    const current = [pair.local, remotePath(pair)].map((root, index) => {
+        const listed = readListing(root, ordinaryArgs(pair), env, secrets, fd);
+        if (!listed.ok) refuse("allow=" + (listed.kind === "listing-ambiguous" ? "ambiguous" : "incomplete"));
+        for (const item of listed.items) {
+            if (!reviewable(item.Path)) refuse("allow=ambiguous");
+            if (!item.IsDir && (!/^[0-9a-f]{32}$/.test(listedMd5(item) || "") || history[index].files.get(item.Path) !== listedMd5(item)))
+                refuse("allow=incomplete");
+        }
+        return new Map(listed.items.map(item => [item.Path, item]));
+    });
+    if (!current.every(list => [...list.values()].some(item => !item.IsDir && path.posix.basename(item.Path) === "RCLONE_TEST")))
+        refuse("allow=incomplete");
+    const preview = dryDeletionQueue(pair, history, env, secrets, fd);
+    if (!preview.ok) refuse("allow=preview-failed");
+    const files = reviewedFiles(preview, history, current);
+    const evidence = current.map(list => [...list.values()].sort(byPath).map(i => [i.Path, i.ID, i.Size, i.ModTime, listedMd5(i)]));
+    const digest = crypto.createHash("sha256").update(JSON.stringify([pair, state.lastAttempt, state.lastError, state.baseline,
+        history.map(list => list.bytes.toString("utf8")), evidence, files])).digest("hex");
+    const groups = deletionGroups(files);
+    return { pair, state, credential, identity, native, groups, digest };
+}
+
+function allowVerb(words, attended) {
+    if (words.length !== (attended ? 4 : 2) || words[0] !== "--pair" || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(words[1])
+        || attended && (words[2] !== "--digest" || !/^[0-9a-f]{64}$/.test(words[3]))) bad("allow=arguments");
+    if (attended && (!process.stdin.isTTY || !process.stdout.isTTY || !process.env.VGS_TUI_LIB)) refuse("allow=terminal");
+    const id = words[1];
+    const fd = lockFd(pairLock(id), ["-n"]);
+    if (fd === null) {
+        process.stderr.write("google-drive: refused: allow=busy\n");
+        process.exit(EXIT_BUSY);
+    }
+    try {
+        const plan = deletionPlan(id, fd);
+        if (!attended) return process.stdout.write(JSON.stringify({ pair: id, digest: plan.digest, sides: plan.groups.map(deletionSummary) }) + "\n");
+        if (plan.digest !== words[3]) refuse("allow=changed");
+        const { pair, groups } = plan;
+        showDeletions(pair, groups);
+        const counts = ["drive", "local"].map(side => String(groups.find(group => group.side === side)?.paths.length || 0));
+        const promptEnv = { VGS_TUI_LIB: process.env.VGS_TUI_LIB };
+        for (const key of Object.keys(process.env))
+            if (key.startsWith("GUM_")) promptEnv[key] = process.env[key];
+        const confirmed = run("/usr/bin/bash", [path.join(__dirname, "..", "tui", "allow-once.sh"), "--confirm", ...counts],
+            { stdio: ["inherit", "inherit", "inherit"], env: childEnv(promptEnv) });
+        if (confirmed.status === 1) return process.stdout.write("Canceled. VGS made no changes to either folder.\n");
+        if (confirmed.status !== 0) refuse("allow=confirmation");
+        const checked = deletionPlan(id, fd);
+        if (checked.digest !== plan.digest || JSON.stringify(checked.credential) !== JSON.stringify(plan.credential)) refuse("allow=changed");
+        const result = runLockedPair(pair, fd, checked);
+        if (result !== "idle" || readPairState(id).lastSuccess === checked.state.lastSuccess) refuse("allow=sync-failed");
+        log("allow=completed pair=" + id);
+        process.stdout.write("This folder pair synced once. The usual limit applies again.\n");
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
 // One pair under its lock: `busy` when another run holds it.
 function runPair(pair, control) {
     if (isPaused(control, pair.id)) return "paused";
     const fd = lockFd(pairLock(pair.id), ["-n"]);
     if (fd === null) return "busy";
     try {
-        control = readControl();
-        if (isPaused(control, pair.id)) return "paused";
-        // A normal On hold must not rewrite unreadable historical evidence
-        // into an empty, apparently valid first-baseline record.
-        if (control.twoWaySync && !plain(readPairState(pair.id).baseline) && !baselineEvidence(pair).ok) {
-            log("pair=" + pair.id + " error=baseline-evidence-unreadable");
-            return "error";
-        }
-        let earlier = null;
-        let state = withStateLock(() => {
-            earlier = readPairState(pair.id);
-            const route = control.twoWaySync ? "two-way" : "copy";
-            const begun = Object.assign(readPairState(pair.id), { state: "running", route: route, operation: route, startedAt: now(), lastAttempt: now() });
-            writePairState(pair.id, begun);
-            writeStatus();
-            return begun;
-        });
-        const historical = new Set((state.records || []).map(recordKey));
-        const credential = readCredential();
-        // A pass before login, from a user manager that lingers, finds the
-        // keyring locked until PAM unlocks it at login: no sign-in need.
-        // The pair keeps what it read before and is owed a pass, which
-        // the first `status` in the session starts (startOwedPass).
-        if (credential.kind === "locked" && loginSession() === "none") {
-            withStateLock(() => {
-                writePairState(pair.id, Object.assign(earlier, { waitingForLogin: true }));
-                writeStatus();
-            });
-            return "waiting";
-        }
-        if (credential.kind === "found") {
-            const secrets = CREDENTIAL_PARTS.map(part => credential.values[part]);
-            const env = rcloneEnv(credential.values);
-            state = state.route === "two-way"
-                ? runPairTwoWay(pair, state, env, secrets, fd, credential.address, credential.values)
-                : runPairCopy(pair, state, env, secrets, fd, credential.address);
-        } else {
-            const kind = credential.kind === "unavailable" ? credential.reason : "credential-" + credential.kind;
-            state = failed(state, kind, { account: credential.account, mayHaveChanged: false });
-        }
-        state.startedAt = null;
-        delete state.waitingForLogin;
-        state.records = (state.records || []).map(r => r.operation === undefined && !historical.has(recordKey(r))
-            ? Object.assign(r, { operation: state.route }) : r);
-        if (state.lastError !== null && state.lastError.operation === undefined) state.lastError.operation = state.route;
-        withStateLock(() => {
-            carryDismissals(pair.id, readPairState(pair.id).records || [], state.records || []);
-            writePairState(pair.id, state);
-            writeStatus();
-        });
-        return state.state;
+        return runLockedPair(pair, fd);
     } finally {
         fs.closeSync(fd);
     }
+}
+
+function runLockedPair(pair, fd, approval) {
+    const control = readControl();
+    if (isPaused(control, pair.id)) return "paused";
+    // A normal On hold must not rewrite unreadable historical evidence
+    // into an empty, apparently valid first-baseline record.
+    if (control.twoWaySync && !plain(readPairState(pair.id).baseline) && !baselineEvidence(pair).ok) {
+        log("pair=" + pair.id + " error=baseline-evidence-unreadable");
+        return "error";
+    }
+    let earlier = null;
+    let state = withStateLock(() => {
+        earlier = readPairState(pair.id);
+        if (approval) {
+            const fresh = stoppedPair(pair.id);
+            if (JSON.stringify(fresh) !== JSON.stringify({ pair, state: approval.state, credential: approval.credential })) refuse("allow=changed");
+        }
+        const route = approval !== undefined || control.twoWaySync ? "two-way" : "copy";
+        const begun = Object.assign(readPairState(pair.id), { state: "running", route: route, operation: route, startedAt: now(), lastAttempt: now() });
+        writePairState(pair.id, begun);
+        writeStatus();
+        return begun;
+    });
+    const historical = new Set((state.records || []).map(recordKey));
+    const credential = approval ? approval.credential : readCredential();
+    // A pass before login, from a user manager that lingers, finds the
+    // keyring locked until PAM unlocks it at login: no sign-in need.
+    // The pair keeps what it read before and is owed a pass, which
+    // the first `status` in the session starts (startOwedPass).
+    if (credential.kind === "locked" && loginSession() === "none") {
+        withStateLock(() => {
+            writePairState(pair.id, Object.assign(earlier, { waitingForLogin: true }));
+            writeStatus();
+        });
+        return "waiting";
+    }
+    if (credential.kind === "found") {
+        const secrets = CREDENTIAL_PARTS.map(part => credential.values[part]);
+        const env = rcloneEnv(credential.values);
+        state = state.route === "two-way"
+            ? runPairTwoWay(pair, state, env, secrets, fd, credential.address, credential.values, approval)
+            : runPairCopy(pair, state, env, secrets, fd, credential.address);
+    } else {
+        const kind = credential.kind === "unavailable" ? credential.reason : "credential-" + credential.kind;
+        state = failed(state, kind, { account: credential.account, mayHaveChanged: false });
+    }
+    state.startedAt = null;
+    delete state.waitingForLogin;
+    state.records = (state.records || []).map(r => r.operation === undefined && !historical.has(recordKey(r))
+        ? Object.assign(r, { operation: state.route }) : r);
+    if (state.lastError !== null && state.lastError.operation === undefined) state.lastError.operation = state.route;
+    withStateLock(() => {
+        carryDismissals(pair.id, readPairState(pair.id).records || [], state.records || []);
+        writePairState(pair.id, state);
+        writeStatus();
+    });
+    return state.state;
 }
 
 // The converter step of a doubled name's `version` (D107). A record
@@ -3898,36 +4124,40 @@ function pairRemoveVerb(words) {
 
 const verb = process.argv[2];
 const rest = process.argv.slice(3);
-if (verb === "migrate") {
+// A preview cannot migrate records or refresh the hourly service.
+if (verb === "deletion-preview" || verb === "allow-once") {
+    allowVerb(rest, verb === "allow-once");
+} else if (verb === "migrate") {
     if (rest.length !== 1 || rest[0] !== "disabled") bad("migration=argument");
     migrateRenameIfNeeded("disabled");
     if (exists(RENAME_PENDING)) holdRename("reason=disabled-incomplete");
     process.exit(0);
-}
-const renamed = migrateRenameIfNeeded();
-migratePairListIfNeeded();
-const converted = migratePairStatesIfNeeded();
-migrateModeIfNeeded();
-migrateStatusIfNeeded(renamed || converted);
-if (verb !== "install" && verb !== "service-mode" && verb !== "initialize") refreshStaleInstallIfNeeded();
-switch (verb) {
-case "run": runVerb(rest); break;
-case "initialize": initializeVerb(rest); break;
-case "service-mode": serviceModeVerb(rest); break;
-case "status": statusVerb(rest); break;
-case "attention-seen": attentionSeenVerb(rest); break;
-case "dismiss": dismissVerb(rest); break;
-case "dismiss-all": dismissAllVerb(rest); break;
-case "probe": probeVerb(rest); break;
-case "authorize": authorizeVerb(rest); break;
-case "sign-out": signOutVerb(rest); break;
-case "install": installVerb(rest); break;
-case "start": startVerb(rest); break;
-case "pause": pauseVerb(rest, true); break;
-case "resume": pauseVerb(rest, false); break;
-case "pairs": pairsVerb(rest); break;
-case "pairs-reset": pairsResetVerb(rest); break;
-case "pair-add": pairAddVerb(rest); break;
-case "pair-remove": pairRemoveVerb(rest); break;
-default: bad("verb=" + (verb || "missing"));
+} else {
+    const renamed = migrateRenameIfNeeded();
+    migratePairListIfNeeded();
+    const converted = migratePairStatesIfNeeded();
+    migrateModeIfNeeded();
+    migrateStatusIfNeeded(renamed || converted);
+    if (verb !== "install" && verb !== "service-mode" && verb !== "initialize") refreshStaleInstallIfNeeded();
+    switch (verb) {
+    case "run": runVerb(rest); break;
+    case "initialize": initializeVerb(rest); break;
+    case "service-mode": serviceModeVerb(rest); break;
+    case "status": statusVerb(rest); break;
+    case "attention-seen": attentionSeenVerb(rest); break;
+    case "dismiss": dismissVerb(rest); break;
+    case "dismiss-all": dismissAllVerb(rest); break;
+    case "probe": probeVerb(rest); break;
+    case "authorize": authorizeVerb(rest); break;
+    case "sign-out": signOutVerb(rest); break;
+    case "install": installVerb(rest); break;
+    case "start": startVerb(rest); break;
+    case "pause": pauseVerb(rest, true); break;
+    case "resume": pauseVerb(rest, false); break;
+    case "pairs": pairsVerb(rest); break;
+    case "pairs-reset": pairsResetVerb(rest); break;
+    case "pair-add": pairAddVerb(rest); break;
+    case "pair-remove": pairRemoveVerb(rest); break;
+    default: bad("verb=" + (verb || "missing"));
+    }
 }

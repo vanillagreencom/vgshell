@@ -8,7 +8,7 @@ Dev Tools installs, updates, pins and removes developer tools: coding agents, ap
 
 - A list of tools with search and Installed, Updates and Not installed filters.
 - Install, update or remove a tool. Keep version holds a tool at its version until you choose Allow updates, and Roll back puts its earlier version back. Each change runs in a floating terminal.
-- Update all updates every tool you have not pinned.
+- The heading and the Update button count only installed, unpinned tools in the catalog that offer Update and for which mise reports a newer version.
 - A Dev Tools category in the launcher that installs a missing tool before it starts it.
 
 ## Setup

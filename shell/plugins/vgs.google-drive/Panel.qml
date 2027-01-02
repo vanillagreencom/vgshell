@@ -55,6 +55,9 @@ Item {
     // qml-unit run, 2026-10-18).
     readonly property var header: known ?Logic.panelHeader(cloud, now, Timestamp.text) : null
     readonly property var callout: known ? Logic.problemCallout(cloud, now, shell.status.values) : null
+    readonly property var deletion: known && cloud.deletion !== undefined && !cloud.modePending ? cloud.deletion : null
+    readonly property var deletionPair: deletion !== null && deletion.action !== undefined
+        ? cloud.pairs.find(pair => pair.id === deletion.action.args[0]) : null
     readonly property var content: known ? Logic.panelContent(cloud, now) : ({ kind: "text", text: "" })
     readonly property string body: content.kind === "text" ? content.text : ""
     readonly property var review: known ? Logic.reviewView(cloud) : ({ needs: [], notes: [], notesLine: "", moreNeeds: "", moreNotes: "" })
@@ -77,18 +80,18 @@ Item {
 
     // Sync now, Pause or Resume through the service; answers its reply.
     function ask(name) {
-        return answered(shell.ipc.call(name, ""), "VGS could not reach the Google Drive sync.");
+        return answered(shell.ipc.call(name, ""), name);
     }
 
     // Dismiss through the service: the row of KEY, which needs no action.
     function dismiss(key) {
-        return answered(shell.ipc.call("dismiss", key), "VGS could not remove the file from the list.");
+        return answered(shell.ipc.call("dismiss", key), "dismiss");
     }
 
     // Dismiss all through the service: every row that needs no action, in
     // one runner call over the whole record.
     function dismissAll() {
-        return answered(shell.ipc.call("dismiss-all", ""), "VGS could not remove the files from the list.");
+        return answered(shell.ipc.call("dismiss-all", ""), "dismiss-all");
     }
 
     // The first focus stop after FROM that is not in the fold of the rows
@@ -109,16 +112,23 @@ Item {
     // A callout's fix: the plugin's own TUI or a tab of its page. A fix
     // that opened closes the popover, since the user works there now.
     function fix(action) {
-        const reply = action.tui !== undefined
-            ? answered(shell.tui.run(action.tui, action.args), "VGS could not open the window for this step.")
-            : answered(shell.surfaces.openPage("vgs.google-drive", action.tab), "VGS could not show the Google Drive settings.");
-        if (reply === "ok") shell.surfaces.hide("panel");
+        if (action.tui !== undefined) {
+            const opened = answered(shell.tui.run(action.tui, action.args), "window");
+            if (opened === "ok") shell.surfaces.hide("panel");
+            return opened;
+        }
+        const reply = shell.surfaces.openPage("vgs.google-drive", action.tab, answer => {
+            if (answered(answer, "settings") === "ok") shell.surfaces.hide("panel");
+        });
+        if (reply !== "ok") answered(reply, "settings");
         return reply;
     }
 
     // Open FOLDER in the file manager through the core's one route.
     function showFolder(folder) {
-        return answered(shell.tui.edit(folder + "/"), "VGS could not open the folder.");
+        const reply = shell.tui.edit(folder + "/", undefined, answer => answered(answer, "folder"));
+        if (reply !== "ok") answered(reply, "folder");
+        return reply;
     }
 
     // Open FILE, a review row's file on this computer, through the same
@@ -128,7 +138,7 @@ Item {
     // a fix does, since the editor takes the keyboard the popover holds; a
     // file that is gone keeps its row, which says so.
     function openFile(file) {
-        shell.tui.edit(file, undefined, reply => {
+        const started = shell.tui.edit(file, undefined, reply => {
             const end = Logic.openFileEnd(reply);
             if (end === "opened") {
                 problem = "";
@@ -136,15 +146,13 @@ Item {
             } else if (end === "gone") {
                 problem = "";
                 goneFiles = goneFiles.concat([file]);
-            } else {
-                problem = "VGS could not open the file.";
-                console.warn("google-drive panel: " + reply);
-            }
+            } else answered(reply, "file");
         });
+        if (started !== "ok") answered(started, "file");
     }
 
-    function answered(reply, sentence) {
-        problem = reply === "ok" ? "" : sentence;
+    function answered(reply, operation) {
+        problem = Logic.panelProblem(operation, reply);
         if (reply !== "ok") console.warn("google-drive panel: " + reply);
         return reply;
     }
@@ -232,7 +240,7 @@ Item {
                 width: parent.width
                 role: "body"
                 color: Theme.color.danger
-                text: "This file is no longer on this computer."
+                text: "This file is no longer on this computer. Check its folder for a new name or look for it on Google Drive."
                 wrapMode: Text.Wrap
             }
             // visualFocus holds only while Tab, Backtab or a shortcut gave
@@ -340,6 +348,62 @@ Item {
             text: root.callout === null ? "" : PageReference.plain(root.callout.text)
             linkText: root.callout === null || root.callout.action === null ? "" : root.callout.action.label
             onActivated: root.fix(root.callout.action)
+        }
+
+        Label {
+            width: layout.contentWidth
+            visible: root.deletion !== null && root.deletion.problem !== undefined
+            role: "body"
+            text: visible ? root.deletion.problem : ""
+            wrapMode: Text.Wrap
+        }
+
+        Column {
+            width: layout.contentWidth
+            visible: root.deletionPair !== null && root.deletionPair !== undefined
+            spacing: Theme.row.gap
+
+            Label {
+                width: parent.width
+                role: "bodyStrong"
+                textFormat: Text.PlainText
+                text: parent.visible ? root.deletionPair.label : ""
+                wrapMode: Text.Wrap
+            }
+            Label {
+                width: parent.width
+                role: "body"
+                text: "These files would be removed. Review the full list in the terminal before confirming."
+                wrapMode: Text.Wrap
+            }
+            Repeater {
+                model: root.deletionPair ? root.deletion.sides : []
+                Column {
+                    required property var modelData
+                    width: parent.width
+                    spacing: Theme.row.lineGap
+                    Label {
+                        width: parent.width
+                        role: "bodyStrong"
+                        text: (parent.modelData.side === "drive" ? "Google Drive" : "This computer")
+                            + " · " + parent.modelData.count + (parent.modelData.count === 1 ? " file" : " files")
+                            + " in " + parent.modelData.folderCount + (parent.modelData.folderCount === 1 ? " folder" : " folders")
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        width: parent.width
+                        role: "body"
+                        textFormat: Text.PlainText
+                        text: Logic.deletionLines(parent.modelData)
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+            Button {
+                variant: "danger"
+                text: root.deletionPair ? root.deletion.action.label : ""
+                onClicked: root.fix(root.deletion.action)
+            }
         }
 
         Label {

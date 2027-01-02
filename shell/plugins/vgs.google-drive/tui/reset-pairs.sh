@@ -35,6 +35,10 @@ if answer="$(vgs_tui_logged "$log" "$runner" pairs-reset)"; then
 fi
 refusal="$(tail -c "+$((logged + 1))" -- "$log" | grep '^google-drive: refused: ' | tail -n 1)" || refusal=""
 case "$refusal" in
-  *"pairs=valid"*) vgs_tui_success "The list is fine. Nothing was changed." ;;
-  *) vgs_tui_failed "$log" "VGS could not start the folder pair list again."; exit 1 ;;
+  "google-drive: refused: pairs=valid") vgs_tui_success "The list is fine. Nothing was changed." ;;
+  "google-drive: refused: kept=exists") vgs_tui_failed "$log" "The backup name already exists. VGS kept the current list. Wait a moment, then try again."; exit 1 ;;
+  "google-drive: refused: state-lock=timeout") vgs_tui_failed "$log" "VGS waited too long for access to the sync records. Wait for other Google Drive tasks to finish, then try again."; exit 1 ;;
+  *) vgs_tui_failed "$log" "VGS could not confirm the new list. The cause is unknown." \
+    "VGS may have moved the old list or started a new one. Your files stay here and on Google Drive." \
+    "Check the list in Google Drive settings before trying again."; exit 1 ;;
 esac

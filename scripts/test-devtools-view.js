@@ -270,7 +270,58 @@ function verify(logic) {
     same(logic.launchDecision(list({ envs: [row({ id: "rust", name: "Rust", section: "envs", command: null, launch: null, actions: ["install"] })] }), "envs.rust"),
         { kind: "window", payload: JSON.stringify({ row: "envs/rust" }) }, "no launch opens the catalog row");
     same(logic.launchAfterInstall(launcherList, "agents.claude"), { kind: "run", argv: ["xdg-terminal-exec", "claude"] });
-    assert.equal(logic.updateAllCount({ tools: ok(launcherList) }), 2, "Update all skips pinned rows");
+    // The mixed survey and latest answers from the update-all fixture in
+    // test-devtools.sh. The engine maps github:manaflow-ai/cmux-v2 to cmux.
+    const installed = { installed: true, version: "1.0.0", actions: ["update", "remove"] };
+    const mixed = list({
+        agents: [
+            row({ installed: true, version: "2.0.0", pinned: true, actions: ["remove"] }),
+            row({ id: "codex", ...installed }),
+            row({ id: "opencode", ...installed }),
+            row({ id: "gemini" })
+        ],
+        apps: [row({ id: "cmux", ...installed })],
+        envs: [row({ id: "node", ...installed, version: null })]
+    });
+    const latest = { claude: "3.0.0", codex: null, opencode: "1.0.0", gemini: "2.0.0", cmux: "2.0.0", node: "2.0.0" };
+    const updates = ok({ count: 7, packages: [] });
+    const checked = logic.statusValues({ catalog: ok(mixed), latest: ok(latest), updates });
+    assert.equal(checked.outdated, 7, "Settings keeps the package-wide count");
+    assert.equal(logic.updateAllCount(checked.catalog), 1, "only cmux can update");
+    assert.equal(logic.summary(checked.catalog), "mise 2026.9.9 · 5 installed · 1 update");
+    // A previous failed action is a note, not an engine exclusion. A
+    // failed lookup, an unknown version or an unlisted tool is different.
+    const current = row({ ...installed, latest: "3.0.0" });
+    const available = ok({ claude: "2.0.0" });
+    const failedLookup = logic.readAnswer("latest", 3, "", "devtools: refused: mise=failed args=outdated,--bump,--json exit=3");
+    for (const [label, tool, answer, count] of [
+        ["current despite a stale row version", current, ok({ claude: "1.0.0" }), 0],
+        ["available", current, available, 1],
+        ["previous update failed", row({ ...installed, failed: { line: "mise=failed", at: 1 } }), available, 1],
+        ["pinned", row({ ...installed, pinned: true }), available, 0],
+        ["no update action", row({ ...installed, actions: ["remove"] }), available, 0],
+        ["missing", row({ installed: false }), available, 0],
+        ["unknown installation", row({ installed: null, error: "exit=1" }), available, 0],
+        ["unknown installed version", row({ ...installed, version: null }), available, 0],
+        ["empty installed version", row({ ...installed, version: "" }), available, 0],
+        ["missing latest entry", current, ok({}), 0],
+        ["unknown latest version", current, ok({ claude: null }), 0],
+        ["empty latest version", current, ok({ claude: "" }), 0],
+        ["failed lookup", current, failedLookup, 0],
+        ["pending lookup", current, null, 0]
+    ]) {
+        const catalog = { tools: ok(list({ agents: [tool] })), latest: answer, updates };
+        assert.equal(logic.updateAllCount(catalog), count, label + ": button");
+        const suffix = answer === null ? "" : answer.value === null ? " · Update check failed"
+            : count === 1 ? " · 1 update" : " · 0 updates";
+        assert.equal(logic.summary(catalog), "mise 2026.9.9 · " + (tool.installed === true ? 1 : 0) + " installed" + suffix, label + ": heading");
+    }
+    const other = { tools: ok(list({}, [{ id: "claude", ...installed }])), latest: available, updates };
+    assert.equal(logic.updateAllCount(other), 0, "a global tool can share a catalog ID without being an update-all row");
+    assert.equal(logic.summary(other), "mise 2026.9.9 · 1 installed · 0 updates");
+    assert.equal(logic.updateAllCount({ tools: ok(launcherList) }), 0, "no latest answer means no known updates");
+    assert.equal(logic.summary({ tools: ok(launcherList) }), "mise 2026.9.9 · 5 installed");
+    assert.equal(logic.updateAllCount({ tools: failedLookup, latest: available }), 0, "a failed list has no targets");
     assert.equal(logic.writeReportLine(values.catalog), "1 command added; skipped codex foreign");
     const filtered = logic.filteredSections(logic.sections(values.catalog, "", false), "codex", "All").find(section => section.key === "agents");
     same(filtered.rows.map(r => r.id), ["codex"], "search matches command and row id");
@@ -371,10 +422,11 @@ function verify(logic) {
     same(logic.sections(Object.assign({}, catalog, { requirements: { value: null, error: "exit=1" } }), "", false)[0].lines, ["The check failed. Close Dev Tools and open it again to retry."]);
     same(logic.sections({ tools: { value: null, error: "mise=absent" }, requirements: null, vgs: null, updates: null, latest: null, launchers: null }, "", false).map(s => [s.title, s.lines]),
         [["VGS", []]].concat(logic.TOOL_SECTIONS.map(s => [s.title, ["To manage developer tools, VGS needs mise. Use Install to add it."]])), "a failed list names its error in every section");
-    assert.equal(logic.summary(catalog), "mise 2026.9.9 · 2 installed · 3 updates");
+    assert.equal(logic.summary(catalog), "mise 2026.9.9 · 2 installed");
     assert.equal(logic.summary(null), "Loading the tools");
     assert.equal(logic.summary({ tools: { value: null, error: "x" }, updates: null, latest: null, launchers: null }), "The tool list failed");
-    assert.equal(logic.summary(Object.assign({}, catalog, { updates: { value: null, error: "timeout=120" } })), "mise 2026.9.9 · 2 installed · Update check failed");
+    assert.equal(logic.summary(Object.assign({}, catalog, { latest: failedLookup })), "mise 2026.9.9 · 2 installed · Update check failed");
+    assert.equal(logic.summary(Object.assign({}, checked.catalog, { updates: failedLookup })), "mise 2026.9.9 · 5 installed · 1 update");
 
     // The window's lines.
     same(logic.runningLines({ remove: { running: true }, install: { running: true }, update: { running: false } }),
@@ -490,7 +542,7 @@ const CONTROLS = [
     ["empty sections are left out", "if (drawn.rows.length > 0 || drawn.lines.length > 0) out.push(drawn);", "out.push(drawn);"],
     ["checks name a failure", "if (failed.length === 0) return", "if (true) return"],
     ["a self status's own error fails its check", '    if (name === "vgs" && answer.value.error !== null) return answer.value.error;\n', ""],
-    ["summary names a failed update check", '    else if (updates !== null) parts.push("Update check failed");\n', ""],
+    ["summary names a failed update check", '    if (catalog.latest.value === null) parts.push("Update check failed");', '    if (catalog.latest.value === null) parts.push("");'],
     ["the missing key sorts its owners", "Object.keys(missing).sort().map(", "Object.keys(missing).map("],
     ["busy says nothing", 'if (/^refused: tui=\\S+ reason=busy$/.test(reply)) return "";', ""],
     ["settings use their own failure context", 'if (context === "setting")', 'if (false)'],
@@ -500,6 +552,10 @@ const CONTROLS = [
     ["showInLauncher hides launcher rows", "if (!show || report === null || report === undefined) return [];", "if (report === null || report === undefined) return [];"],
     ["terminal launch uses xdg-terminal-exec", 'return row.kind === "gui" && section !== "terminals" ? launch : ["xdg-terminal-exec"].concat(launch);', "return launch;"],
     ["Update all skips pinned rows", 'row.actions.indexOf("update") !== -1 && row.pinned !== true', 'row.actions.indexOf("update") !== -1'],
+    ["Update all skips current versions", '&& version !== row.version;', ';'],
+    ["Update all skips unknown installed versions", '&& typeof row.version === "string" && row.version !== ""', ''],
+    ["Update all skips other tools", 'return catalogRows(catalog.tools.value).filter(', 'return listedRows(catalog.tools.value).filter('],
+    ["the heading counts only available updates", 'var count = updateAllCount(catalog);', 'var count = catalog.updates.value.count;'],
     ["failed row carries the last error", "out.lines.push(row.failed.line);", ""],
     ["write report includes skipped commands", 'if (skipped.length > 0) text += "; skipped " + skipped.join(", ");', ""]
 ];
