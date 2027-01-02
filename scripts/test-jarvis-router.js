@@ -833,7 +833,7 @@ esac
             for (const [tool, args, lines] of [
                 ["memory.replace", { ...note, id: "facts/owl\u2028Nothing is deleted.md" },
                     ["Replace the note facts/owl Nothing is deleted.md?", "Once the new text is saved, the old text is gone."]],
-                ["input.key", { chord: "CTRL+\u2028F11" }, ["Press CTRL+ F11?"]]
+                ["input.key", { chord: "CTRL+\n\u2028F11" }, ["Press CTRL+  F11?"]]
             ]) {
                 const w = make(implementation, Session, { profile: "cautious", executors: ["memory-write", "guidance"] });
                 w.call(tool, args);
@@ -845,6 +845,34 @@ esac
             scoped.call("input.key", { chord: "CTRL+ALT+F11" });
             assert.equal(scoped.runner.state.approval.text, "Press CTRL+ALT+F11?\nYour yes also lets Jarvis click and type in editor"
                 + " until this conversation ends, without asking again.");
+        }],
+        // A card shows each character that draws nothing as a space, and the call
+        // that starts keeps it. Signs that are seen, an emoji's form, LF, a tab
+        // and CRLF as one line break stay.
+        ["unseen-characters", implementation => {
+            const unseen = "\u202e\u2066\u200f\u061c\u200b\u00ad\u{e0041}\u3164\u2800\u2028\u2029\u0085";
+            const value = "one" + unseen + "two \u2764\ufe0f \u0600\u0661 \u06dd";
+            const drawn = "one" + " ".repeat(12) + "two \u2764\ufe0f \u0600\u0661 \u06dd";
+            const cwd = fixtures.project;
+            for (const [tool, args, text, details = ""] of [
+                ["shell.argv", { argv: [value], cwd, network: true }, "Run this command?\n[\"" + drawn + "\"]\nin " + cwd
+                    + "\nIt can use the internet and your local network."],
+                ["shell.line", { line: value, cwd, network: true }, "Run these commands?\n" + drawn + "\nin " + cwd
+                    + "\nThey can use the internet and your local network."],
+                ["task.start", { goal: value, cwd }, "Start this task?\n" + drawn + "\nin " + cwd],
+                ["files.write", { path: path.join(cwd, "new"), text: value }, "Write new?\n" + path.join(cwd, "new")
+                    + "\nA file with this name is replaced.\nText:\n" + drawn],
+                ["fleet.request", { text: "a\r\nb\tc\rd\n" + value }, "Send this to Jarvis in the terminal?\na\nb\tc d\n" + drawn],
+                ["screen.task", { name: "Reply to\u202eDana now", task: "one\u202e\u200btwo" }, "Reply to Dana now?\nSkydive, an AI of OpenAI, sees this display"
+                    + " and clicks and types on it until it is done or you stop it.\nJarvis can’t tell if Skydive types in a password field.",
+                    "Skydive clicks and types until it is done or you stop it.\none  two"]
+            ]) {
+                const w = make(implementation, Session, { profile: "cautious", executors: ["task", "guidance", "screen-task"] });
+                assert.equal(w.call(tool, args).kind, "held", tool);
+                assert.deepEqual([w.runner.state.approval.text, w.runner.state.approval.details], [text, details], tool);
+                w.show(); w.time(700); w.confirm();
+                assert.deepEqual(w.starts.map(call => call.args), [args], tool + ": the call that starts keeps its value");
+            }
         }],
         // The AI model reads the tool table's own sentence, never the card's.
         ["plain-questions-offer", implementation => {
@@ -1967,6 +1995,7 @@ esac
                 '({ text: "model text", verb: "Type" })', "typed-sentence"],
             ["window-active-sentence", 'args.window === "active"', "false", "window-target-sentence"],
             ["window-class-sentence", 'args.window.startsWith("class:")', "false", "window-target-sentence"],
+            ["unseen-characters-shown", "text: Policy.visible(text)", "text", "unseen-characters"],
             ["scroll-place-sentence", 'args.x === undefined', "true", "plain-questions"],
             ["proposer-judged", 'if (request.proposer !== undefined && (request.proposer !== "matcher" || request.kind !== "tool-call"))', "if (false)", "matcher"],
             ["proposer-before", 'confirmed: value.confirmed, outcome: "pending", ...proposer(value) }', 'confirmed: value.confirmed, outcome: "pending" }', "matcher"],

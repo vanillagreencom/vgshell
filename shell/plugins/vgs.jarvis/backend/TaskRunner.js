@@ -13,6 +13,7 @@ const cp = require("node:child_process");
 const Tasks = require("./Tasks.js");
 const Profiles = require("./AgentProfiles.js");
 const Relay = require("./TaskRelay.js");
+const Policy = require("./Policy.js");
 
 const LAUNCH_MS = 20000;
 // A task with no started record after this is lost; its spec is stale.
@@ -442,7 +443,10 @@ function create({ directories, engine, backend, profiles = Profiles.TABLE, setti
     }
 
     /** The unanswered hooks that hold a prompt for the user. */
-    function held() { return closed ? [] : Relay.pending(prompts, clock.now()); }
+    // The console, a notification and the voice ask by this text.
+    function held() {
+        return closed ? [] : Relay.pending(prompts, clock.now()).map(prompt => ({ ...prompt, text: Policy.visible(prompt.text) }));
+    }
 
     /** Only the user's IPC answer enters here. The brain has no answer tool. */
     function answer(task, prompt, value) {

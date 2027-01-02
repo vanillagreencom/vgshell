@@ -253,6 +253,11 @@ world(() => {
     }
     assert.deepEqual(["shell.line:exec:cwd=/x", "application:a", "site:https%3A//a", "release:screen:recipient=p|a|https%3A//o", forwardKey].map(Policy.grantKind),
         ["shell.line:exec", "application", "site", "release:screen", "fleet.forward"], "an audit names a key's kind alone");
+    // The line shows a character that draws nothing as a space; its key keeps it.
+    const unseen = path.join(home, "a\u202e\u200bb");
+    fs.mkdirSync(unseen, { recursive: true });
+    const marked = Policy.decide(call("shell.line", { line: "echo literal", cwd: unseen, network: false }), context);
+    assert.deepEqual([marked.grant, marked.line.slice(-5)], ["shell.line:exec:cwd=" + unseen, "/a  b"], "always allow: an unseen character");
     // A key's line names the whole permission: what, and who receives it,
     // in one printable line of at most 200 UTF-16 units. Its words stand
     // whole; only a path or a name that has no room loses its middle.

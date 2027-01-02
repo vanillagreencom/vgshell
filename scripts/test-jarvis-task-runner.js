@@ -401,7 +401,8 @@ const answer = spawnFixture("python3", ["-I", "-c", "import os; os._exit(23)"],
         assert.notEqual(changed, source);
         const copy = path.join(root, "control-" + name);
         fs.mkdirSync(copy);
-        for (const entry of ["Tasks.js", "task-event", "TaskRelay.js", "claude-hook", "TaskRunner.js", "AgentProfiles.js", "task-run.py"])
+        for (const entry of ["Tasks.js", "task-event", "TaskRelay.js", "claude-hook", "TaskRunner.js", "AgentProfiles.js", "task-run.py",
+            "Policy.js", "Tools.js", "Redact.js"])
             fs.copyFileSync(path.join(backend, entry), path.join(copy, entry));
         fs.writeFileSync(path.join(copy, file), changed);
         await assert.rejects(async () => check({ Runner: require(path.join(copy, "TaskRunner.js")),
@@ -548,7 +549,7 @@ const answer = spawnFixture("python3", ["-I", "-c", "import os; os._exit(23)"],
             const event = kind === "permission" ? "PermissionRequest" : "Stop";
             const input = { session_id: "fixture", transcript_path: "/fixture", cwd,
                 hook_event_name: event, ...(kind === "permission" ? { tool_name: "Bash", tool_input: {} }
-                    : { stop_hook_active: false, last_assistant_message: "Which branch?" }) };
+                    : { stop_hook_active: false, last_assistant_message: "Which\u202ebranch?" }) };
             const answer = kind === "permission" ? { v: 1, kind: "allow" } : { v: 1, kind: "reply", text: "main" };
             producer("create", id, { goal: "Fixture goal", cwd, agent: "fixture", account: "" });
             const child = cp.spawn(process.execPath, [hook, "--state", directories.state, "--prompts", prompts,
@@ -565,6 +566,7 @@ const answer = spawnFixture("python3", ["-I", "-c", "import os; os._exit(23)"],
                 child.stdin.end(JSON.stringify(input));
                 const prompt = await until("held " + kind, () => w.runner.held().find(item => item.task === id));
                 assert.equal(prompt.kind, kind);
+                if (kind === "question") assert.equal(prompt.text, "Which branch?", "an unseen character shows as a space");
                 await w.runner.observe();
                 assert.ok(w.seen.prompts.at(-1).some(item => item.id === prompt.id));
                 w.runner.close();

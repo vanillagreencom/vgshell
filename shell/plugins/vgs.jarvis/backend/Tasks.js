@@ -361,7 +361,9 @@ class Store {
 // TaskRunner's observation already owns the reads; the console gets only
 // this bounded projection, never a second task-store reader.
 function rows(views) {
-    const line = (value, limit) => value.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, limit);
+    // Only the daemon calls this. The engine copy of this file has no Policy.js.
+    const { visible } = require("./Policy.js");
+    const line = (value, limit) => visible(value).replace(/[\n\t]/g, " ").slice(0, limit);
     return views.slice().sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id)).slice(0, 16)
         .map(task => ({ id: task.id, goal: line(task.goal, 200), agent: line(task.agent, 128), state: task.state,
             failure: task.turn.kind === "turn-failed" ? line(task.turn.failure, 128)

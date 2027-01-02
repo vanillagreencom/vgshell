@@ -244,6 +244,15 @@ world(() => {
     assert.equal(writes.read(["facts/proposed.md"]).body.notes[0].edited, true, "receipt no longer vouches for hand-edited bytes");
     assert.equal(writes.search({ query: "user bytes" }).body.results[0].edited, true);
 
+    // A note that waits shows each character that draws nothing as a space, and the file it saves keeps it.
+    const marked = make();
+    const markedNote = { id: "facts/a\u202eb.md", text: "# One\u200btwo\nx\u202ey\r\nz\n" };
+    marked.writeCall("memory.propose", markedNote, { labels: ["home", "web"], tainted: true });
+    const [shownNote] = marked.installed.pending();
+    assert.deepEqual([shownNote.target, shownNote.title, shownNote.text], ["facts/a b.md", "One two", "# One two\nx y\nz\n"]);
+    assert.deepEqual(marked.installed.confirm(shownNote.id, shownNote.hash), { kind: "confirmed", target: markedNote.id });
+    assert.ok(fs.readFileSync(path.join(marked.folder, "memory", markedNote.id), "utf8").includes("# One\u200btwo\nx\u202ey"));
+
     const tainted = make();
     const pending = tainted.writeCall("memory.propose", { id: "facts/web.md", text: "# Web\nweb-pending-token\n" },
         { labels: ["home", "web"], tainted: true });

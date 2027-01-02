@@ -705,6 +705,16 @@ for revision in ("older", "now"):
         await walk.c.owner.close();
     }
 
+    // A task and its answer show each character that draws nothing as a space.
+    const unseen = client({ run: async () => ({ kind: "exited", code: 0, stderr: "", stdout: JSON.stringify(pageOf({ ...packageRow,
+        title: "a\u202eb", what: "c\u200bd\ne", summary: "f\u2028g", askedBy: { ...packageRow.askedBy, name: "h\u2066i" }, statusText: "j\u00adk",
+        answer: { ...given, text: "l\u200fm" }, links: [{ ...place, kind: "slack", label: "n\u{e0041}o" }] })) }) });
+    await unseen.owner.setHome(home("unseen", 3));
+    const [shownTask] = plain(unseen.pages[0].rows);
+    assert.deepEqual([shownTask.title, shownTask.what, shownTask.summary, shownTask.asker, shownTask.statusText, shownTask.answer.text, shownTask.links],
+        ["a b", "c d\ne", "f g", "h i", "j k", "l m", [{ ...place, kind: "slack", label: "n o" }]]);
+    await unseen.owner.close();
+
     const badPage = client({ run: async (_file, argv) => {
         const page = pageOf(packageRow);
         const second = argv.includes("--cursor");

@@ -29,6 +29,15 @@ function grantKey(key) {
     return typeof key === "string" && require("./Core.js").tuiArguments().valid([key]);
 }
 
+// TEXT as a person reads it where they decide by it, or read what they
+// decided: each character that draws nothing, yet can change the order, the
+// width or the lines of what is drawn, is a space. LF and the tab stay, CRLF
+// is one line break, and a variation selector stays, which chooses an
+// emoji's form. Unicode lists the signs that precede Arabic, Syriac and
+// Kaithi numbers as format characters too, but they are drawn, so they stay.
+const UNSEEN = /(?![\n\t\p{Variation_Selector}\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2\u{110bd}\u{110cd}])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+function visible(text) { return text.replace(/\r\n/g, "\n").replace(UNSEEN, " "); }
+
 // A saved key's line on its card and in Settings, one printable line of at
 // most LINE_MAX UTF-16 units, the bound of Session.js GRANT_LINE_MAX on the
 // shell's side. LINE is a text, or the list of its parts: a text stands
@@ -37,9 +46,9 @@ function grantKey(key) {
 // it, the longest first.
 const LINE_MAX = 200;
 function grantLine(line) {
-    const control = new RegExp(require("./Core.js").settingValues().CONTROL_OR_SEPARATOR.source, "g");
-    const parts = [line].flat().map(part => typeof part === "string" ? { text: part.replace(control, " "), whole: true }
-        : { text: part.value.replace(control, " "), whole: false });
+    const shown = text => visible(text).replace(/[\n\t]/g, " ");
+    const parts = [line].flat().map(part => typeof part === "string" ? { text: shown(part), whole: true }
+        : { text: shown(part.value), whole: false });
     const values = parts.filter(part => !part.whole).sort((left, right) => left.text.length - right.text.length);
     let room = LINE_MAX - parts.filter(part => part.whole).reduce((sum, part) => sum + part.text.length, 0);
     values.forEach((part, index) => {
@@ -754,6 +763,6 @@ function grantKind(key) {
     return head === "application" || head === "site" || head === "fleet.forward" ? head : head + ":" + second;
 }
 
-module.exports = { grantKind, grantLine, standingForward, inputApprovalTarget, decide, observe, item, summary,
+module.exports = { visible, grantKind, grantLine, standingForward, inputApprovalTarget, decide, observe, item, summary,
     requestAnswer, questionSpeech, answerLine, answerSentences, readerFrame, speechBody, claimed,
     recipients, assertRecipients, release, releaseGrants, earlierWords, labels, SOURCES, TAINT_SOURCES };

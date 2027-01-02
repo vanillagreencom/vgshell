@@ -405,9 +405,11 @@ function install({ router, directory, home, main = () => true, memoryNotes = () 
                         if (record.v !== 1 || record.id !== name.slice(0, -5) || !Tools.memoryNote(record.target)
                                 || !["propose", "replace"].includes(record.kind) || typeof record.text !== "string") continue;
                         const labels = Policy.labels(record.labels);
-                        const title = clipText(printable(parseNote(record.target, record.text).title, path.basename(record.target, ".md")), 128);
-                        entries.push({ id: record.id, target: record.target, kind: record.kind, title, labels,
-                            text: clipText(record.text.replace(/\u0000/g, ""), TEXT_BYTES),
+                        // The console shows these beside Save note, which writes the record.
+                        const target = Policy.visible(record.target);
+                        const title = clipText(printable(Policy.visible(parseNote(record.target, record.text).title), path.basename(target, ".md")), 128);
+                        entries.push({ id: record.id, target, kind: record.kind, title, labels,
+                            text: clipText(Policy.visible(record.text.replace(/\u0000/g, "")), TEXT_BYTES),
                             hash: hashText(text), problem: printable(record.problem, ""), time: record.time ?? "" });
                     } catch { /* one bad inbox file must not hide the others */ }
                 }

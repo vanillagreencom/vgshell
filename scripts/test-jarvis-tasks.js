@@ -75,6 +75,8 @@ function inside() {
     assert.equal(new Tasks.Store(state).read("multiline").goal, multilineGoal);
     assert.throws(() => store.create("empty-goal", { ...data, goal: "" }, engine), /tasks=task-record/);
 
+    // A changed copy of Tasks.js loads what rows() requires from beside it.
+    for (const name of ["Policy.js", "Tools.js", "Redact.js"]) fs.copyFileSync(path.join(path.dirname(file), name), path.join(root, name));
     function control(name, needle, replacement, check) {
         const source = fs.readFileSync(file, "utf8");
         assert.equal(source.split(needle).length - 1, 1, name + " match");
@@ -102,6 +104,7 @@ function inside() {
             assert.deepEqual(logic.rows([task]), [{ id: task.id, goal: "a b " + "g".repeat(196), agent: "fixture",
                 state: task.state, failure, createdAt: 0, endedAt: task.endedAt }], kind);
         }
+        assert.equal(logic.rows([{ ...inputs[0], goal: "fix\u202e\u200bit" }])[0].goal, "fix  it");
         assert.deepEqual(logic.rows([]), []);
     }
     taskRows(Tasks);

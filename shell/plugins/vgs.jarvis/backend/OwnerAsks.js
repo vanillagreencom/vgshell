@@ -6,6 +6,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const Child = require("./Child.js");
+const Policy = require("./Policy.js");
 const SessionCommand = require("./SessionCommand.js");
 
 const COMMAND_MS = 15000;
@@ -81,6 +82,14 @@ function staleCursor(stdout) {
         const result = JSON.parse(stdout);
         return result?.kind === "unavailable" && result.cause === STALE_CURSOR;
     } catch { return false; }
+}
+
+// A task's texts as the console shows them, from ownerTask's row.
+function shown(row) {
+    const { visible } = Policy;
+    return { ...row, title: visible(row.title), what: visible(row.what), summary: visible(row.summary), asker: visible(row.asker),
+        statusText: visible(row.statusText), links: row.links.map(link => ({ ...link, label: visible(link.label) })),
+        answer: row.answer === null ? null : { ...row.answer, text: visible(row.answer.text) } };
 }
 
 function create({ Protocol, environment, publish, publishPage, answer, log, clock = CLOCK, run = Child.run,
@@ -293,7 +302,7 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
                 if (places.size === Protocol.OWNER_ASK_PLACES) break;
                 places.add(place);
             }
-            publishPage({ view, first: cursor === null, rows: page.rows });
+            publishPage({ view, first: cursor === null, rows: page.rows.map(shown) });
             if (page.complete) return { kind: "walked", revision, unread, snoozedCount: page.snoozedCount };
             cursor = page.nextCursor;
         }

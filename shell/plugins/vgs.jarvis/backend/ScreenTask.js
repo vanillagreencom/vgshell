@@ -1299,6 +1299,7 @@ function create({ environment, read, captureHidden, captureRulesMatch, directory
             throw new Error("jarvis: screen-task=call id=" + call.id);
         const { action, stops, engine, speech } = state();
         const duplex = show && engine.kind === "duplex";
+        const name = Policy.visible(show ? "Show " + call.args.name : call.args.name);
         let phase = null;
         const task = { call, action, stops, show, duplex, options: show ? undefined : options, all: !show && options.displays === "all",
             source: duplex ? speech.op : action.brain,
@@ -1345,7 +1346,7 @@ function create({ environment, read, captureHidden, captureRulesMatch, directory
                     task.marked = true;
                     const { monitor, box } = task.view;
                     phase = "ending";
-                    publish({ name: "Show " + call.args.name, phase, sharedWith: "OpenAI", op: action.brain,
+                    publish({ name, phase, sharedWith: "OpenAI", op: action.brain,
                         monitor: monitor.name, marks: value.marks, size: [box.w, box.h], inset: monitor.reserved?.slice(0, 2) ?? [0, 0] });
                 } else task.clear();
                 if (task.shared) observe({ gen: action.gen, op: action.brain }, ["screen"]);
@@ -1356,7 +1357,7 @@ function create({ environment, read, captureHidden, captureRulesMatch, directory
                 if (phase === next || (phase === "ending" && next !== "starting")) return;
                 phase = next;
                 const output = task.show && task.view ? { monitor: task.view.monitor.name, op: action.brain } : {};
-                publish({ name: show ? "Show " + call.args.name : call.args.name, phase, sharedWith: "OpenAI", ...output });
+                publish({ name, phase, sharedWith: "OpenAI", ...output });
             } };
         running = task;
         task.phase("starting");

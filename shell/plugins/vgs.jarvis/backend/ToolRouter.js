@@ -52,10 +52,6 @@ function sentence(call, scope, grant, screen, browser) {
         const value = call.args[field];
         // Without cwd the sandbox runs the command in a new empty folder (Sandbox.js run).
         if (value === undefined) return field === "cwd" && Tools.TABLE[call.id].executor === "sandbox" ? "a new empty folder" : "default";
-        // A card draws a separator as a line break, and a line of its own could
-        // pass for one of the card's. A folder's name and a note's can hold
-        // one, and so can a chord: the key judge trims the space around each key.
-        if (field === "cwd" || field === "id" || field === "chord") return value.replace(new RegExp(require("./Core.js").settingValues().CONTROL_OR_SEPARATOR.source, "g"), " ");
         return typeof value === "string" ? value : canonical(value);
     };
     let text = template.replace(/\{(\w+)\}/g, (_, field) => filled(field));
@@ -69,9 +65,11 @@ function sentence(call, scope, grant, screen, browser) {
             : args.window.startsWith("class:") ? "Close the " + args.window.slice("class:".length) + " window that you used last?"
             : "Close the window with the address " + args.window + "?";
         break;
-    case "memory.replace": text = "Replace the note " + filled("id") + "?\nOnce the new text is saved, the old text is gone."; break;
+    case "memory.replace": text = "Replace the note " + args.id + "?\nOnce the new text is saved, the old text is gone."; break;
     case "fleet.request": text = "Send this to Jarvis in the terminal?\n" + args.text; break;
-    case "input.key": text = "Press " + filled("chord") + "?"; break;
+    // The key judge trims the space around each key, so a chord can hold a
+    // line break, which would start a line of its own.
+    case "input.key": text = "Press " + args.chord.replace(/[\r\n]/g, " ") + "?"; break;
     case "input.click": text = "Click with the " + args.button + " mouse button at " + args.x + ", " + args.y + "?"; break;
     case "input.scroll":
         text = "Scroll " + args.direction + " by " + args.steps
@@ -150,7 +148,7 @@ function sentence(call, scope, grant, screen, browser) {
             + scope.slice(scope.indexOf(":") + 1)
             + " until this conversation ends, without asking again.";
     if (call.id === "browser" && args.command === "fill") text += "\nText:\n" + args.args.text;
-    return { verb: verb[0].toUpperCase() + verb.slice(1), details, text };
+    return { verb: verb[0].toUpperCase() + verb.slice(1), details: Policy.visible(details), text: Policy.visible(text) };
 }
 
 /**
