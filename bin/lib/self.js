@@ -386,7 +386,7 @@ async function migrateEngine(source = path.join(__dirname, "..", ".."), origin =
     }
     if (manager !== "nix" && engineInstalled(found)) return;
     if (manager === "aur" && !found.overlays.some(row => row.id === "aur"))
-        refuse("engine=helper-missing manager=aur", undefined, 1, "Open Settings, Updates after installing an AUR helper.");
+        refuse("engine=helper-missing manager=aur", undefined, 1, "Install paru or yay first, then open Updates in Settings.");
     let scratch, payload = "-";
     try {
         if (manager === "apt") {

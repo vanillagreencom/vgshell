@@ -501,7 +501,7 @@ vgs_tui_edit() { # FILE [LINE]
     selected="$(vgs_tui_choose --header "Choose an editor" -- "${installed[@]}")" || return
   fi
   read -r -a editor <<<"$selected"
-  [[ ${#editor[@]} -gt 0 ]] || { _vgs_tui_refuse 2 "editor=empty" "The text editor setting is empty. Set a text editor for this terminal session, then open the file again."; return; }
+  [[ ${#editor[@]} -gt 0 ]] || { _vgs_tui_refuse 2 "editor=empty" "The setting VISUAL or EDITOR of your terminal is empty. Enter the name of a text editor in it, then open the file again."; return; }
   name="${editor[0]##*/}"
   for word in "${editor[@]:1}"; do
     case "$name:$word" in

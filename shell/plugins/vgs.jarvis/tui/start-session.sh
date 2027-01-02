@@ -37,6 +37,6 @@ answer="$(vgshell ipc call vgs.jarvis invoke start-session "$account")" || off
 case "$answer" in
   ok) ;;
   "refused: role=satellite") vgs_tui_error "This computer sends work to the main computer and starts no Jarvis session."; exit 1 ;;
-  "refused: role=unknown") vgs_tui_error "Jarvis has not read which computer runs Jarvis yet. Check Main computer on the Jarvis page, then try again."; exit 1 ;;
+  "refused: role=unknown") vgs_tui_error "Jarvis does not know yet which computer is the main one. Check Main computer on the Jarvis page, then try again."; exit 1 ;;
   *) off ;;
 esac

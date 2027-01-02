@@ -99,7 +99,7 @@ case "$kind" in
   flagged) # NAMES CONCERNS
     vgs_tui_step 'Result of the check' >&2
     vgs_tui_warn "$2" >&2
-    vgs_pkg_review_choose 'Install flagged packages?' --selected "Skip $1" -- "Skip $1" 'Install anyway' 'Install no AUR packages' ;;
+    vgs_pkg_review_choose 'Install the packages with warnings?' --selected "Skip $1" -- "Skip $1" 'Install anyway' 'Install no AUR packages' ;;
   # A build whose own tests alone failed (PackageReview.classifyInstallFailure):
   # the one retry without them, which the helper also applies to every
   # dependency it builds, or Stop.

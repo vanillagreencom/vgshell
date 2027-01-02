@@ -100,7 +100,7 @@ if ! reason="$("$session" main-host --home "$folder" "${write[@]}" 2>&1 >/dev/nu
 fi
 kept="$(stored)" ||
   vgs_tui_refuse "$log" 1 "jarvis: main-host=read-back-unread" \
-    "The Jarvis package took the choice, but VGS could not read it back." "Open Change again to see what the package holds." || exit
+    "The choice may be saved, but VGS could not check it." "Open Change again to see the saved computer." || exit
 [[ $kept == "$wanted" ]] ||
   vgs_tui_refuse "$log" 1 "jarvis: main-host=unkept" \
     "The Jarvis package did not keep that choice." "Close this window and try again." || exit

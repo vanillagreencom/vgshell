@@ -1228,7 +1228,7 @@ shell_restart() { # [STEP]
   # The compatibility read can wait for a subprocess. Recheck the instance
   # before asking whether it is locked and stopping it.
   current_pid="$(shell_pid)" || exit $?
-  [[ $current_pid == "$pid" ]] || refuse 69 "shell=changed" "The shell changed while VGS was checking it. Try to restart again."
+  [[ $current_pid == "$pid" ]] || refuse 69 "shell=changed" "VGS started again during the check. Try to restart it again."
 
   set +e
   locked_out="$(qs ipc --pid "$pid" call shell locked 2>/dev/null)"

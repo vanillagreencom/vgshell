@@ -502,7 +502,7 @@ declare -A step_description=(
   [apply:tailscale-operator]='Only an administrator can change Tailscale now. After this, you and every program that you run can too, without a password.'
   [undo:tailscale-operator]='This takes back the permission to change Tailscale without a password. What was set before VGS comes back.'
   [apply:tailscale-account-add]='Signs this computer in to a Tailscale account that you can then change without a password. If you cancel or it fails, Tailscale goes back to how it was.'
-  [undo:tailscale-account-add]='An account add has no setup change to undo. Sign out of the account from the Tailscale card.'
+  [undo:tailscale-account-add]='Adding an account changed no setup, so there is nothing to undo. To leave the account, sign out of it on the Tailscale card.'
   [apply:greeter]='You then see the VGS login screen when the computer starts.'
   [undo:greeter]='The computer then starts as it did before VGS.'
   [apply:vpn-kill-switch]='VGS can then block traffic outside the VPN when the VPN drops, also while VGS is not running.'
@@ -2724,7 +2724,7 @@ dns_ask_servers() {
   parsed="$("$python" -I -c "$dns_split_servers" "$typed")" || status=$?
   if ((status != 0)); then
     [[ $parsed == "invalid "* || $parsed == "empty -" ]] || refuse 1 "servers=unreadable exit=$status"
-    refuse 1 "servers=${parsed%% *} word=$(printf '%q' "${parsed#* }")" "Type IPv4 and IPv6 addresses only. No change made."
+    refuse 1 "servers=${parsed%% *} word=$(printf '%q' "${parsed#* }")" "Enter only IP addresses, such as 1.1.1.1. Nothing was changed."
   fi
   [[ $parsed =~ ^($dns_char+)\ ($dns_char+)$ ]] || refuse 1 "servers=unreadable exit=0"
   dns_custom4="$(dns_unlisted "${BASH_REMATCH[1]}")" dns_custom6="$(dns_unlisted "${BASH_REMATCH[3]}")"
@@ -2962,7 +2962,7 @@ firewall() { # check|apply|undo|refresh hotspot|airplay-ports|airplay-send-ports
       match="$(firewall_match)" || refuse 1 'firewall=unreadable'
       if [[ $verb == refresh && $match != owned ]]; then return 1; fi
       [[ $match != conflict ]] ||
-        refuse 1 "firewall=conflict rule=$rule" "Another UFW rule matches the one VGS needs. Nothing changed in UFW."
+        refuse 1 "firewall=conflict rule=$rule" "UFW, your firewall, already has another rule for this connection. No firewall rule was changed."
     done
   fi
   [[ $verb != check && $verb != refresh ]] || return 0
@@ -3057,7 +3057,7 @@ undo_hotspot() {
     hotspot_ap_info || code=$?
     ((code != 2)) || refuse 1 'interface=unreadable' "iw could not read the hotspot interface. Try again."
     ((code == 0)) && hotspot_ap_owned ||
-      refuse 1 'interface=foreign' "The interface has changed since VGS set it up."
+      refuse 1 'interface=foreign' "The hotspot's network connection has changed since VGS set it up, so VGS did not remove it."
     program iw iw
     cmd "$iw" dev "$hotspot_interface" del
   fi
@@ -3531,11 +3531,11 @@ verb_vpn-kill-switch-off() {
   VGS_TUI_UNATTENDED='' vgs_tui_confirm 'Turn off the VPN kill switch?' --default=false || answer=$?
   case "$answer" in
     0) ;;
-    1|130) refuse 13 "declined=vpn-kill-switch-off" "No change made." ;;
+    1|130) refuse 13 "declined=vpn-kill-switch-off" "Nothing was changed." ;;
     *) refuse 11 "confirmation=failed" "VGS could not confirm the change." ;;
   esac
   reply="$(sudo -k -- "$script" release </dev/null)" || result=$?
-  [[ -n $reply ]] || refuse 13 "sudo=not-authorized" "No change made."
+  [[ -n $reply ]] || refuse 13 "sudo=not-authorized" "Nothing was changed."
   case "$result:$reply" in
     "0:"$'started\nverified') printf 'The VPN kill switch is off.\n' ;;
     10:started) refuse 10 "state=on" "The VPN kill switch is still on. Try again." ;;

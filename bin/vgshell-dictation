@@ -176,7 +176,7 @@ if [[ $1 == migrate || $reading == migration ]]; then
   accept=(setup migrate --accept format-gguf)
   if [[ $1 == migrate ]]; then accept+=(--yes); fi
   report
-  [[ $reading == migration ]] || refuse "The speech model offer changed, so reopen Voice settings." offer-changed
+  [[ $reading == migration ]] || refuse "This speech model update is no longer offered. Reopen Voice settings to see what is offered now." offer-changed
   voxtype "${accept[@]}" || {
     status=$?
     vgs_tui_error "voxtype could not finish updating the speech model. Reopen Voice settings to check the model."

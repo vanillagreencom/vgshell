@@ -70,5 +70,5 @@ esac
 vgs_tui_confirm "Install ${packages[*]}?" || exit 130
 "$tree/bin/vgshell" pkg run install --manager "$manager" "${packages[@]}"
 left="$(missing)" || refuse 1 "recheck" "Capture cannot tell whether the languages are installed. Check Text languages in Capture settings."
-[[ -z $left ]] || refuse 1 "still-missing codes=$left" "The language data is installed, but Tesseract does not list $left."
+[[ -z $left ]] || refuse 1 "still-missing codes=$left" "The languages are installed, but Tesseract cannot find $left."
 vgs_tui_step "Text languages installed"
